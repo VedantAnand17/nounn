@@ -1,0 +1,46 @@
+namespace vox.text
+
+priv fn rule(from: str, to: str) -> Rule { Rule { from: from.clone(), to: to.clone() } }
+
+test "replacement respects scalar boundaries and original rule order" {
+    let x = rule("vox", "X")
+    let rows: Vec<(str, Vec<Rule>, str)> = [
+        ("VOX!", [rule("vox", "Vox")], "Vox!"),
+        ("voxel vox2 _vox vox_", [x.clone()], "voxel vox2 _vox vox_"),
+        ("vox-vox's", [x.clone()], "X-X's"),
+        ("😀vox😀", [x.clone()], "😀X😀"),
+        ("猫vox", [x.clone()], "猫vox"),
+        ("ZÜRICH", [rule("Zürich", "Z")], "Z"),
+        ("STRASSE", [rule("straße", "road")], "STRASSE"),
+        ("café", [rule("café", "coffee")], "café"),
+        ("New York", [rule("new", "N"), rule("new york", "NYC")], "NYC"),
+        ("new  york", [rule("new york", "NYC")], "new  york"),
+        ("a b", [rule("a", "b"), rule("b", "a")], "b a"),
+        ("a", [rule("A", "first"), rule("a", "second")], "first"),
+        ("a", [Rule { from: "a", to: "X", enabled: false }, rule("a", "Y")], "Y"),
+        ("", [rule("", "bad")], ""),
+        ("vox", [rule("", "bad"), x.clone()], "X"),
+        ("a vox b", [rule("vox", "")], "a  b"),
+        ("vox٠ ٠vox", [x.clone()], "vox٠ ٠vox"),
+        ("voX猫", [x.clone()], "voX猫"),
+        ("Été! été", [rule("été", "summer")], "summer! summer"),
+        ("A B C", [rule("a b", "one"), rule("b c", "two")], "one C"),
+        ("vox", [rule("vox", "vox vox")], "vox vox"),
+        (" a  b ", [], " a  b "),
+        ("New Yorks", [rule("new york", "NYC"), rule("new", "N")], "N Yorks"),
+        ("vox!", [rule("vox!", "literal"), x], "literal")
+    ]
+    for row in rows { assert apply(row.0, row.1) == row.2 }
+}
+
+test "tidy uppercases only the first alphabetic scalar and collapses whitespace" {
+    let rows: Vec<(str, str)> = [
+        ("...élan   déjà", "...Élan déjà"),
+        ("", ""),
+        (" \n\t ", ""),
+        ("\t123😀  apple\n pie ", "123😀 Apple pie"),
+        ("hello world", "Hello world"),
+        ("  A  bC  ", "A bC")
+    ]
+    for row in rows { assert tidy(row.0) == row.1 }
+}
