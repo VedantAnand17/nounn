@@ -1,0 +1,44 @@
+/// The demo page: a note that receives the text, the pill over it, and the main window below.
+namespace vox.ui.web
+
+// `index.html` sizes the surface from these: 260 tall below 640 wide, else 260 + 32 + 520.
+const NOTE_H: f32 = 260.0
+/// The main window is a desktop window. A narrower page shows the note and pill alone.
+const WINDOW_MIN_W: f32 = 640.0
+
+pub fn draw(s: Demo, mut v: ui.View<Msg>) {
+    v.col("demo", ui.Box { gap: 32.0 }) { mut v =>
+        draw_note(s, mut v)
+        if v.width() < WINDOW_MIN_W { return }
+        let window = v.style(frame_style())
+        v.col("window", ui.Box { h: .Fixed(vox.ui.main.H), style: window }) { mut v =>
+            v.scope("main", |move m: vox.ui.main.UiMsg| -> Msg { .Main { msg: move m } }, |mut v| { vox.ui.main.draw(s.main, mut v) })
+        }
+    }
+}
+
+fn frame_style() -> ui.Style {
+    let t = ui.Theme.dark()
+    ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 12.0, clip_children: true }
+}
+
+fn draw_note(s: Demo, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let paper = v.style(frame_style())
+    let title = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let ink = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
+    v.col("note", ui.Box { h: .Fixed(NOTE_H), pad: ui.Insets.xy(20.0, 16.0), style: paper }) { mut v =>
+        v.row("bar", ui.Box { align: .Center }) { mut v =>
+            v.text("title", "Notes", title)
+            v.spacer("push", .Fill, .Fixed(0.0))
+            let (label, msg): (str, Msg) = if s.playing { ("Stop", .Stop) } else { ("Replay", .Play) }
+            ui.kit.button(mut v, "play", label, .{ size: .Sm }, .Dark, move msg)
+        }
+        v.col("lines", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(0.0, 16.0) }) { mut v =>
+            for i in 0..s.note.len() { v.item_styled(i, s.note[i], ink) }
+        }
+        v.row("dock", ui.Box { h: .Fixed(vox.ui.pill.H), justify: .Center }) { mut v =>
+            v.scope("hud", |move m: vox.ui.pill.Msg| -> Msg { .Pill { msg: m } }, |mut v| { vox.ui.pill.draw(s.pill, mut v) })
+        }
+    }
+}

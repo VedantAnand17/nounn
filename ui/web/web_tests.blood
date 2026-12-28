@@ -1,0 +1,105 @@
+namespace vox.ui.web
+
+fn send(mut p: Page, move msg: Msg) { ui.dispatch_with(mut p.surface.win, mut p.demo, move msg, draw, on) }
+
+fn turn(mut p: Page, ms: u64) { let _ = p.surface.step_with(mut p.demo, ms * 1_000_000, 0, 0, 0, 0, draw, on) }
+
+fn page() -> Page {
+    let p = open_page(760.0, 812.0, true)
+    turn(mut p, 0)
+    p
+}
+
+fn act(mut p: Page, move action: vox.contracts.CommandAction) {
+    send(mut p, .Main { msg: .History { msg: .Submit { action: move action } } })
+}
+
+/// Turns the page every 10 ms from `from` until the session ends, and says when it did.
+fn play_out(mut p: Page, from: u64) -> u64 {
+    let now = from
+    while p.demo.playing && now < from + 20_000 {
+        turn(mut p, now)
+        now += 10
+    }
+    now - from
+}
+
+fn pill(p: Page) -> Option<ui.Rect> { p.surface.win.rect_of(ui.key("demo").child("note").child("dock").child("hud").child("pill")) }
+
+test "every scripted frame is valid on the wire and ends in the text" {
+    for id in 1..4u64 {
+        let step: u64 = 0
+        let worked = false
+        while frame(id, step) is .Some(f) {
+            assert f.session_id == id && f.level >= 0.0 && f.level <= 1.0
+            if f.face is .Working { worked = true } else { assert !worked }
+            step += 1
+        }
+        assert worked
+    }
+    assert line(4) == line(1)
+}
+
+test "a page opens playing, shows each face, then types into the note and the history" {
+    let p = page()
+    assert p.demo.pill.face is .Arming
+    assert pill(p) is .Some(_)
+    let faces: Vec<vox.ui.pill.Face> = [.Arming]
+    let now: u64 = 0
+    while p.demo.playing && now < 20_000 {
+        now += 10
+        turn(mut p, now)
+        if faces[faces.len() - 1] != p.demo.pill.face { faces.push(p.demo.pill.face) }
+    }
+    assert faces == [.Arming, .Listening, .Working, .Hidden]
+    assert pill(p) is .None
+    assert p.demo.note == [line(1)]
+    let rows = p.demo.main.snapshot.history
+    assert rows.len() == 3 && rows[2].final == line(1)
+}
+
+test "stop types nothing and a replay runs at normal speed" {
+    let p = page()
+    turn(mut p, 100)
+    send(mut p, .Pill { msg: .Cancel })
+    assert !p.demo.playing && p.demo.pill.face is .Hidden
+    send(mut p, .Play)
+    let took = play_out(mut p, 110)
+    assert took >= recorded_ms(2)
+    assert p.demo.note == [line(2)]
+}
+
+test "the note keeps its newest lines" {
+    let p = page()
+    let now = play_out(mut p, 0)
+    for _i in 0..3u64 {
+        send(mut p, .Play)
+        now += play_out(mut p, now)
+    }
+    assert p.demo.note == [line(2), line(3), line(4)]
+}
+
+test "the main window edits demo data and refuses what a page cannot do" {
+    let p = page()
+    act(mut p, .DeleteHistory { id: 0 })
+    assert p.demo.main.snapshot.history.len() == 1
+    act(mut p, .CopyHistory { id: -1 })
+    assert p.demo.main.error != ""
+    act(mut p, .Activate { id: "moonshine-tiny-en" })
+    assert p.demo.main.error == ""
+    assert p.demo.main.snapshot.settings.active_model == .Some("moonshine-tiny-en")
+    act(mut p, .DeleteModel { id: "moonshine-tiny-en" })
+    assert p.demo.main.snapshot.settings.active_model is .None
+    act(mut p, .Download { id: "moonshine-tiny-en" })
+    assert p.demo.main.error != "" && p.demo.main.snapshot.models[1].state is .Absent
+}
+
+test "a narrow page drops the main window and keeps the pill" {
+    let window = ui.key("demo").child("window")
+    assert page().surface.win.rect_of(window) is .Some(_)
+    let p = open_page(351.0, 260.0, true)
+    turn(mut p, 0)
+    assert p.surface.win.rect_of(window) is .None
+    let .Some(r) = pill(p) else { assert false; return }
+    assert r.x >= 0.0 && r.x + r.w <= 351.0 && r.y + r.h <= 260.0
+}

@@ -1,0 +1,102 @@
+/// The demo's state: the real pill and main window, driven by a script in place of `vox`.
+namespace vox.ui.web
+
+/// Lines the note keeps on screen.
+const NOTE_LINES: u64 = 3
+
+pub struct Demo {
+    pub main: vox.ui.main.UiState
+    pub pill: vox.ui.pill.Pill = vox.ui.pill.Pill {}
+    pub note: Vec<str> = []
+    pub session: u64 = 0
+    pub step: u64 = 0
+    pub playing: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Play
+    Stop
+    Tick { session: u64 }
+    Pill { msg: vox.ui.pill.Msg }
+    Main { msg: vox.ui.main.UiMsg }
+}
+
+pub fn new_demo() -> Demo {
+    let s = Demo { main: vox.ui.main.new_state() }
+    vox.ui.main.take_snapshot(mut s.main, first_snapshot())
+    vox.ui.main.select(mut s.main, .History)
+    s
+}
+
+pub fn on(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Play => {
+            s.session += 1
+            s.step = 0
+            s.playing = true
+            cmds.send(.Tick { session: s.session })
+        }
+        .Stop => stop(mut s)
+        .Pill { msg: child } => match child { .Cancel => stop(mut s) }
+        .Tick { session } => {
+            // A tick still queued from a stopped session must not drive the next one.
+            if s.playing && session == s.session && tick(mut s) {
+                cmds.after(std.time.millis(FRAME_MS.to_i64()), .Tick { session })
+            }
+        }
+        .Main { msg: child } => {
+            if vox.ui.main.on(mut s.main, move child) is .Some(action) { answer(mut s, action) }
+        }
+    }
+    cmds
+}
+
+fn stop(mut s: Demo) {
+    s.playing = false
+    vox.ui.pill.reset(mut s.pill)
+}
+
+/// Shows one script frame. False once the text has landed.
+fn tick(mut s: Demo) -> bool {
+    if frame(s.session, s.step) is .Some(f) {
+        vox.ui.pill.apply(mut s.pill, f.face, f.level)
+        s.step += 1
+        return true
+    }
+    stop(mut s)
+    let text = line(s.session)
+    if s.note.len() == NOTE_LINES { let _ = s.note.remove(0) ?? "" }
+    s.note.push(text.clone())
+    let next = s.main.snapshot.clone()
+    next.history.push(row(s.session.to_i64(), text, recorded_ms(s.session).to_i64()))
+    publish(mut s, move next)
+    false
+}
+
+fn publish(mut s: Demo, move next: vox.contracts.Snapshot) {
+    next.revision += 1
+    vox.ui.main.take_snapshot(mut s.main, move next)
+}
+
+/// Plays `vox`: keeps harmless changes in memory and refuses what a web page cannot do.
+fn answer(mut s: Demo, action: vox.contracts.CommandAction) {
+    let next = s.main.snapshot.clone()
+    match action {
+        .SetSettings { settings } => next.settings = settings.clone()
+        .Activate { id } => next.settings.active_model = .Some(id.clone())
+        .DeleteModel { id } => {
+            for i in 0..next.models.len() { if next.models[i].id == id { next.models[i].state = .Absent } }
+            if next.settings.active_model == .Some(id.clone()) { next.settings.active_model = .None }
+        }
+        .DeleteHistory { id } => next.history.retain { r => r.id != id }
+        .Download { .. } => s.main.error = "This demo downloads nothing."
+        .CopyHistory { .. } => s.main.error = "This demo does not touch your clipboard."
+        .CancelDownload { .. } => {}
+        .ListHistory { .. } => {}
+        .DeleteRule { .. } => {}
+        .SaveRule { .. } => {}
+        .OpenPermission { .. } => {}
+    }
+    publish(mut s, move next)
+}

@@ -1,0 +1,73 @@
+/// The scripted dictations: made-up levels and fixed text. Nothing here hears or recognizes speech.
+namespace vox.ui.web
+
+/// How often the pill gets a frame.
+pub const FRAME_MS: u64 = 40
+const ARMING: u64 = 10
+const WORKING: u64 = 24
+const STEPS_PER_CHAR: u64 = 2
+
+/// Short enough for one row on a phone: the browser host paints a wrapped line as one clipped row.
+const LINES: [str; 3] = [
+    "Ship the notes before lunch."
+    "Move the review to Thursday."
+    "The second draft reads well."
+]
+
+/// What session `id` types. Sessions start at 1 and cycle through the lines.
+pub fn line(id: u64) -> str { LINES[(id + 2) % LINES.len()].clone() }
+
+fn listening(text: str) -> u64 { text.len() * STEPS_PER_CHAR }
+
+/// How long session `id` pretends to record.
+pub fn recorded_ms(id: u64) -> u64 { (ARMING + listening(line(id))) * FRAME_MS }
+
+/// The wire frame for one step of session `id`. `.None` once the text is due.
+pub fn frame(id: u64, step: u64) -> Option<vox.contracts.Pill> {
+    let text = line(id)
+    let heard = ARMING + listening(text)
+    if step < ARMING { return .Some(.{ session_id: id, face: .Listening, level: 0.0 }) }
+    if step < heard { return .Some(.{ session_id: id, face: .Listening, level: level(text, step - ARMING) }) }
+    if step < heard + WORKING { return .Some(.{ session_id: id, face: .Working, level: 0.0 }) }
+    .None
+}
+
+/// Loud on vowels, quiet between words, so the bars follow the line being "said".
+fn level(text: str, i: u64) -> f32 {
+    let at = i / STEPS_PER_CHAR
+    let ch = text[at..at + 1]
+    let base: f32 = if ch == " " { 0.05 } else if "aeiou".contains(ch) { 0.7 } else { 0.35 }
+    base + (i * 7 % 5).to_f32() * 0.05
+}
+
+/// The settings, models and history the demo window opens with.
+pub fn first_snapshot() -> vox.contracts.Snapshot {
+    vox.contracts.Snapshot {
+        revision: 1
+        settings: vox.contracts.Settings {
+            chord: "Right Ctrl", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV
+            active_model: .Some(PARAKEET)
+        }
+        devices: []
+        permissions: []
+        models: [
+            model(PARAKEET, "Parakeet v3", .Parakeet, "CC-BY-4.0", 671_648_101, .Installed)
+            model("moonshine-tiny-en", "Moonshine Tiny", .Moonshine, "MIT", 44_243_206, .Installed)
+            model("parakeet-tdt-0.6b-v2-int8", "Parakeet v2", .Parakeet, "CC-BY-4.0", 661_329_202, .Absent)
+        ]
+        history: [row(-1, "Can you send me the latest numbers?", 2_300), row(0, "Lunch at one works for me.", 1_800)]
+        next: .None
+        rules: []
+    }
+}
+
+const PARAKEET: str = "parakeet-tdt-0.6b-v3-int8"
+
+fn model(id: str, name: str, backend: vox.contracts.Backend, license: str, installed_bytes: u64, state: vox.contracts.InstallState) -> vox.contracts.ModelState {
+    .{ id: id.clone(), name: name.clone(), backend, license: license.clone(), installed_bytes, state, progress: .None, error: .None }
+}
+
+/// A finished dictation, one minute after the one before it. Wasm has no wall clock.
+pub fn row(id: i64, text: str, ms: i64) -> vox.contracts.HistoryRow {
+    .{ id, at_ms: 1_796_119_200_000 + id * 60_000, raw: text.clone(), final: text.clone(), app: "Notes", model: PARAKEET, ms }
+}

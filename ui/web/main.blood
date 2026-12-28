@@ -1,0 +1,46 @@
+/// The Wasm exports that `ui.web`'s browser host calls, and a windowless run of the same script.
+namespace vox.ui.web
+
+struct Page {
+    demo: Demo
+    surface: ui.web.Surface<Msg>
+}
+
+/// Opens the page and starts the first session.
+fn open_page(width: f32, height: f32, reduced: bool) -> Page {
+    let p = Page { demo: new_demo(), surface: ui.web.Surface.open<Msg>(width, height, reduced) }
+    ui.dispatch_with(mut p.surface.win, mut p.demo, .Play, draw, on)
+    p
+}
+
+/// Plays one session on a fake clock. Exits 0 once its text has landed.
+pub fn main() -> u8 {
+    let p = open_page(760.0, 812.0, true)
+    let now: u64 = 0
+    while p.demo.playing && now < 60_000 {
+        let _ = p.surface.step_with(mut p.demo, now * 1_000_000, 0, 0, 0, 0, draw, on)
+        now += FRAME_MS
+    }
+    if p.demo.note == [line(1)] { 0 } else { 1 }
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 { std.hot.box_new<Page>(open_page(width, height, reduced)) }
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let h = p.surface.step_with(mut p.demo, now_ns, kind, mods, a, b, draw, on)
+    ui.web.write_header(h, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.surface.edit_with(mut p.demo, id, time_ns, basis, command, anchor, caret, data, draw, on)
+}

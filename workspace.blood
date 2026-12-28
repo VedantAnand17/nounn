@@ -21,6 +21,7 @@ Workspace {
         "ui/pill"
         "ui/main"
         "ui/app"
+        "ui/web"
         "app/linux"
     ]
     grants: [

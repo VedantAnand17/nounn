@@ -25,8 +25,8 @@ GRAPH = {
     "ui/app": "vox.ui.app ui ui.app vox.contracts vox.ui.main vox.ui.pill",
 }
 REQUIRED = set(GRAPH)
-GRAPH["ui/web"] = "vox.ui.web ui ui.web vox.ui.pill vox.ui.main"
-FFI = {"native/mic", "native/asr", "os/net"}
+GRAPH["ui/web"] = "vox.ui.web ui ui.web vox.contracts vox.ui.pill vox.ui.main"
+FFI = {"native/mic", "native/asr", "os/net", "ui/web"}
 HOST = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
 for system, services in {
     "linux": "portal evdev x11 inject tray",
