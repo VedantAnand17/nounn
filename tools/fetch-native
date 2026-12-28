@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Fetch pinned build inputs with Python 3, system curl and libarchive."""
+
+import argparse
+import ctypes as c
+import ctypes.util
+import hashlib
+import json
+import platform
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+from contextlib import nullcontext
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "vendor/native"
+LIB = ROOT / "native/asr/lib"
+CHUNK = 256 * 1024
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(CHUNK), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def verify(path, pin):
+    if path.stat().st_size != pin["bytes"] or digest(path) != pin["sha256"]:
+        path.unlink()
+        raise ValueError(f"size or SHA-256 mismatch, discarded {path}")
+
+
+def download(part, url, size):
+    offset = part.stat().st_size if part.exists() else 0
+    if offset > size:
+        part.unlink()
+        raise ValueError(f"oversize partial: {part}")
+    if offset == size:
+        return
+    print(f"GET {url} from byte {offset}", flush=True)
+    command = [
+        "curl",
+        "-q",
+        "--globoff",
+        "--fail",
+        "--location",
+        "--max-redirs",
+        "5",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-time",
+        "1800",
+        "--max-filesize",
+        str(size),
+        "--continue-at",
+        "-",
+        "--output",
+        str(part),
+        "--url",
+        url,
+        "--silent",
+        "--show-error",
+        "--write-out",
+        "%{response_code} %header{content-range}",
+    ]
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    if (part.exists() and part.stat().st_size > size) or result.returncode == 63:
+        part.unlink(missing_ok=True)
+        raise ValueError(f"download exceeds byte limit: {part}")
+    if offset:
+        if result.returncode in (33, 36) or result.stdout.startswith(("200 ", "416 ")):
+            part.unlink(missing_ok=True)
+            return download(part, url, size)
+        if result.stdout.startswith("206 ") and result.stdout.strip() != (
+            f"206 bytes {offset}-{size - 1}/{size}"
+        ):
+            part.unlink(missing_ok=True)
+            raise ValueError(f"incorrect Content-Range for {part}")
+    if result.returncode:
+        raise ValueError(f"curl exited {result.returncode}: {result.stderr.strip()}")
+    if not result.stdout.startswith("206 " if offset else "200 "):
+        part.unlink(missing_ok=True)
+        raise ValueError(f"unexpected response for {part}")
+
+
+def fetch(path, pin):
+    size, sha, url = pin["bytes"], pin["sha256"], pin["url"]
+    require(size > 0 and re.fullmatch("[0-9a-f]{64}", sha), f"invalid pin: {path}")
+    require(url.startswith("https://"), f"insecure URL: {url}")
+    require(path.parent.resolve() == path.parent, f"unsafe parent: {path.parent}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    for candidate in (path, part):
+        require(candidate.resolve() == candidate, f"unsafe path: {candidate}")
+        if candidate.exists():
+            info = candidate.lstat()
+            require(
+                stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                f"unsafe file: {candidate}",
+            )
+    if path.exists():
+        verify(path, pin)
+    else:
+        download(part, url, size)
+        verify(part, pin)
+        part.replace(path)
+    print(f"SHA-256 OK {sha}  {path.name}")
+
+
+def libarchive():
+    name = ctypes.util.find_library("archive") or ctypes.util.find_library("libarchive")
+    if not name:
+        raise OSError("Install libarchive with bzip2 support")
+    lib = c.CDLL(name)
+    ptr, integer, string = c.c_void_p, c.c_int, c.c_char_p
+    # Declare the exact C ABI so handles and sizes stay full width on 64-bit hosts.
+    for symbol, result, *args in [
+        ("read_new", ptr),
+        ("read_free", integer, ptr),
+        ("read_support_format_tar", integer, ptr),
+        ("read_support_filter_bzip2", integer, ptr),
+        ("read_open_filename_w", integer, ptr, c.c_wchar_p, c.c_size_t),
+        ("filter_count", integer, ptr),
+        ("filter_code", integer, ptr, integer),
+        ("read_next_header", integer, ptr, c.POINTER(ptr)),
+        ("entry_pathname", string, ptr),
+        ("entry_filetype", c.c_uint, ptr),
+        ("entry_size", c.c_int64, ptr),
+        ("entry_symlink", string, ptr),
+        ("entry_hardlink", string, ptr),
+        ("entry_sparse_count", integer, ptr),
+        ("read_data", c.c_ssize_t, ptr, ptr, c.c_size_t),
+        ("error_string", string, ptr),
+    ]:
+        func = getattr(lib, "archive_" + symbol)
+        func.restype, func.argtypes = result, args
+    return lib
+
+
+def extract_sdk(path, pin, stage):
+    root, libraries, skip = pin["root"], pin["libraries"], pin["skip"]
+    remaining = {root, root + "/lib"}
+    for name in [*libraries, *skip]:
+        require(re.fullmatch(r"[\w-]+\.(a|lib)", name), f"invalid library: {name}")
+        remaining.add(f"{root}/lib/{name}")
+    require(len(remaining) == pin["max_entries"], "inconsistent SDK inventory")
+    budget = pin["max_expanded_bytes"]
+    lib = libarchive()
+    reader = lib.archive_read_new()
+    require(reader, "cannot allocate libarchive reader")
+    entry = c.c_void_p()
+    buffer = c.create_string_buffer(CHUNK)
+    try:
+        for enable in (
+            lib.archive_read_support_format_tar,
+            lib.archive_read_support_filter_bzip2,
+        ):
+            require(
+                enable(reader) == 0,
+                "libarchive requires built-in tar and bzip2 support",
+            )
+        require(
+            lib.archive_read_open_filename_w(reader, str(path), CHUNK) == 0,
+            "cannot open SDK",
+        )
+        require(
+            lib.archive_filter_count(reader) == 2
+            and lib.archive_filter_code(reader, 0) == 2,
+            "expected exactly one bzip2 filter",
+        )
+        while (status := lib.archive_read_next_header(reader, c.byref(entry))) != 1:
+            if status != 0:
+                raise ValueError(f"bad SDK header: {lib.archive_error_string(reader)}")
+            raw = lib.archive_entry_pathname(entry).decode("ascii")
+            kind = lib.archive_entry_filetype(entry)
+            size = lib.archive_entry_size(entry)
+            require(
+                lib.archive_entry_symlink(entry) is None
+                and lib.archive_entry_hardlink(entry) is None
+                and not lib.archive_entry_sparse_count(entry),
+                f"link or sparse entry: {raw}",
+            )
+            name = raw.removesuffix("/") if kind == stat.S_IFDIR else raw
+            require(name in remaining, f"unexpected or duplicate entry: {raw}")
+            remaining.remove(name)
+            if name in (root, root + "/lib"):
+                require(
+                    kind == stat.S_IFDIR and size == 0, f"expected directory: {raw}"
+                )
+                continue
+            base = name.rsplit("/", 1)[1]
+            require(
+                kind == stat.S_IFREG and 0 < size <= budget, f"invalid SDK entry: {raw}"
+            )
+            expected = skip[base] if base in skip else libraries[base]["bytes"]
+            require(size == expected, f"invalid SDK member size: {raw}")
+            with nullcontext() if base in skip else (stage / base).open("xb") as output:
+                while (n := lib.archive_read_data(reader, buffer, CHUNK)) != 0:
+                    require(0 < n <= size, f"invalid SDK data: {raw}")
+                    size -= n
+                    budget -= n
+                    if output is not None:
+                        output.write(buffer[:n])
+                require(size == 0, f"truncated SDK entry: {raw}")
+        require(not remaining and budget == 0, "incomplete SDK inventory")
+    finally:
+        lib.archive_read_free(reader)
+    for base, spec in libraries.items():
+        verify(stage / base, spec)
+
+
+def install_sdk(path, pin):
+    libraries = pin["libraries"]
+    require(LIB.resolve() == LIB, "unsafe library directory")
+    LIB.mkdir(parents=True, exist_ok=True)
+    installed = set()
+    for item in LIB.iterdir():
+        require(
+            item.name in libraries and stat.S_ISREG(item.lstat().st_mode),
+            f"unexpected library: {item}",
+        )
+        verify(item, libraries[item.name])
+        installed.add(item.name)
+    if installed != libraries.keys():
+        with tempfile.TemporaryDirectory(dir=LIB.parent, prefix=".lib-") as tmp:
+            stage = Path(tmp)
+            extract_sdk(path, pin, stage)
+            for name in libraries:
+                (stage / name).replace(LIB / name)
+    print(f"SHA-256 OK {len(libraries)} static libraries in {LIB}")
+
+
+def prepare_ci(pins):
+    archive = "blood-0.0.25-linux-x86_64.tar.gz"
+    sums = CACHE / "SHA256SUMS.txt"
+    sums.unlink(missing_ok=True)
+    with sums.open("x", encoding="ascii") as output:
+        output.write(f"{pins[archive]['sha256']}  {archive}\n")
+    name = "wgpu-linux-x86_64-release.zip"
+    files = pins[name]["files"]
+    expected = {**files, **pins[name]["skip"]}
+    with (
+        zipfile.ZipFile(CACHE / name) as bundle,
+        tempfile.TemporaryDirectory(dir=CACHE) as tmp,
+    ):
+        for item in bundle.infolist():
+            require(
+                expected.pop(item.filename, None) == item.file_size,
+                f"unexpected wgpu entry: {item.filename}",
+            )
+            if item.filename in files:
+                require(
+                    stat.S_ISREG(item.external_attr >> 16), "expected regular wgpu file"
+                )
+                (Path(tmp) / Path(item.filename).name).write_bytes(bundle.read(item))
+        require(not expected, "missing wgpu entries")
+        for source in Path(tmp).iterdir():
+            source.replace(CACHE / source.name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--ci-assets", action="store_true", help="also stage Linux x64 CI inputs"
+    )
+    args = parser.parse_args()
+    pins = json.loads((ROOT / "tools/native-pins.json").read_text())
+    require(pins["schema_version"] == 1, "unknown native pin schema")
+    os_name = {"Linux": "linux", "Windows": "windows", "Darwin": "macos"}[
+        platform.system()
+    ]
+    cpu = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}[
+        platform.machine().lower()
+    ]
+    target = f"{os_name}-{cpu}"
+    sdk = pins["sherpa"][target]
+    require(re.fullmatch(r"[\w.-]+", sdk["root"]), "invalid SDK root")
+    archive = CACHE / (sdk["root"] + ".tar.bz2")
+    require(archive.name == sdk["url"].split("/")[-1], "invalid SDK root")
+    for filename in (
+        "native/mic/csrc/miniaudio.h",
+        "native/asr/csrc/c-api.h",
+        "fixtures/silero_vad.onnx",
+    ):
+        fetch(ROOT / filename, pins["files"][filename])
+    fetch(archive, sdk)
+    if args.ci_assets:
+        require(target == "linux-x64", "CI requires linux-x64")
+        for name in (
+            "install.sh",
+            "blood-0.0.25-linux-x86_64.tar.gz",
+            "wgpu-linux-x86_64-release.zip",
+            "ThirdPartyNotices.txt",
+        ):
+            fetch(CACHE / name, pins["ci"][name])
+        prepare_ci(pins["ci"])
+    install_sdk(archive, sdk)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile) as error:
+        sys.exit(f"fetch-native: {error}")

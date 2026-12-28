@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "archives": [
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8",
+      "archive_root": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "sha256": "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
+      "bytes": 488140948,
+      "max_entries": 14,
+      "max_expanded_bytes": 672533473,
+      "installed_bytes": 671648101,
+      "required_files": {
+        "encoder.int8.onnx": 42455691,
+        "decoder.int8.onnx": 11845274,
+        "joiner.int8.onnx": 6355277,
+        "tokens.txt": 93939,
+        "encoder.int8.weights": 610897920
+      },
+      "skip_directories": [
+        "test_wavs"
+      ],
+      "skip_files": {
+        "README.md": 7693,
+        "test_wavs/en.wav": 184608,
+        "test_wavs/es.wav": 235052,
+        "test_wavs/fr.wav": 219180,
+        "test_wavs/de.wav": 121388,
+        "bpe.vocab": 117408,
+        "ort.config": 43
+      }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2-int8",
+      "archive_root": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+      "sha256": "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775",
+      "bytes": 482423982,
+      "max_entries": 11,
+      "max_expanded_bytes": 661584496,
+      "installed_bytes": 661329202,
+      "required_files": {
+        "encoder.int8.onnx": 42502569,
+        "decoder.int8.onnx": 7257753,
+        "joiner.int8.onnx": 1739080,
+        "tokens.txt": 9384,
+        "encoder.int8.weights": 609820416
+      },
+      "skip_directories": [
+        "test_wavs"
+      ],
+      "skip_files": {
+        "README.md": 4846,
+        "test_wavs/0.wav": 237964,
+        "bpe.vocab": 12441,
+        "ort.config": 43
+      }
+    },
+    {
+      "id": "moonshine-tiny-en",
+      "archive_root": "sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27",
+      "sha256": "9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d",
+      "bytes": 29858559,
+      "max_entries": 7,
+      "max_expanded_bytes": 44441158,
+      "installed_bytes": 44243206,
+      "required_files": {
+        "encoder_model.ort": 13281600,
+        "decoder_model_merged.ort": 30412256,
+        "tokens.txt": 549350
+      },
+      "skip_directories": [
+        "test_wavs"
+      ],
+      "skip_files": {
+        "LICENSE": 13344,
+        "test_wavs/0.wav": 184608
+      }
+    }
+  ]
+}

@@ -1,0 +1,353 @@
+{
+  "schema_version": 1,
+  "files": {
+    "native/mic/csrc/miniaudio.h": {
+      "url": "https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h",
+      "bytes": 4161918,
+      "sha256": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
+    },
+    "native/asr/csrc/c-api.h": {
+      "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/sherpa-onnx/c-api/c-api.h",
+      "bytes": 194147,
+      "sha256": "584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b"
+    },
+    "fixtures/silero_vad.onnx": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+      "bytes": 643854,
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+    }
+  },
+  "sherpa": {
+    "linux-x64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2",
+      "bytes": 25417761,
+      "sha256": "26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed",
+      "root": "sherpa-onnx-v2.0.4-linux-x64-static-lib",
+      "max_entries": 19,
+      "max_expanded_bytes": 155323098,
+      "skip": {
+        "libsherpa-onnx-cxx-api.a": 235938,
+        "libsherpa-onnx-portaudio_static.a": 249050
+      },
+      "libraries": {
+        "libkaldi-decoder-core.a": {
+          "bytes": 3555962,
+          "sha256": "65241f886b10ce341b102fe9cfb8686d77cb12d21f0bf7f4deda70f80539b133"
+        },
+        "libkaldi-hmm-gmm-core.a": {
+          "bytes": 3991166,
+          "sha256": "2e365941d4760085ea5906c3cf4dba780c066a41a3865076dacd678545227944"
+        },
+        "libkaldi-native-fbank-core.a": {
+          "bytes": 610160,
+          "sha256": "f38d2061a722ae58d239f9557963f182e6fedda38ee0d1dffa02dd3099c32e1f"
+        },
+        "libkaldi-native-io-core.a": {
+          "bytes": 1417166,
+          "sha256": "47b7922de62b86cfacef468cd2490e325f9ffc146f7eb7fd76b1e785c1f0cb59"
+        },
+        "libkissfft-float.a": {
+          "bytes": 28302,
+          "sha256": "ddd7f33d61c6194a98c2f95af7c75d0f96a3447bd2233a7d9b61d72573ff941c"
+        },
+        "libonnxruntime.a": {
+          "bytes": 112461234,
+          "sha256": "2091ef9d1aa07dadb7464426779ebb5852eb9d5d9a0b2bacd52e752ff3401bf5"
+        },
+        "libsherpa-onnx-c-api.a": {
+          "bytes": 600242,
+          "sha256": "468c4fbda60462a3d805f0c21812a1f3bffb08f2980e077bd225b1f6b7374358"
+        },
+        "libsherpa-onnx-core.a": {
+          "bytes": 20895002,
+          "sha256": "8c7b4a6fded35cbac140573ec2a4254053fa9508356e1da9e3114a54e3e13936"
+        },
+        "libsherpa-onnx-fst.a": {
+          "bytes": 4028242,
+          "sha256": "a2f868d4a6a0bbf2ccd0f3e18215b7bf96e878a3b4a78715dee6e44a69e63bb9"
+        },
+        "libsherpa-onnx-fstfar.a": {
+          "bytes": 37414,
+          "sha256": "010e19f1c49bb63a8682800e2bed1118a557644e103faac9a1cf0c83c1412c8d"
+        },
+        "libsherpa-onnx-fstlookahead.a": {
+          "bytes": 3523434,
+          "sha256": "94dff3c27fbfee5c0d11dc346966b9eb684f027f5ea1596abdb403bdf37d79fc"
+        },
+        "libsherpa-onnx-fstngram.a": {
+          "bytes": 621582,
+          "sha256": "c449ce4efcd4da5d02a3216ed98ff93e061af20e48947d345c203a6f20d6900a"
+        },
+        "libsherpa-onnx-kaldifst-core.a": {
+          "bytes": 2495336,
+          "sha256": "af0de5e9bffc77551e5884e4e07e614aba517332c5fc26ccc2cc2715be53c47b"
+        },
+        "libssentencepiece_core.a": {
+          "bytes": 213436,
+          "sha256": "96b18d1dae7b3e4f5fb6377790f36df1ff8ecfe31ba2a87f899178b1a69b61eb"
+        },
+        "libutf8proc.a": {
+          "bytes": 359432,
+          "sha256": "d03f5c1bcd9226874e20722ec73c5e18d195d54c082a4144d873b0313bb4d43b"
+        }
+      }
+    },
+    "linux-arm64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-aarch64-static-lib.tar.bz2",
+      "bytes": 23947180,
+      "sha256": "c0bf26fb6bee71201992fed8b331d5788041f95c5a38697f10d4926787502916",
+      "root": "sherpa-onnx-v2.0.4-linux-aarch64-static-lib",
+      "max_entries": 19,
+      "max_expanded_bytes": 146986616,
+      "skip": {
+        "libsherpa-onnx-cxx-api.a": 238052,
+        "libsherpa-onnx-portaudio_static.a": 242714
+      },
+      "libraries": {
+        "libkaldi-decoder-core.a": {
+          "bytes": 3742354,
+          "sha256": "8c4ea1de2aa4b3ec3ba0e51ced639380de5035619ea6fd15ff04f67f686391fd"
+        },
+        "libkaldi-hmm-gmm-core.a": {
+          "bytes": 3979370,
+          "sha256": "7d3dc8c81a1d27b81c4406b0fd11da1835c6a76e41728b0101ea05a21c75fe18"
+        },
+        "libkaldi-native-fbank-core.a": {
+          "bytes": 538122,
+          "sha256": "782add7103af1ba802ffa48444f2ca69d689d0b0197d5e6b3c67e872a70f835d"
+        },
+        "libkaldi-native-io-core.a": {
+          "bytes": 1394826,
+          "sha256": "5b3c92536583221d1d3ef1b053341e0c14f899e63503cfc61041d48ef7efa468"
+        },
+        "libkissfft-float.a": {
+          "bytes": 23598,
+          "sha256": "2326beee9aa383c3481b8f68cb4c72e6ed9491d2b5d929f053ab227ec399eaed"
+        },
+        "libonnxruntime.a": {
+          "bytes": 104157556,
+          "sha256": "40914bc5681b206fb7a126e98a2569660c2274e4688d6edd42c6cfd243de311f"
+        },
+        "libsherpa-onnx-c-api.a": {
+          "bytes": 556586,
+          "sha256": "52e2fe3a70d265d924bd3c3ff500b37ea913c8adb4810ec6241b667c2818c9e2"
+        },
+        "libsherpa-onnx-core.a": {
+          "bytes": 20038102,
+          "sha256": "c45e2dec818f3d980909ba5625d2015d5f5428294cd75c24651c67b9d26748f0"
+        },
+        "libsherpa-onnx-fst.a": {
+          "bytes": 4327442,
+          "sha256": "5b0a16b15787f3274372a161b548b9884517dd4ceeb1e240f6eae23e3cc96760"
+        },
+        "libsherpa-onnx-fstfar.a": {
+          "bytes": 40432,
+          "sha256": "b7a4b6a1fa01b4d1a9762fb228ffd149c3734cdebfcb8e3ee33dbeeccad74668"
+        },
+        "libsherpa-onnx-fstlookahead.a": {
+          "bytes": 3792788,
+          "sha256": "2ea9747b6869d6e4c774c648e029b7f1d030c6a0da91c1fa77ee5ee25a3df0db"
+        },
+        "libsherpa-onnx-fstngram.a": {
+          "bytes": 673578,
+          "sha256": "9fbf5b6ffeec1e27475da881d6483ed0861d34360a19fffb6feb618864367338"
+        },
+        "libsherpa-onnx-kaldifst-core.a": {
+          "bytes": 2659960,
+          "sha256": "90be70c419e50217ddf4e29537717c2a6aec88994b826f0caeb212018fad9b68"
+        },
+        "libssentencepiece_core.a": {
+          "bytes": 221512,
+          "sha256": "a498bfd21603309ae4ab2a5c436e5a3fe3a55d4addd898f839e77ded8cf5d932"
+        },
+        "libutf8proc.a": {
+          "bytes": 359624,
+          "sha256": "7602cbb68ac5aebb07342a35a2d6d9d14b46382b8982727dd7c80d21ccf12aec"
+        }
+      }
+    },
+    "macos-arm64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2",
+      "bytes": 23021987,
+      "sha256": "9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e",
+      "root": "sherpa-onnx-v2.0.4-osx-arm64-static-lib",
+      "max_entries": 19,
+      "max_expanded_bytes": 105990192,
+      "skip": {
+        "libsherpa-onnx-cxx-api.a": 164504,
+        "libsherpa-onnx-portaudio_static.a": 124128
+      },
+      "libraries": {
+        "libkaldi-decoder-core.a": {
+          "bytes": 2257056,
+          "sha256": "0e4bd18b01abe8da92a1cc5ecdd63e0e758efa78a8338677407f9edcc8c37914"
+        },
+        "libkaldi-hmm-gmm-core.a": {
+          "bytes": 2583520,
+          "sha256": "d68db0f09dec9d6b61e609e12b7605fa36ee9e102a0f588047bc3dd93c664fe6"
+        },
+        "libkaldi-native-fbank-core.a": {
+          "bytes": 630144,
+          "sha256": "167c0edf0ab4edd4b98971a257eeb67ba19573bdb721450e2cedf00fe6e400d3"
+        },
+        "libkaldi-native-io-core.a": {
+          "bytes": 669960,
+          "sha256": "7beb40f905cf8db307d42e4392a9be0a58990d4aa6dae06dcca5c6819aa283d3"
+        },
+        "libkissfft-float.a": {
+          "bytes": 20112,
+          "sha256": "5f065b10ac98d0337fdda240bf034de0a0472fb0676e3a71daacd6710a676d11"
+        },
+        "libonnxruntime.a": {
+          "bytes": 75070504,
+          "sha256": "589e781d544d85267be5d7e74eae68fddd40ba41bf27e9961f867378170f8802"
+        },
+        "libsherpa-onnx-c-api.a": {
+          "bytes": 410936,
+          "sha256": "1da6233c026366e6be165ddbe28a46f98a231485738faa2c7b1377b217b107ee"
+        },
+        "libsherpa-onnx-core.a": {
+          "bytes": 16915744,
+          "sha256": "d88de311e412e56a714117fbf8d8424d7c067e4210dcdbf20b03709f31d97f72"
+        },
+        "libsherpa-onnx-fst.a": {
+          "bytes": 2535496,
+          "sha256": "b647525a0c06fe01a609ee97dd18c6ebf9bf66a9582e4bf7082c1796463fac34"
+        },
+        "libsherpa-onnx-fstfar.a": {
+          "bytes": 55920,
+          "sha256": "bf0b672f2fb1a62cc465f9801be3f23e13268cfba5ca63d8b53cc5b9e95b2b66"
+        },
+        "libsherpa-onnx-fstlookahead.a": {
+          "bytes": 2105480,
+          "sha256": "e20e400dca522fb9ac0d2701da5d7fcfe6fdaf7f862853710ac02645331d4a65"
+        },
+        "libsherpa-onnx-fstngram.a": {
+          "bytes": 351272,
+          "sha256": "7943ed13e7c48a4b2bcf6a90617b495a4d0bca8151c4514dc3f4c673a59c5293"
+        },
+        "libsherpa-onnx-kaldifst-core.a": {
+          "bytes": 1585920,
+          "sha256": "c8d8e179b1c2dadabb6f37f4e7623d15ec58796495d667b2a58feadd4b65f441"
+        },
+        "libssentencepiece_core.a": {
+          "bytes": 151000,
+          "sha256": "aad8f39bdb63532e0be9eb0a5a9ffd9eb56d0d50c5c0115d761d0bf22a4828f6"
+        },
+        "libutf8proc.a": {
+          "bytes": 358496,
+          "sha256": "880caae7867fb90887731b5e7015a1de86c37db8cedbbdec77bca6901fcc715e"
+        }
+      }
+    },
+    "windows-x64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2",
+      "bytes": 101747768,
+      "sha256": "c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07",
+      "root": "sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib",
+      "max_entries": 18,
+      "max_expanded_bytes": 975380040,
+      "skip": {
+        "sherpa-onnx-cxx-api.lib": 708040
+      },
+      "libraries": {
+        "kaldi-decoder-core.lib": {
+          "bytes": 9646090,
+          "sha256": "5dd0d8ec407206c76221302b424f7139c1169f039c692be22e13722511db2d20"
+        },
+        "kaldi-hmm-gmm-core.lib": {
+          "bytes": 11719276,
+          "sha256": "c7b0e8d9768bfd0824ff10d035f754d514acb49a47f18cfa8336d94f7c0c58ea"
+        },
+        "kaldi-native-fbank-core.lib": {
+          "bytes": 2177500,
+          "sha256": "4853728e644b3e929403a2107ad8cad699fd13bfacbdc7e260893265fa3533ea"
+        },
+        "kaldi-native-io-core.lib": {
+          "bytes": 2345656,
+          "sha256": "2d29d1baa6588e627e7ba1e6c166cadece2f1b0ba7f1902c9258ffc27c5eca5a"
+        },
+        "kissfft-float.lib": {
+          "bytes": 38904,
+          "sha256": "e8cade09a58044145b27c38d911b5f9084bd534743416056700f1cde59426180"
+        },
+        "onnxruntime.lib": {
+          "bytes": 841368346,
+          "sha256": "8d606b2c3439fabb286efd841f8158bb7f80972108d6005778e08fd1edb56011"
+        },
+        "sherpa-onnx-c-api.lib": {
+          "bytes": 1797330,
+          "sha256": "3700a1f29fa7fa1e13c5bd10a7ebab3ee5b58e0b240ca9575ff787cff9cb91d7"
+        },
+        "sherpa-onnx-core.lib": {
+          "bytes": 58783068,
+          "sha256": "e76a250c09cefa8711772a5d9dcd29554fd851c88f79d41243d556c91c1f84b9"
+        },
+        "sherpa-onnx-fst.lib": {
+          "bytes": 12041340,
+          "sha256": "0807218faf102596cb18197311d378e7cfc80767202d02ebc6727c4914b5e449"
+        },
+        "sherpa-onnx-fstfar.lib": {
+          "bytes": 276404,
+          "sha256": "02d0553e344dc55ee57e3c15cd6fb0bbf28daf13fb30543a222abd9dc083a23a"
+        },
+        "sherpa-onnx-fstlookahead.lib": {
+          "bytes": 10521206,
+          "sha256": "ef3c0c72f3dafdc5559eb3f949f550e27f2e15b4c37149fe95c43dd08164124a"
+        },
+        "sherpa-onnx-fstngram.lib": {
+          "bytes": 1832430,
+          "sha256": "a971465ada23bee7dce3689e30efed957fb81c2f501387f8036e19f09b12c6c9"
+        },
+        "sherpa-onnx-kaldifst-core.lib": {
+          "bytes": 21132748,
+          "sha256": "54690957242ebeb6b13b81f47b1ebdd0f566b6e89f179dcb3b789f29dc73143c"
+        },
+        "ssentencepiece_core.lib": {
+          "bytes": 618546,
+          "sha256": "c6fddb33a0c0f72e21f47e1256b167de50d99b95671cc8056a2d24d5cb6a9216"
+        },
+        "utf8proc.lib": {
+          "bytes": 373156,
+          "sha256": "02a6137dfd86ef22bb9d678396ba5f0e1b660f2a7995942d48bdb04b1bef07cc"
+        }
+      }
+    }
+  },
+  "ci": {
+    "install.sh": {
+      "url": "https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh",
+      "bytes": 28821,
+      "sha256": "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3"
+    },
+    "blood-0.0.25-linux-x86_64.tar.gz": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz",
+      "bytes": 140098080,
+      "sha256": "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
+    },
+    "wgpu-linux-x86_64-release.zip": {
+      "url": "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip",
+      "bytes": 15962605,
+      "sha256": "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a",
+      "files": {
+        "include/webgpu/wgpu.h": 55926,
+        "include/webgpu/webgpu.h": 259569,
+        "lib/libwgpu_native.so": 9330952
+      },
+      "skip": {
+        "include/": 0,
+        "include/webgpu/": 0,
+        "lib/": 0,
+        "lib/libwgpu_native.a": 51963136,
+        "wgpu-native-meta/": 0,
+        "wgpu-native-meta/webgpu.yml": 144524,
+        "wgpu-native-meta/wgpu-native-git-tag": 10
+      }
+    },
+    "ThirdPartyNotices.txt": {
+      "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt",
+      "bytes": 325054,
+      "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+    }
+  }
+}
