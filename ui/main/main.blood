@@ -1,0 +1,2 @@
+/// The main window shell and its message types. Implemented by U0.
+namespace vox.ui.main

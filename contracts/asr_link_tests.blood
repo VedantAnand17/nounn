@@ -1,0 +1,184 @@
+/// Freezes `AsrLink`: FIFO order, the PCM bound, suffix retry and loading cancellation.
+/// `PipeModel` is the reference. N2 repeats these cases against the real worker client.
+namespace vox.contracts
+
+priv struct LinkState {
+    session_id: u64
+    ready: bool
+    frames: std.VecDeque<Vec<u8>>
+    sent: u64
+    unsent_pcm: u64
+    room: u64
+    wire: Vec<u8>
+    replies: std.VecDeque<AsrEvent>
+}
+
+service PipeCtl {
+    /// Lets the pipe accept this many more bytes before it would block.
+    fn accept(bytes: u64)
+    fn reply(e: AsrEvent)
+    /// Whole frames received by the worker so far.
+    fn received() -> Vec<AsrCommand> fails { std.Malformed }
+}
+
+fn idle_link() -> LinkState {
+    LinkState { session_id: 0, ready: false, frames: std.VecDeque.new(), sent: 0, unsent_pcm: 0, room: 0, wire: [], replies: std.VecDeque.new() }
+}
+
+fn queue_frame(mut st: LinkState, c: AsrCommand) fails { HostError } {
+    let out = std.bytes.Bytes.new()
+    try { put_asr_command(mut out, c)? } catch { std.Malformed { .. } => fail HostError.Failed { code: -4 } }
+    st.frames.push_back(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Writes what fits. A partly written frame stays in front with its offset.
+fn pump(mut st: LinkState) {
+    while st.room > 0 && st.frames.front() is .Some(frame) {
+        // Only Warm may leave before Ready.
+        if frame[4] != TAG_WARM && !st.ready { return }
+        let n = std.num.min(st.room, frame.len() - st.sent)
+        for b in frame.view_of()[st.sent..st.sent + n] { st.wire.push(b) }
+        st.room -= n
+        st.sent += n
+        if st.sent == frame.len() {
+            if frame[4] == TAG_PCM { st.unsent_pcm -= (frame.len() - 13) / 4 }
+            let _ = st.frames.pop_front()
+            st.sent = 0
+        }
+    }
+}
+
+layer PipeModel: AsrLink, PipeCtl {
+    let state: Shared<Mutex<LinkState>> = Shared.new_mutex(idle_link())
+
+    fn warm(session_id: u64, model: ModelRef) fails { HostError } {
+        state.with_mutex { mut st =>
+            st.session_id = session_id
+            st.ready = false
+            queue_frame(mut st, .Warm(Warm { session_id, backend: model.backend, dir: model.dir.clone(), threads: 4 }))?
+        }
+    }
+    fn feed(session_id: u64, pcm: [f32]) fails { HostError } {
+        state.with_mutex { mut st =>
+            if session_id != st.session_id { return }
+            if st.unsent_pcm + pcm.len() > PCM_QUEUE { fail HostError.Failed { code: -5 } }
+            let at: u64 = 0
+            while at < pcm.len() {
+                let end = std.num.min(at + PCM_CHUNK, pcm.len())
+                queue_frame(mut st, .Pcm { session_id, samples: pcm[at..end].to_vec() })?
+                at = end
+            }
+            st.unsent_pcm += pcm.len()
+        }
+    }
+    fn finish(session_id: u64) fails { HostError } {
+        state.with_mutex { mut st => if session_id == st.session_id { queue_frame(mut st, .Finish { session_id })? } }
+    }
+    fn poll() -> Option<AsrEvent> {
+        state.with_mutex { mut st =>
+            pump(mut st)
+            while st.replies.pop_front() is .Some(e) {
+                if e.session() is .Some(id) && id != st.session_id { continue }
+                if e is .Ready { .. } {
+                    st.ready = true
+                    pump(mut st)
+                }
+                return .Some(e)
+            }
+            .None
+        }
+    }
+    fn kill() { state.with_mutex { mut st => st = idle_link() } }
+    fn wake_fd() -> Option<i32> { .None }
+
+    fn accept(bytes: u64) { state.with_mutex { mut st => st.room += bytes } }
+    fn reply(e: AsrEvent) { state.with_mutex { mut st => st.replies.push_back(e.clone()) } }
+    fn received() -> Vec<AsrCommand> fails { std.Malformed } {
+        state.with_mutex { mut st =>
+            let buf = st.wire.clone()
+            let out: Vec<AsrCommand> = []
+            while take_frame(mut buf)? is .Some(f) { out.push(read_asr_command(f)?) }
+            out
+        }
+    }
+}
+
+fn tiny() -> ModelRef { ModelRef { id: "m", dir: "/m", backend: .Moonshine } }
+
+test "PCM and finish wait for Ready, then leave in order" {
+    provide { PipeModel } {
+        PipeCtl.accept(1_000_000)
+        AsrLink.warm(1, tiny())?
+        AsrLink.feed(1, [0.1, 0.2])?
+        AsrLink.feed(1, [0.3])?
+        AsrLink.finish(1)?
+        assert AsrLink.poll()? is .None
+        assert PipeCtl.received()?.len() == 1
+        PipeCtl.reply(.Ready { session_id: 1 })
+        assert AsrLink.poll()? is .Some(.Ready { .. })
+        let got = PipeCtl.received()?
+        assert got.len() == 4
+        assert got[1] == AsrCommand.Pcm { session_id: 1, samples: [0.1, 0.2] }
+        assert got[2] == AsrCommand.Pcm { session_id: 1, samples: [0.3] }
+        assert got[3] == AsrCommand.Finish { session_id: 1 }
+    }
+}
+
+test "a short write resumes at the unsent suffix" {
+    provide { PipeModel } {
+        AsrLink.warm(1, tiny())?
+        PipeCtl.reply(.Ready { session_id: 1 })
+        let _ = AsrLink.poll()?
+        let pcm: Vec<f32> = Vec.filled(PCM_CHUNK + 1, 0.5)
+        AsrLink.feed(1, pcm)?
+        AsrLink.finish(1)?
+        for _ in 0u64..3000 {
+            PipeCtl.accept(7)
+            let _ = AsrLink.poll()?
+        }
+        let got = PipeCtl.received()?
+        assert got.len() == 4
+        let .Pcm { samples: first, .. } = got[1] else { assert false; return }
+        let .Pcm { samples: second, .. } = got[2] else { assert false; return }
+        assert first.len() == PCM_CHUNK && second.len() == 1
+        assert got[3] == AsrCommand.Finish { session_id: 1 }
+    }
+}
+
+test "PCM past the bound fails, counting a partly sent chunk" {
+    provide { PipeModel } {
+        AsrLink.warm(1, tiny())?
+        let full: Vec<f32> = Vec.filled(PCM_QUEUE, 0.0)
+        AsrLink.feed(1, full)?
+        AsrLink.finish(1)?
+        assert try { AsrLink.feed(1, [0.0])?; false } catch { HostError.Failed { .. } => true, _ => ? }
+        PipeCtl.reply(.Ready { session_id: 1 })
+        PipeCtl.accept(200)
+        let _ = AsrLink.poll()?
+        assert try { AsrLink.feed(1, [0.0])?; false } catch { HostError.Failed { .. } => true, _ => ? }
+        PipeCtl.accept(PCM_CHUNK * 4)
+        let _ = AsrLink.poll()?
+        AsrLink.feed(1, [0.0])?
+    }
+}
+
+test "killing a loading worker drops its queue and its late replies" {
+    provide { PipeModel } {
+        PipeCtl.accept(1_000_000)
+        AsrLink.warm(1, tiny())?
+        AsrLink.feed(1, [0.1])?
+        AsrLink.finish(1)?
+        let _ = AsrLink.poll()?
+        AsrLink.kill()
+        AsrLink.warm(2, tiny())?
+        PipeCtl.accept(1_000_000)
+        PipeCtl.reply(.Ready { session_id: 1 })
+        PipeCtl.reply(.Text { session_id: 1, text: "late" })
+        assert AsrLink.poll()? is .None
+        AsrLink.feed(1, [0.9])?
+        PipeCtl.reply(.Ready { session_id: 2 })
+        let ready = AsrLink.poll()?
+        assert ready == Option.Some(AsrEvent.Ready { session_id: 2 })
+        assert PipeCtl.received()?.len() == 1
+    }
+}

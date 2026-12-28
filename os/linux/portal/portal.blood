@@ -1,0 +1,12 @@
+/// Push-to-talk through the GlobalShortcuts portal. L1 replaces the stub.
+namespace vox.linux.portal
+
+extern service VxPortal { fn bind() -> i32 = "vx_portal_bind" }
+
+pub layer PortalHotkeys: vox.contracts.Hotkeys needs { VxPortal } {
+    fn bind(_chord: str) fails { vox.contracts.HostError } {
+        if VxPortal.bind() != 0 { fail .Unsupported }
+    }
+    fn poll() -> Option<vox.contracts.HotkeyEdge> { .None }
+    fn wake_fd() -> Option<i32> { .None }
+}

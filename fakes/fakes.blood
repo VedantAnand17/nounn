@@ -1,0 +1,2 @@
+/// Test doubles, one file per service. F2 adds them.
+namespace vox.fakes

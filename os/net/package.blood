@@ -1,0 +1,16 @@
+Package {
+    name: "vox.net"
+    caps: [.Clock, .Fs, .Process]
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        common: Link {
+            c_sources: ["csrc/vx_archive.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+            libs: ["archive"]
+        }
+    }
+}

@@ -1,0 +1,21 @@
+/// HTTPS through the system `curl`, and archive extraction. C5S replaces the stubs.
+namespace vox.net
+
+extern service VxArchive { fn start() -> i32 = "vx_archive_start" }
+
+pub layer CurlNet: vox.contracts.Net {
+    fn download(_url: str, _part: str, _bytes: u64) fails { vox.contracts.HostError } { fail .Unsupported }
+    fn download_poll() -> Option<vox.contracts.DownloadEnd> { .None }
+    fn download_cancel() {}
+    fn post(_url: str, _key: str, _body: str, _timeout_ms: u64) fails { vox.contracts.HostError } { fail .Unsupported }
+    fn post_cancel() {}
+    fn post_poll() -> Option<vox.contracts.PostEnd> { .None }
+}
+
+pub layer LibArchive: vox.contracts.Archive needs { VxArchive } {
+    fn start(_job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+        if VxArchive.start() != 0 { fail .Unsupported }
+    }
+    fn poll() -> Option<vox.contracts.ArchiveEnd> { .None }
+    fn cancel() {}
+}

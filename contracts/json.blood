@@ -1,0 +1,65 @@
+/// Strict JSON for the wire: every field present once, nothing extra, symbols as plain strings.
+namespace vox.contracts
+
+/// The wire form of `Command`: `args` holds the action's fields as one JSON object.
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct FlatCommand {
+    command_id: u64
+    action: str
+    @std.Json(raw) args: str
+}
+
+priv fn put_json<T: std.Json>(mut out: std.bytes.Bytes, tag: u8, value: T) fails { std.Malformed } {
+    put_frame(mut out, tag, std.json.encode(value))?
+}
+
+/// `std.json` fills a missing `Option` and accepts `{"Hold":{}}` for `"Hold"`.
+/// Comparing with the canonical encoding refuses both.
+priv fn read_json<T: std.Json>(body: [u8]) -> T fails { std.Malformed } {
+    try {
+        let value = std.json.decode_bytes<T>(body)?
+        let got = std.json.Doc.parse_bytes_with(body, .{ surrogates: .Reject })?
+        let want = std.json.Doc.parse(std.json.encode(value))?
+        if !same_shape(got.root(), want.root()) { fail std.Malformed { at: 0 } }
+        value
+    } catch {
+        std.json.Bad { at, .. } => fail std.Malformed { at }
+        std.Malformed { at } => fail std.Malformed { at }
+    }
+}
+
+priv fn same_shape(got: std.json.DocNode, want: std.json.DocNode) -> bool {
+    if got.kind() != want.kind() || got.len() != want.len() { return false }
+    if want.is_object() {
+        let fields = want.fields()
+        while fields.next(want) is .Some(field) {
+            let .Some(value) = got.get(field.key_str()) else { return false }
+            if !same_shape(value, field.value) { return false }
+        }
+    }
+    if want.is_array() {
+        for i in 0..want.len() {
+            let (.Some(a), .Some(b)) = (got.at(i), want.at(i)) else { return false }
+            if !same_shape(a, b) { return false }
+        }
+    }
+    true
+}
+
+/// `{"Download":{"id":"x"}}` to `action: "Download", args: {"id":"x"}`.
+priv fn flat_command(c: Command) -> FlatCommand fails { std.Malformed } {
+    try {
+        let doc = std.json.Doc.parse(std.json.encode(c.action))?
+        let fields = doc.root().fields()
+        let .Some(field) = fields.next(doc.root()) else { fail std.Malformed { at: 0 } }
+        FlatCommand { command_id: c.command_id, action: field.key_str(), args: std.text.from_utf8_slice(field.value.raw_bytes())? }
+    } catch {
+        std.json.Bad { at, .. } => fail std.Malformed { at }
+        std.Malformed { at } => fail std.Malformed { at }
+    }
+}
+
+priv fn nested_command(c: FlatCommand) -> Command fails { std.Malformed } {
+    let nested = "{${std.json.encode(c.action)}:${c.args}}"
+    Command { command_id: c.command_id, action: read_json<CommandAction>(nested)? }
+}

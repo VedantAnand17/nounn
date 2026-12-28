@@ -1,0 +1,60 @@
+namespace vox.contracts
+
+test "frames survive a split read" {
+    let out = std.bytes.Bytes.new()
+    put_frame(mut out, 3, std.bytes.of_str("hello"))?
+    let all = std.bytes.Bytes.into_vec(move out)
+    let buf = all.slice(0, 6)
+    assert take_frame(mut buf)? is .None
+    buf.push_bytes(all.view_of()[6..10])
+    let .Some(f) = take_frame(mut buf)? else { assert false; return }
+    assert f.tag == 3
+    assert std.text.from_utf8_slice(f.body)? == "hello"
+    assert buf.is_empty()
+}
+
+test "oversized frames fail in both directions" {
+    let out = std.bytes.Bytes.new()
+    let big: Vec<u8> = Vec.filled(MAX_FRAME + 1, 0)
+    assert try { put_frame(mut out, 3, big)?; false } catch { std.Malformed { .. } => true }
+    assert out.view_of().len() == 0
+    let buf: Vec<u8> = [1, 0, 16, 0, 3]
+    assert try { let _ = take_frame(mut buf)?; false } catch { std.Malformed { .. } => true }
+}
+
+test "a frame of exactly the limit passes in both directions" {
+    let out = std.bytes.Bytes.new()
+    let body: Vec<u8> = Vec.filled(MAX_FRAME, 7)
+    put_frame(mut out, 2, body)?
+    let buf = std.bytes.Bytes.into_vec(move out)
+    let .Some(f) = take_frame(mut buf)? else { assert false; return }
+    assert f.body.len() == MAX_FRAME && f.body[MAX_FRAME - 1] == 7
+    assert buf.is_empty()
+}
+
+test "a refused frame leaves earlier output and unread input alone" {
+    let out = std.bytes.Bytes.new()
+    put_frame(mut out, 3, std.bytes.of_str("ok"))?
+    let before = out.view_of().to_vec()
+    let big: Vec<u8> = Vec.filled(MAX_FRAME + 1, 0)
+    assert try { put_frame(mut out, 3, big)?; false } catch { std.Malformed { .. } => true }
+    assert out.view_of().to_vec() == before
+    let buf: Vec<u8> = [255, 255, 255, 255, 3, 1]
+    assert try { let _ = take_frame(mut buf)?; false } catch { std.Malformed { .. } => true }
+    assert buf.len() == 6
+}
+
+test "fragmented frames come out whole and in order" {
+    let out = std.bytes.Bytes.new()
+    put_frame(mut out, 1, std.bytes.of_str("a"))?
+    put_frame(mut out, 2, [])?
+    put_frame(mut out, 3, std.bytes.of_str("ccc"))?
+    let buf: Vec<u8> = []
+    let tags: Vec<u8> = []
+    for b in out.view_of() {
+        buf.push(b)
+        while take_frame(mut buf)? is .Some(f) { tags.push(f.tag) }
+    }
+    assert tags == [1, 2, 3]
+    assert buf.is_empty()
+}

@@ -1,0 +1,18 @@
+Package {
+    name: "vox.mic"
+    caps: []
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        common: Link {
+            c_sources: ["csrc/voice_mic.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+        }
+        linux: Link {
+            libs: ["m", "dl", "pthread"]
+        }
+    }
+}

@@ -1,0 +1,235 @@
+/// Typed messages for each pipe direction. Every `put_*` validates before it touches `out`,
+/// every `read_*` refuses unknown tags, stray bytes and out-of-range values.
+namespace vox.contracts
+
+/// Largest PCM chunk in one frame, in samples.
+pub const PCM_CHUNK: u64 = 4_096
+/// Unsent PCM bound from key down on, including a partially sent chunk: 30 s.
+pub const PCM_QUEUE: u64 = 480_000
+/// Control frames per direction per child, including the one in flight.
+pub const CONTROL_QUEUE: u64 = 32
+/// A worker that is not Ready by then is killed and the session fails.
+pub const LOAD_TIMEOUT_MS: u64 = 30_000
+
+const TAG_WARM: u8 = 1
+const TAG_PCM: u8 = 2
+const TAG_FINISH: u8 = 3
+const TAG_READY: u8 = 16
+const TAG_SPEECH: u8 = 17
+const TAG_TEXT: u8 = 18
+const TAG_FAILED: u8 = 19
+const TAG_PILL: u8 = 32
+const TAG_OPEN_MAIN: u8 = 33
+const TAG_SNAPSHOT: u8 = 34
+const TAG_REPLY: u8 = 35
+const TAG_CANCEL: u8 = 48
+const TAG_COMMAND: u8 = 49
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Warm { pub session_id: u64, pub backend: Backend, pub dir: str, pub threads: u32 }
+
+/// `vox` to `vox-asr`.
+@derive(Eq, Show)
+pub enum AsrCommand {
+    Warm(Warm)
+    Pcm { session_id: u64, samples: Vec<f32> }
+    Finish { session_id: u64 }
+}
+
+/// `vox` to `vox-ui`.
+@derive(Eq, Show)
+pub enum UiMessage { Pill(Pill), OpenMain(OpenMain), Snapshot(Snapshot), Reply(Reply) }
+
+/// `vox-ui` to `vox`.
+@derive(Eq, Show)
+pub enum UiRequest { Cancel { session_id: u64 }, Command(Command) }
+
+/// The session an event belongs to. `Exited` belongs to the worker, not to a session.
+pub fn AsrEvent.session(e: AsrEvent) -> Option<u64> {
+    match e {
+        .Ready { session_id } => .Some(session_id)
+        .Speech { session_id, .. } => .Some(session_id)
+        .Text { session_id, .. } => .Some(session_id)
+        .Failed { session_id, .. } => .Some(session_id)
+        .Exited => .None
+    }
+}
+
+/// False for a repeated or reordered command, which must not run again.
+pub fn Command.is_after(c: Command, last_id: u64) -> bool { c.command_id > last_id }
+
+pub fn put_asr_command(mut out: std.bytes.Bytes, c: AsrCommand) fails { std.Malformed } {
+    match c {
+        .Warm(warm) => {
+            require(valid_warm(warm))?
+            put_json(mut out, TAG_WARM, warm)?
+        }
+        .Pcm { session_id, samples } => put_pcm(mut out, session_id, samples)?
+        .Finish { session_id } => put_frame(mut out, TAG_FINISH, session_body(session_id)?.view_of())?
+    }
+}
+
+/// One PCM chunk of finite 16 kHz mono samples, at most `PCM_CHUNK` long.
+pub fn put_pcm(mut out: std.bytes.Bytes, session_id: u64, pcm: [f32]) fails { std.Malformed } {
+    require(pcm.len() <= PCM_CHUNK)?
+    let body = session_body(session_id)?
+    for x in pcm {
+        require(x.is_finite())?
+        body.push_u32_le(x.to_bits())
+    }
+    put_frame(mut out, TAG_PCM, body.view_of())?
+}
+
+pub fn read_asr_command(f: Frame) -> AsrCommand fails { std.Malformed } {
+    match f.tag {
+        TAG_WARM => {
+            let warm = read_json<Warm>(f.body)?
+            require(valid_warm(warm))?
+            .Warm(move warm)
+        }
+        TAG_PCM => {
+            let session_id = session_of(f.body)?
+            let bytes = f.body.len() - 8
+            require(bytes % 4 == 0 && bytes / 4 <= PCM_CHUNK)?
+            let samples: Vec<f32> = Vec.with_capacity(bytes / 4)
+            for i in 0..bytes / 4 {
+                let x = std.f32.from_bits(std.bytes.load_u32_le(f.body, 8 + i * 4))
+                require(x.is_finite())?
+                samples.push(x)
+            }
+            .Pcm { session_id, samples }
+        }
+        TAG_FINISH => .Finish { session_id: only_session(f.body)? }
+        _ => fail std.Malformed { at: 4 }
+    }
+}
+
+/// `Exited` has no frame: the client reports it when the pipe closes.
+pub fn put_asr_event(mut out: std.bytes.Bytes, e: AsrEvent) fails { std.Malformed } {
+    let .Some(session_id) = e.session() else { fail std.Malformed { at: 0 } }
+    let body = session_body(session_id)?
+    let tag = match e {
+        .Ready { .. } => TAG_READY
+        .Speech { active, .. } => {
+            body.push_byte(if active { 1 } else { 0 })
+            TAG_SPEECH
+        }
+        .Text { text, .. } => {
+            require(text.len() <= MAX_FRAME - 8)?
+            body.push_str(text)
+            TAG_TEXT
+        }
+        .Failed { code, .. } => {
+            body.push_u32_le(code.to_u32())
+            TAG_FAILED
+        }
+        .Exited => fail std.Malformed { at: 0 }
+    }
+    put_frame(mut out, tag, body.view_of())?
+}
+
+pub fn read_asr_event(f: Frame) -> AsrEvent fails { std.Malformed } {
+    match f.tag {
+        TAG_READY => .Ready { session_id: only_session(f.body)? }
+        TAG_SPEECH => {
+            let session_id = session_of(f.body)?
+            require(f.body.len() == 9 && f.body[8] <= 1)?
+            .Speech { session_id, active: f.body[8] == 1 }
+        }
+        TAG_TEXT => {
+            let session_id = session_of(f.body)?
+            .Text { session_id, text: std.text.from_utf8_slice(f.body.view_of()[8..f.body.len()])? }
+        }
+        TAG_FAILED => {
+            let session_id = session_of(f.body)?
+            require(f.body.len() == 12)?
+            .Failed { session_id, code: std.bytes.load_i32_le(f.body, 8) }
+        }
+        _ => fail std.Malformed { at: 4 }
+    }
+}
+
+pub fn put_ui_message(mut out: std.bytes.Bytes, m: UiMessage) fails { std.Malformed } {
+    require(valid_ui_message(m))?
+    match m {
+        .Pill(pill) => put_json(mut out, TAG_PILL, pill)?
+        .OpenMain(open) => put_json(mut out, TAG_OPEN_MAIN, open)?
+        .Snapshot(snapshot) => put_json(mut out, TAG_SNAPSHOT, snapshot)?
+        .Reply(reply) => put_json(mut out, TAG_REPLY, reply)?
+    }
+}
+
+pub fn read_ui_message(f: Frame) -> UiMessage fails { std.Malformed } {
+    let m: UiMessage = match f.tag {
+        TAG_PILL => .Pill(read_json<Pill>(f.body)?)
+        TAG_OPEN_MAIN => .OpenMain(read_json<OpenMain>(f.body)?)
+        TAG_SNAPSHOT => .Snapshot(read_json<Snapshot>(f.body)?)
+        TAG_REPLY => .Reply(read_json<Reply>(f.body)?)
+        _ => fail std.Malformed { at: 4 }
+    }
+    require(valid_ui_message(m))?
+    m
+}
+
+pub fn put_ui_request(mut out: std.bytes.Bytes, r: UiRequest) fails { std.Malformed } {
+    match r {
+        .Cancel { session_id } => put_frame(mut out, TAG_CANCEL, session_body(session_id)?.view_of())?
+        .Command(command) => {
+            require(valid_command(command))?
+            put_json(mut out, TAG_COMMAND, flat_command(command)?)?
+        }
+    }
+}
+
+pub fn read_ui_request(f: Frame) -> UiRequest fails { std.Malformed } {
+    match f.tag {
+        TAG_CANCEL => .Cancel { session_id: only_session(f.body)? }
+        TAG_COMMAND => {
+            let command = nested_command(read_json<FlatCommand>(f.body)?)?
+            require(valid_command(command))?
+            .Command(move command)
+        }
+        _ => fail std.Malformed { at: 4 }
+    }
+}
+
+fn valid_warm(w: Warm) -> bool { w.session_id != 0 && w.threads > 0 && w.threads <= std.i32.MAX.to_u32() }
+
+fn valid_ui_message(m: UiMessage) -> bool {
+    match m {
+        .Pill(pill) => pill.session_id != 0 && pill.level >= 0.0 && pill.level <= 1.0
+        .OpenMain(_) => true
+        .Snapshot(snapshot) => snapshot.models.all { model => valid_model(model) }
+        .Reply(reply) => reply.command_id != 0
+    }
+}
+
+fn valid_model(m: ModelState) -> bool {
+    let progress = if m.progress is .Some(p) { p.received <= p.total } else { true }
+    progress && (m.error.is_none() || m.state is .Failed)
+}
+
+fn valid_command(c: Command) -> bool {
+    c.command_id != 0 && (if c.action is .SaveRule(rule) { rule.id >= 0 } else { true })
+}
+
+fn session_body(session_id: u64) -> std.bytes.Bytes fails { std.Malformed } {
+    require(session_id != 0)?
+    let body = std.bytes.Bytes.with_capacity(16)
+    body.push_u64_le(session_id)
+    body
+}
+
+fn session_of(body: [u8]) -> u64 fails { std.Malformed } {
+    require(body.len() >= 8)?
+    let session_id = std.bytes.load_u64_le(body, 0)
+    require(session_id != 0)?
+    session_id
+}
+
+fn only_session(body: [u8]) -> u64 fails { std.Malformed } {
+    require(body.len() == 8)?
+    session_of(body)?
+}
+
+fn require(ok: bool) fails { std.Malformed } { if !ok { fail std.Malformed { at: 0 } } }

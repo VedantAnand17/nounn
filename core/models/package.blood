@@ -1,0 +1,8 @@
+Package {
+    name: "vox.models"
+    caps: [.Fs, .Process]
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    test_deps: [Dep { name: "vox.fakes" }]
+}

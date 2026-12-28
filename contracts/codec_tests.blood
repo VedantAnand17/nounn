@@ -1,0 +1,131 @@
+namespace vox.contracts
+
+fn frame_of(out: std.bytes.Bytes) -> Frame fails { std.Malformed } {
+    let buf = out.view_of().to_vec()
+    let .Some(f) = take_frame(mut buf)? else { fail std.Malformed { at: 0 } }
+    if !buf.is_empty() { fail std.Malformed { at: 0 } }
+    f
+}
+
+fn json_frame(tag: u8, text: str) -> Frame { Frame { tag, body: std.bytes.of_str(text) } }
+
+fn asr_command_survives(c: AsrCommand) -> bool fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    put_asr_command(mut out, c)?
+    read_asr_command(frame_of(out)?)? == c
+}
+
+fn asr_event_survives(e: AsrEvent) -> bool fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    put_asr_event(mut out, e)?
+    read_asr_event(frame_of(out)?)? == e
+}
+
+fn asr_command_refused(tag: u8, body: [u8]) -> bool {
+    try { let _ = read_asr_command(Frame { tag, body: body.to_vec() })?; false } catch { std.Malformed { .. } => true }
+}
+
+fn asr_event_refused(tag: u8, body: [u8]) -> bool {
+    try { let _ = read_asr_event(Frame { tag, body: body.to_vec() })?; false } catch { std.Malformed { .. } => true }
+}
+
+fn put_command_refused(c: AsrCommand) -> bool {
+    let out = std.bytes.Bytes.new()
+    let refused = try { put_asr_command(mut out, c)?; false } catch { std.Malformed { .. } => true }
+    refused && out.is_empty()
+}
+
+fn put_event_refused(e: AsrEvent) -> bool {
+    let out = std.bytes.Bytes.new()
+    let refused = try { put_asr_event(mut out, e)?; false } catch { std.Malformed { .. } => true }
+    refused && out.is_empty()
+}
+
+fn session_bytes(id: u64, tail: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(id)
+    b.push_bytes(tail)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "every ASR command round trips" {
+    for backend in [Backend.Parakeet, Backend.Moonshine, Backend.Whisper] {
+        assert asr_command_survives(.Warm(Warm { session_id: 1, backend, dir: "/m/\"é", threads: 4 }))?
+    }
+    assert asr_command_survives(.Pcm { session_id: std.u64.MAX, samples: [0.0, -1.0, 0.1] })?
+    assert asr_command_survives(.Pcm { session_id: 2, samples: Vec.filled(PCM_CHUNK, 0.25) })?
+    assert asr_command_survives(.Finish { session_id: 2 })?
+}
+
+test "every ASR event round trips with its session" {
+    assert asr_event_survives(.Ready { session_id: 7 })?
+    assert asr_event_survives(.Speech { session_id: 7, active: true })?
+    assert asr_event_survives(.Speech { session_id: 7, active: false })?
+    assert asr_event_survives(.Text { session_id: 7, text: "Zürich 😀" })?
+    assert asr_event_survives(.Text { session_id: 7, text: "" })?
+    assert asr_event_survives(.Failed { session_id: 7, code: -7 })?
+}
+
+test "binary frames have the documented bytes" {
+    let out = std.bytes.Bytes.new()
+    put_asr_command(mut out, .Pcm { session_id: 0x0102, samples: [1.0] })?
+    let pcm: Vec<u8> = [12, 0, 0, 0, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x3F]
+    assert out.view_of().to_vec() == pcm
+    out.clear()
+    put_asr_event(mut out, .Failed { session_id: 1, code: -2 })?
+    let failed: Vec<u8> = [12, 0, 0, 0, 19, 1, 0, 0, 0, 0, 0, 0, 0, 0xFE, 0xFF, 0xFF, 0xFF]
+    assert out.view_of().to_vec() == failed
+}
+
+test "text fills a frame exactly and no further" {
+    let out = std.bytes.Bytes.new()
+    let fits: Vec<u8> = Vec.filled(MAX_FRAME - 8, 97)
+    put_asr_event(mut out, .Text { session_id: 1, text: std.text.from_utf8(fits)? })?
+    assert out.len() == MAX_FRAME + 5
+    let big: Vec<u8> = Vec.filled(MAX_FRAME - 7, 97)
+    assert put_event_refused(.Text { session_id: 1, text: std.text.from_utf8(big)? })
+}
+
+test "malformed ASR frames are refused" {
+    assert asr_command_refused(3, session_bytes(0, []))
+    assert asr_command_refused(3, session_bytes(1, [0]))
+    assert asr_command_refused(3, [1, 0, 0])
+    assert asr_command_refused(2, session_bytes(1, [0, 0, 0]))
+    assert asr_command_refused(2, session_bytes(1, [0, 0, 0xC0, 0x7F]))
+    let long: Vec<u8> = Vec.filled(PCM_CHUNK * 4 + 4, 0)
+    assert asr_command_refused(2, session_bytes(1, long))
+    assert asr_command_refused(1, std.bytes.of_str(r#"{"session_id":0,"backend":"Whisper","dir":"","threads":1}"#))
+    assert asr_command_refused(1, std.bytes.of_str(r#"{"session_id":1,"backend":"whisper","dir":"","threads":1}"#))
+    assert asr_command_refused(1, std.bytes.of_str(r#"{"session_id":1,"backend":"Whisper","dir":"","threads":0}"#))
+    assert asr_event_refused(16, session_bytes(1, [0]))
+    assert asr_event_refused(17, session_bytes(1, []))
+    assert asr_event_refused(17, session_bytes(1, [2]))
+    assert asr_event_refused(18, session_bytes(1, [0xFF]))
+    assert asr_event_refused(19, session_bytes(1, [0, 0, 0]))
+}
+
+test "tags are refused on the wrong pipe" {
+    let body = session_bytes(1, [])
+    for tag in 0u64..256 {
+        let t = tag.to_u8()
+        assert asr_command_refused(t, body) == (t != 2 && t != 3)
+        assert asr_event_refused(t, body) == (t != 16 && t != 18)
+    }
+}
+
+test "senders refuse what receivers would refuse" {
+    assert put_command_refused(.Finish { session_id: 0 })
+    assert put_command_refused(.Pcm { session_id: 1, samples: [0.5, std.f32.NAN] })
+    assert put_command_refused(.Pcm { session_id: 1, samples: Vec.filled(PCM_CHUNK + 1, 0.0) })
+    assert put_command_refused(.Warm(Warm { session_id: 1, backend: .Whisper, dir: "", threads: 0 }))
+    assert put_event_refused(.Ready { session_id: 0 })
+    assert put_event_refused(.Exited)
+}
+
+test "a stale event is recognizable after decoding" {
+    let out = std.bytes.Bytes.new()
+    put_asr_event(mut out, .Text { session_id: 4, text: "late" })?
+    let current: Option<u64> = .Some(5)
+    assert read_asr_event(frame_of(out)?)?.session() != current
+    assert AsrEvent.Exited.session() is .None
+}

@@ -1,0 +1,23 @@
+Package {
+    name: "vox.app.linux"
+    entry: "vox.app.linux.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "vox.contracts" }
+        Dep { name: "vox.engine" }
+        Dep { name: "vox.session", caps: [.Fs] }
+        Dep { name: "vox.text" }
+        Dep { name: "vox.store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "vox.models", caps: [.Fs, .Process] }
+        Dep { name: "vox.polish" }
+        Dep { name: "vox.mic", allow_ffi: true }
+        Dep { name: "vox.asr_client", caps: [.Clock, .Process] }
+        Dep { name: "vox.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "vox.linux.portal", allow_ffi: true }
+        Dep { name: "vox.linux.evdev", allow_ffi: true }
+        Dep { name: "vox.linux.x11", allow_ffi: true }
+        Dep { name: "vox.linux.inject", caps: [.Clock, .Process] }
+        Dep { name: "vox.linux.tray", allow_ffi: true }
+    ]
+}

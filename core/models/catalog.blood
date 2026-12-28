@@ -1,0 +1,2 @@
+/// The pinned model catalog. F2 prepares the signatures, C5 implements them.
+namespace vox.models

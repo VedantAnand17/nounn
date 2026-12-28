@@ -1,0 +1,24 @@
+/// Pipe frames between `vox`, `vox-asr` and `vox-ui`: u32 LE payload length, u8 tag, payload.
+namespace vox.contracts
+
+pub const MAX_FRAME: u64 = 1_048_576
+
+@derive(Eq, Show) pub struct Frame { pub tag: u8, pub body: Vec<u8> }
+
+pub fn put_frame(mut out: std.bytes.Bytes, tag: u8, body: [u8]) fails { std.Malformed } {
+    if body.len() > MAX_FRAME { fail std.Malformed { at: 0 } }
+    out.push_u32_le(body.len().to_u32())
+    out.push_byte(tag)
+    out.push_bytes(body)
+}
+
+/// Takes one whole frame off the front of `buf`, or `.None` until enough bytes arrive.
+pub fn take_frame(mut buf: Vec<u8>) -> Option<Frame> fails { std.Malformed } {
+    if buf.len() < 5 { return .None }
+    let n = buf[0].to_u64() + buf[1].to_u64() * 256 + buf[2].to_u64() * 65_536 + buf[3].to_u64() * 16_777_216
+    if n > MAX_FRAME { fail std.Malformed { at: 0 } }
+    if buf.len() < 5 + n { return .None }
+    let frame = Frame { tag: buf[4], body: buf.slice(5, 5 + n) }
+    buf = buf.slice(5 + n, buf.len())
+    .Some(frame)
+}

@@ -1,0 +1,81 @@
+/// Frozen vocabulary shared by every vertical. Data only: no IO, no logic.
+namespace vox.contracts
+
+/// Sample rate every buffer crossing a contract uses (mono f32).
+pub const SAMPLE_RATE: u32 = 16_000
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Idle, Arming, Recording, Transcribing, PostProcessing, Injecting }
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Mic, Asr, Polish, Inject }
+
+@derive(Copy, Eq, Show)
+pub enum HotkeyEdge { Down, Up }
+
+/// How text reached the focused app. `ClipboardOnly` means the user must paste.
+@derive(Copy, Eq, Show)
+pub enum Delivery { Typed, Pasted, ClipboardOnly }
+
+@derive(Copy, Eq, Show)
+pub enum HostError {
+    PermissionDenied
+    Unsupported
+    DeviceLost
+    Failed { code: i32 }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Backend { Parakeet, Moonshine, Whisper }
+
+@derive(Eq, Show)
+pub struct ModelRef { pub id: str, pub dir: str, pub backend: Backend }
+
+@derive(Eq, Show)
+pub enum AsrEvent {
+    Ready { session_id: u64 }
+    Speech { session_id: u64, active: bool }
+    Text { session_id: u64, text: str }
+    Failed { session_id: u64, code: i32 }
+    Exited
+}
+
+@derive(Copy, Eq, Show)
+pub enum TrayFace { Idle, Listening, Working, Error }
+
+@derive(Copy, Eq, Show)
+pub enum TrayCommand { Toggle, OpenSettings, Quit }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Permission { Microphone, InputMonitoring, Accessibility }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PermissionState { Granted, Denied, Unknown, NotNeeded }
+
+@derive(Copy, Eq, Show)
+pub enum DownloadEnd { Done, Failed { code: i32 } }
+
+@derive(Eq, Show)
+pub enum PostEnd { Done { body: str }, Failed { code: i32 } }
+
+@derive(Eq, Show)
+pub struct ArchiveFile { pub name: str, pub bytes: u64 }
+
+/// One pinned tar.bz2 from `archive-policy.json`, with its digest already verified.
+/// `required` lands flat in the existing, empty, private directory `dest`.
+/// `skip_*` are the only other entries allowed.
+@derive(Eq, Show)
+pub struct ArchiveJob {
+    pub archive: str
+    pub dest: str
+    pub root: str
+    pub required: Vec<ArchiveFile>
+    pub skip_directories: Vec<str>
+    pub skip_files: Vec<ArchiveFile>
+    pub max_entries: u64
+    pub max_expanded_bytes: u64
+}
+
+/// Once any of these is reported, nothing writes to `dest` any more.
+@derive(Copy, Eq, Show)
+pub enum ArchiveEnd { Done, Cancelled, Failed { code: i32 } }

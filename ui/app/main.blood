@@ -1,0 +1,6 @@
+/// The `vox-ui` program. U0 adds the renderer. Stdout carries frames only.
+namespace vox.ui.app
+
+pub fn main() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("vox-ui: stub, no renderer")
+}

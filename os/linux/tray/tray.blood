@@ -1,0 +1,16 @@
+/// StatusNotifierItem tray and desktop notifications. L5 replaces the stubs.
+namespace vox.linux.tray
+
+extern service VxTray { fn show() -> i32 = "vx_tray_show" }
+
+pub layer DbusTray: vox.contracts.Tray needs { VxTray } {
+    fn show(_face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
+        if VxTray.show() != 0 { fail .Unsupported }
+    }
+    fn poll() -> Option<vox.contracts.TrayCommand> { .None }
+    fn wake_fd() -> Option<i32> { .None }
+}
+
+pub layer DbusNotify: vox.contracts.Notify {
+    fn send(_title: str, _body: str) fails { vox.contracts.HostError } { fail .Unsupported }
+}

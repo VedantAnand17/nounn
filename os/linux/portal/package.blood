@@ -1,0 +1,16 @@
+Package {
+    name: "vox.linux.portal"
+    caps: []
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        linux: Link {
+            c_sources: ["csrc/vx_portal.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I/usr/include/dbus-1.0", "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include"]
+            libs: ["dbus-1"]
+        }
+    }
+}

@@ -1,0 +1,26 @@
+namespace vox.asr
+
+test "the native library matches the header version" {
+    provide { VxAsr } { assert abi_matches() }
+}
+
+test "every asr call crosses the C boundary and fails closed" {
+    provide { VxAsr } {
+        let asr: u64 = 9
+        assert VxAsr.open(1, "/models/x", 4, mut asr) == -2
+        assert asr == 0
+        let pcm: Vec<f32> = [0.5, 0.5]
+        assert VxAsr.decode(asr, pcm, 48_000, "en", "") == -2
+        assert VxAsr.decode(asr, pcm, 0, "en", "") == -4
+        assert VxAsr.decode(asr, pcm, -1, "en", "") == -4
+        let text: Vec<u8> = Vec.filled(8, 0)
+        assert VxAsr.text(asr, mut text) == -4
+        VxAsr.close(asr)
+        let vad: u64 = 9
+        assert VxAsr.vad_open("/models/silero_vad.onnx", mut vad) == -2
+        assert vad == 0
+        assert VxAsr.vad_feed(vad, pcm) == -4
+        VxAsr.vad_reset(vad)
+        VxAsr.vad_close(vad)
+    }
+}

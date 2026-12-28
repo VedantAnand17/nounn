@@ -1,0 +1,12 @@
+/// Opt-in push-to-talk from `/dev/input`, for bare modifiers. L2 replaces the stub.
+namespace vox.linux.evdev
+
+extern service VxEvdev { fn bind() -> i32 = "vx_evdev_bind" }
+
+pub layer EvdevHotkeys: vox.contracts.Hotkeys needs { VxEvdev } {
+    fn bind(_chord: str) fails { vox.contracts.HostError } {
+        if VxEvdev.bind() != 0 { fail .Unsupported }
+    }
+    fn poll() -> Option<vox.contracts.HotkeyEdge> { .None }
+    fn wake_fd() -> Option<i32> { .None }
+}

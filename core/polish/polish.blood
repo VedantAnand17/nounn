@@ -1,0 +1,2 @@
+/// Optional transcript cleanup over `Net`. F2 prepares the signatures, C6 implements them.
+namespace vox.polish

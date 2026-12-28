@@ -1,0 +1,8 @@
+Package {
+    name: "vox.polish"
+    caps: []
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    test_deps: [Dep { name: "vox.fakes" }]
+}

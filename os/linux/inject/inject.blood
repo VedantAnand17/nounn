@@ -1,0 +1,8 @@
+/// Wayland text delivery through installed helpers. L4 replaces the stub.
+namespace vox.linux.inject
+
+pub layer DesktopInjector: vox.contracts.Injector {
+    fn start(_session_id: u64, _text: str) fails { vox.contracts.HostError } { fail .Unsupported }
+    fn poll() -> Option<vox.contracts.Delivery> { .None }
+    fn cancel(_session_id: u64) -> bool { false }
+}

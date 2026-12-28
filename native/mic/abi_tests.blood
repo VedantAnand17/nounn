@@ -1,0 +1,24 @@
+namespace vox.mic
+
+test "the native library matches the header version" {
+    provide { VxMic } { assert abi_matches() }
+}
+
+test "every mic call crosses the C boundary and fails closed" {
+    provide { VxMic } {
+        let json: Vec<u8> = Vec.filled(2, 0)
+        assert VxMic.devices(mut json) == 2
+        assert std.text.from_utf8(json)? == "[]"
+        let short: Vec<u8> = Vec.filled(1, 0)
+        assert VxMic.devices(mut short) == 2
+        assert short[0] == 0x5B
+        let mic: u64 = 9
+        assert VxMic.open("default", mut mic) == -2
+        assert mic == 0
+        let pcm: Vec<f32> = Vec.filled(4, 0.5)
+        assert VxMic.read(mic, mut pcm) == -4
+        assert VxMic.test_push(mic, pcm) == 0
+        assert VxMic.dropped(mic) == 0
+        VxMic.close(mic)
+    }
+}

@@ -1,0 +1,13 @@
+/// The `vox-asr` program. Stdout carries frames only, so the stub reports on stderr.
+namespace vox.asr
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { VxAsr } {
+        if !abi_matches() {
+            std.sys.Stdio.eprintln("vox-asr: voice_bridge ABI mismatch")
+            return 1
+        }
+        std.sys.Stdio.eprintln("vox-asr: stub, ABI ${ABI_VERSION} ok")
+        0
+    }
+}

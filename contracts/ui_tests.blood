@@ -1,0 +1,196 @@
+namespace vox.contracts
+
+const SETTINGS: str = r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null}"#
+
+fn ui_frame(out: std.bytes.Bytes) -> Frame fails { std.Malformed } {
+    let buf = out.view_of().to_vec()
+    let .Some(f) = take_frame(mut buf)? else { fail std.Malformed { at: 0 } }
+    f
+}
+
+/// The text decodes, and encoding the result gives the same bytes back.
+fn message_golden(tag: u8, text: str) -> bool fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    put_ui_message(mut out, read_ui_message(Frame { tag, body: std.bytes.of_str(text) })?)?
+    let f = ui_frame(out)?
+    f.tag == tag && std.text.from_utf8_slice(f.body)? == text
+}
+
+fn command_golden(action: str, args: str) -> bool fails { std.Malformed } {
+    let text = "{\"command_id\":1,\"action\":\"$action\",\"args\":$args}"
+    let out = std.bytes.Bytes.new()
+    put_ui_request(mut out, read_ui_request(Frame { tag: 49, body: std.bytes.of_str(text) })?)?
+    let f = ui_frame(out)?
+    f.tag == 49 && std.text.from_utf8_slice(f.body)? == text
+}
+
+fn message_refused(tag: u8, text: str) -> bool {
+    try { let _ = read_ui_message(Frame { tag, body: std.bytes.of_str(text) })?; false } catch { std.Malformed { .. } => true }
+}
+
+fn command_refused(text: str) -> bool {
+    try { let _ = read_ui_request(Frame { tag: 49, body: std.bytes.of_str(text) })?; false } catch { std.Malformed { .. } => true }
+}
+
+fn put_refused(m: UiMessage) -> bool {
+    let out = std.bytes.Bytes.new()
+    let refused = try { put_ui_message(mut out, m)?; false } catch { std.Malformed { .. } => true }
+    refused && out.is_empty()
+}
+
+const SNAPSHOT: str = r#"{"revision":9,"settings":<settings>,"devices":[{"id":"d","name":"Mic \"1\"","default":true}],"permissions":[{"kind":"Microphone","state":"Granted"}],"models":[<model>],"history":[{"id":-1,"at_ms":2,"raw":"a","final":"A 😀","app":"x","model":"m","ms":3}],"next":<next>,"rules":[{"id":1,"from_text":"vox","to_text":"Vox","enabled":true}]}"#
+
+const MODEL: str = r#"{"id":"m","name":"M","backend":"Moonshine","license":"MIT","installed_bytes":5,"state":"<state>","progress":<progress>,"error":<error>}"#
+
+fn snapshot_text(settings: str, model: str, next: str) -> str {
+    SNAPSHOT.replace("<settings>", settings).replace("<model>", model).replace("<next>", next)
+}
+
+fn model_text(state: str, progress: str, error: str) -> str {
+    MODEL.replace("<state>", state).replace("<progress>", progress).replace("<error>", error)
+}
+
+test "every pill face and tab has its frozen text" {
+    for face in ["Hidden", "Listening", "Working", "Error"] {
+        assert message_golden(32, "{\"session_id\":3,\"face\":\"$face\",\"level\":0.5}")?
+    }
+    for tab in ["Settings", "Models", "History", "Dictionary", "Permissions"] {
+        assert message_golden(33, "{\"tab\":\"$tab\"}")?
+    }
+}
+
+test "every snapshot field and symbol has its frozen text" {
+    let model = model_text("Absent", "null", "null")
+    assert message_golden(34, snapshot_text(SETTINGS, model, "null"))?
+    assert message_golden(34, snapshot_text(SETTINGS, model, "{\"at_ms\":2,\"id\":-1}"))?
+    for state in ["Absent", "Partial", "Downloading", "Verifying", "Installed", "Failed"] {
+        let m = model_text(state, "{\"received\":4,\"total\":4}", "null")
+        assert message_golden(34, snapshot_text(SETTINGS, m, "null"))?
+    }
+    assert message_golden(34, snapshot_text(SETTINGS, model_text("Failed", "null", "-6"), "null"))?
+    for mode in ["Hold", "Toggle", "Lock"] {
+        assert message_golden(34, snapshot_text(SETTINGS.replace("Hold", mode), model, "null"))?
+    }
+    for paste in ["CtrlV", "CtrlShiftV", "ShiftInsert"] {
+        assert message_golden(34, snapshot_text(SETTINGS.replace("CtrlV", paste), model, "null"))?
+    }
+    let never = SETTINGS.replace("60000", "null").replace("\"active_model\":null", "\"active_model\":\"m\"")
+    assert message_golden(34, snapshot_text(never, model, "null"))?
+    let text = snapshot_text(SETTINGS, model, "null")
+    for backend in ["Parakeet", "Moonshine", "Whisper"] {
+        assert message_golden(34, text.replace("Moonshine", backend))?
+    }
+    for kind in ["Microphone", "InputMonitoring", "Accessibility"] {
+        assert message_golden(34, text.replace("Microphone", kind))?
+    }
+    for state in ["Granted", "Denied", "Unknown", "NotNeeded"] {
+        assert message_golden(34, text.replace("Granted", state))?
+    }
+}
+
+test "every reply has its frozen text" {
+    assert message_golden(35, "{\"command_id\":1,\"error\":null}")?
+    for code in ["Invalid", "Busy", "Denied", "Unavailable", "TooLarge", "Failed"] {
+        assert message_golden(35, "{\"command_id\":1,\"error\":{\"code\":\"$code\",\"message\":\"m\"}}")?
+    }
+}
+
+test "every command action has its frozen text" {
+    assert command_golden("SetSettings", "{\"settings\":$SETTINGS}")?
+    for action in ["Download", "CancelDownload", "DeleteModel", "Activate"] {
+        assert command_golden(action, "{\"id\":\"moonshine-tiny-en\"}")?
+    }
+    assert command_golden("ListHistory", "{\"before\":null,\"limit\":50}")?
+    assert command_golden("ListHistory", "{\"before\":{\"at_ms\":5,\"id\":6},\"limit\":1}")?
+    for action in ["CopyHistory", "DeleteHistory", "DeleteRule"] {
+        assert command_golden(action, "{\"id\":12}")?
+    }
+    assert command_golden("SaveRule", "{\"rule\":{\"id\":0,\"from_text\":\"a\",\"to_text\":\"b\",\"enabled\":false}}")?
+    for kind in ["Microphone", "InputMonitoring", "Accessibility"] {
+        assert command_golden("OpenPermission", "{\"kind\":\"$kind\"}")?
+    }
+}
+
+test "cancel carries only its session" {
+    let out = std.bytes.Bytes.new()
+    put_ui_request(mut out, .Cancel { session_id: 8 })?
+    let f = ui_frame(out)?
+    assert f.tag == 48 && f.body.len() == 8
+    let .Cancel(session_id) = read_ui_request(f)? else { assert false; return }
+    assert session_id == 8
+}
+
+test "pills outside their range are refused" {
+    assert message_refused(32, "{\"session_id\":0,\"face\":\"Hidden\",\"level\":0}")
+    assert message_refused(32, "{\"session_id\":1,\"face\":\"Hidden\",\"level\":1.01}")
+    assert message_refused(32, "{\"session_id\":1,\"face\":\"Hidden\",\"level\":-0.01}")
+    assert message_refused(32, "{\"session_id\":1.0,\"face\":\"Hidden\",\"level\":0}")
+    assert message_refused(32, "{\"session_id\":\"1\",\"face\":\"Hidden\",\"level\":0}")
+    assert put_refused(.Pill(Pill { session_id: 1, face: .Listening, level: std.f32.NAN }))
+    assert put_refused(.Pill(Pill { session_id: 0, face: .Listening, level: 0.0 }))
+}
+
+test "missing, extra, duplicate and mistyped fields are refused" {
+    assert message_refused(33, "{}")
+    assert message_refused(33, "{\"tab\":\"settings\"}")
+    assert message_refused(33, "{\"tab\":{\"Settings\":{}}}")
+    assert message_refused(33, "{\"tab\":\"Settings\",\"x\":1}")
+    assert message_refused(33, "{\"tab\":\"Settings\",\"tab\":\"Settings\"}")
+    assert message_refused(33, "{\"tab\":\"Settings\"} {}")
+    assert message_refused(33, "[]")
+    assert message_refused(35, "{\"command_id\":1}")
+    assert message_refused(35, "{\"command_id\":0,\"error\":null}")
+    assert message_refused(35, "{\"command_id\":1,\"error\":{\"code\":\"Busy\",\"message\":\"\\uD800\"}}")
+    let model = model_text("Absent", "null", "null")
+    let good = snapshot_text(SETTINGS, model, "null")
+    assert !message_refused(34, good)
+    assert message_refused(34, good.replace("\"next\":null,", ""))
+    assert message_refused(34, good.replace(",\"error\":null", ""))
+    assert message_refused(34, good.replace("\"unload_ms\":60000,", ""))
+    assert message_refused(34, good.replace("\"ms\":3", "\"ms\":3,\"ms\":3"))
+}
+
+test "inconsistent model state is refused" {
+    assert message_refused(34, snapshot_text(SETTINGS, model_text("Downloading", "{\"received\":5,\"total\":4}", "null"), "null"))
+    assert message_refused(34, snapshot_text(SETTINGS, model_text("Installed", "null", "-1"), "null"))
+}
+
+test "malformed commands are refused" {
+    assert command_refused("{\"command_id\":0,\"action\":\"Activate\",\"args\":{\"id\":\"m\"}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"Erase\",\"args\":{\"id\":\"m\"}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"Activate\",\"args\":{}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"Activate\",\"args\":null}")
+    assert command_refused("{\"command_id\":1,\"action\":\"Activate\",\"args\":{\"id\":\"m\",\"path\":\"/\"}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"Activate\"}")
+    assert command_refused("{\"command_id\":1,\"action\":\"DeleteRule\",\"args\":{\"id\":\"1\"}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"ListHistory\",\"args\":{\"limit\":5}}")
+    assert command_refused("{\"command_id\":1,\"action\":\"SaveRule\",\"args\":{\"rule\":{\"id\":-1,\"from_text\":\"a\",\"to_text\":\"b\",\"enabled\":true}}}")
+}
+
+test "UI tags are refused on the wrong pipe" {
+    let body = std.bytes.of_str("{\"tab\":\"Models\"}")
+    for tag in 0u64..256 {
+        let t = tag.to_u8()
+        let refused = try { let _ = read_ui_message(Frame { tag: t, body: body.clone() })?; false } catch { std.Malformed { .. } => true }
+        assert refused == (t != 33)
+        let cancelled = try { let _ = read_ui_request(Frame { tag: t, body: [1, 0, 0, 0, 0, 0, 0, 0] })?; true } catch { std.Malformed { .. } => false }
+        assert cancelled == (t == 48)
+    }
+}
+
+test "an oversized snapshot is refused before output changes" {
+    let device = Device { id: "d", name: std.text.from_utf8(Vec.filled(MAX_FRAME, 97))?, default: false }
+    let snapshot = Snapshot {
+        revision: 1
+        settings: Settings { chord: "", mode: .Hold, device_id: "", unload_ms: .None, polish: false, paste: .CtrlV, active_model: .None }
+        devices: [move device], permissions: [], models: [], history: [], next: .None, rules: []
+    }
+    assert put_refused(.Snapshot(move snapshot))
+}
+
+test "a repeated or reordered command is recognizable" {
+    let c = Command { command_id: 5, action: .DeleteRule { id: 1 } }
+    assert c.is_after(4)
+    assert !c.is_after(5)
+    assert !c.is_after(6)
+}

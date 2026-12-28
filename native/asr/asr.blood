@@ -1,0 +1,18 @@
+/// Blood side of the asr half of `voice_bridge.h`. N2 replaces the recognizer stub.
+namespace vox.asr
+
+pub const ABI_VERSION: u32 = 1
+
+extern service VxAsr {
+    fn abi_version() -> u32 = "vx_abi_version"
+    fn open(backend: i32, dir: [u8], threads: i32, mut out: u64) -> i32 = "vx_asr_open"
+    fn decode(asr: u64, pcm: [f32], sample_rate: i32, lang: [u8], prompt: [u8]) -> i32 = "vx_asr_decode"
+    fn text(asr: u64, mut out: [u8]) -> i64 = "vx_asr_text"
+    fn close(asr: u64) = "vx_asr_close"
+    fn vad_open(model: [u8], mut out: u64) -> i32 = "vx_vad_open"
+    fn vad_feed(vad: u64, pcm: [f32]) -> i32 = "vx_vad_feed"
+    fn vad_reset(vad: u64) = "vx_vad_reset"
+    fn vad_close(vad: u64) = "vx_vad_close"
+}
+
+pub fn abi_matches() -> bool needs { VxAsr } { VxAsr.abi_version() == ABI_VERSION }

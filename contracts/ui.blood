@@ -1,0 +1,119 @@
+/// Frozen UI schema and its strict JSON codec. PLAN.md section 2 is normative.
+namespace vox.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Face { Hidden, Listening, Working, Error }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Tab { Settings, Models, History, Dictionary, Permissions }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ActivationMode { Hold, Toggle, Lock }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PasteChord { CtrlV, CtrlShiftV, ShiftInsert }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum InstallState { Absent, Partial, Downloading, Verifying, Installed, Failed }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ReplyCode { Invalid, Busy, Denied, Unavailable, TooLarge, Failed }
+
+/// `Hidden` clears all bars and closes only the matching session.
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Pill { pub session_id: u64, pub face: Face, pub level: f32 }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct OpenMain { pub tab: Tab }
+
+/// `unload_ms` of `.None` means never.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Settings {
+    pub chord: str
+    pub mode: ActivationMode
+    pub device_id: str
+    pub unload_ms: Option<u64>
+    pub polish: bool
+    pub paste: PasteChord
+    pub active_model: Option<str>
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Device { pub id: str, pub name: str, pub default: bool }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct PermissionRow { pub kind: Permission, pub state: PermissionState }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Progress { pub received: u64, pub total: u64 }
+
+/// `error` is set only when `state` is `Failed`.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct ModelState {
+    pub id: str
+    pub name: str
+    pub backend: Backend
+    pub license: str
+    pub installed_bytes: u64
+    pub state: InstallState
+    pub progress: Option<Progress>
+    pub error: Option<i32>
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct HistoryRow {
+    pub id: i64
+    pub at_ms: i64
+    pub raw: str
+    pub final: str
+    pub app: str
+    pub model: str
+    pub ms: i64
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Cursor { pub at_ms: i64, pub id: i64 }
+
+/// `id` 0 asks for an insert.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Rule { pub id: i64, pub from_text: str, pub to_text: str, pub enabled: bool }
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Snapshot {
+    pub revision: u64
+    pub settings: Settings
+    pub devices: Vec<Device>
+    pub permissions: Vec<PermissionRow>
+    pub models: Vec<ModelState>
+    pub history: Vec<HistoryRow>
+    pub next: Option<Cursor>
+    pub rules: Vec<Rule>
+}
+
+/// The variant is the wire `action`, its fields are the wire `args`.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub enum CommandAction {
+    SetSettings { settings: Settings }
+    Download { id: str }
+    CancelDownload { id: str }
+    DeleteModel { id: str }
+    Activate { id: str }
+    ListHistory { before: Option<Cursor>, limit: u32 }
+    CopyHistory { id: i64 }
+    DeleteHistory { id: i64 }
+    DeleteRule { id: i64 }
+    SaveRule { rule: Rule }
+    OpenPermission { kind: Permission }
+}
+
+/// `command_id` is nonzero and strictly increasing per UI connection.
+@derive(Eq, Show)
+pub struct Command { pub command_id: u64, pub action: CommandAction }
+
+/// `message` is safe to display.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct ReplyError { pub code: ReplyCode, pub message: str }
+
+/// `error` of `.None` is success.
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Reply { pub command_id: u64, pub error: Option<ReplyError> }

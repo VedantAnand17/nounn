@@ -1,0 +1,33 @@
+/// Vocabulary of the pure state machine. F2 prepares `Engine`, C1 implements it.
+namespace vox.engine
+
+/// Results carry the session they belong to, so a stale one can be ignored.
+@derive(Eq, Show)
+pub enum Event {
+    KeyDown
+    KeyUp
+    Cancel
+    MicReady { session_id: u64 }
+    Ready { session_id: u64 }
+    Text { session_id: u64, text: str }
+    Polished { session_id: u64, text: str }
+    PolishFailed { session_id: u64 }
+    Injected { session_id: u64, delivery: vox.contracts.Delivery }
+    Failed { session_id: u64, stage: vox.contracts.Stage }
+    WorkerExited
+    Tick
+}
+
+@derive(Eq, Show)
+pub enum Action {
+    StartMic { session_id: u64 }
+    StopMic { session_id: u64 }
+    WarmModel { session_id: u64 }
+    Finish { session_id: u64 }
+    KillWorker
+    Polish { session_id: u64, text: str }
+    CancelPolish { session_id: u64 }
+    Inject { session_id: u64, text: str }
+    CancelInject { session_id: u64 }
+    FlashError { stage: vox.contracts.Stage }
+}

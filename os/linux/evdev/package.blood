@@ -1,0 +1,15 @@
+Package {
+    name: "vox.linux.evdev"
+    caps: []
+    deps: [
+        Dep { name: "vox.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        linux: Link {
+            c_sources: ["csrc/vx_evdev.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

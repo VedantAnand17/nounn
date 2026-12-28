@@ -1,0 +1,2 @@
+/// The floating pill. U0 freezes the signatures, U1 implements them.
+namespace vox.ui.pill

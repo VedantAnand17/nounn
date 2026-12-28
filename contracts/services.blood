@@ -1,0 +1,84 @@
+/// Frozen OS and hardware boundaries. Nothing here blocks longer than one frame.
+namespace vox.contracts
+
+/// Microphone. `read` never blocks and returns the number of samples written.
+pub service Mic {
+    fn start(device: str) fails { HostError }
+    fn read(mut out: [f32]) -> u64 fails { HostError }
+    fn dropped() -> u64
+    fn stop()
+}
+
+/// The ASR worker, seen from `vox`. `poll` never blocks. `kill` is cancel and unload.
+/// PCM and `finish` queue in order from `warm` on and are sent once the matching Ready arrives.
+/// `feed` fails, and the session with it, when unsent PCM would pass `PCM_QUEUE` samples.
+/// A short pipe write keeps its suffix for a later `poll`. `kill` drops everything queued.
+/// `poll` never returns an event of an earlier session or worker.
+pub service AsrLink {
+    fn warm(session_id: u64, model: ModelRef) fails { HostError }
+    fn feed(session_id: u64, pcm: [f32]) fails { HostError }
+    fn finish(session_id: u64) fails { HostError }
+    fn poll() -> Option<AsrEvent> fails { HostError }
+    fn kill()
+    fn wake_fd() -> Option<i32>
+}
+
+/// Global push-to-talk key. `poll` never blocks.
+pub service Hotkeys {
+    fn bind(chord: str) fails { HostError }
+    fn poll() -> Option<HotkeyEdge>
+    fn wake_fd() -> Option<i32>
+}
+
+/// Puts text into the focused app, one operation at a time.
+/// `start` fails while an operation or its clipboard cleanup is pending.
+/// `poll` advances the work: keep calling it until cleanup is finished.
+/// `cancel` is true only before the first key or paste is dispatched, and then nothing is delivered.
+/// False leaves the pending result intact.
+/// The saved clipboard comes back after the paste delay, or after a true `cancel`, only while
+/// ownership and generation are both known to be unchanged.
+pub service Injector {
+    fn start(session_id: u64, text: str) fails { HostError }
+    fn poll() -> Option<Delivery> fails { HostError }
+    fn cancel(session_id: u64) -> bool
+}
+
+/// Tray icon and menu. `poll` never blocks.
+pub service Tray {
+    fn show(face: TrayFace) fails { HostError }
+    fn poll() -> Option<TrayCommand>
+    fn wake_fd() -> Option<i32>
+}
+
+pub service Notify {
+    fn send(title: str, body: str) fails { HostError }
+}
+
+pub service Permissions {
+    fn status(p: Permission) -> PermissionState
+    fn open_settings(p: Permission) fails { HostError }
+}
+
+/// HTTPS through the system `curl`. Nothing here blocks: start, then poll.
+pub service Net {
+    fn download(url: str, part: str, bytes: u64) fails { HostError }
+    fn download_poll() -> Option<DownloadEnd> fails { HostError }
+    fn download_cancel()
+    fn post(url: str, key: str, body: str, timeout_ms: u64) fails { HostError }
+    fn post_cancel()
+    fn post_poll() -> Option<PostEnd> fails { HostError }
+}
+
+/// OS keychain. API keys never go in SQL, files or argv.
+pub service Secrets {
+    fn get(name: str) -> Option<str> fails { HostError }
+    fn set(name: str, value: str) fails { HostError }
+}
+
+/// Bounded extraction of one verified archive. Nothing here blocks: start, then poll.
+/// `start` fails while a job is pending. `cancel` asks for a stop: keep polling for the end.
+pub service Archive {
+    fn start(job: ArchiveJob) fails { HostError }
+    fn poll() -> Option<ArchiveEnd> fails { HostError }
+    fn cancel()
+}

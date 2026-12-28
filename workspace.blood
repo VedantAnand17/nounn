@@ -1,5 +1,29 @@
 Workspace {
     toolchain: "0.0.25"
-    members: []
-    grants: []
+    members: [
+        "contracts"
+        "fakes"
+        "core/engine"
+        "core/text"
+        "core/session"
+        "core/store"
+        "core/models"
+        "core/polish"
+        "native/mic"
+        "native/asr"
+        "native/asr_client"
+        "os/net"
+        "os/linux/portal"
+        "os/linux/evdev"
+        "os/linux/x11"
+        "os/linux/inject"
+        "os/linux/tray"
+        "ui/pill"
+        "ui/main"
+        "ui/app"
+        "app/linux"
+    ]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    ]
 }

@@ -1,0 +1,13 @@
+/// The resident `vox` program on Linux. A1 wires the layers here.
+namespace vox.app.linux
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { vox.mic.VxMic } {
+        if !vox.mic.abi_matches() {
+            std.sys.Stdio.eprintln("vox: voice_bridge ABI mismatch")
+            return 1
+        }
+        std.sys.Stdio.eprintln("vox: stub, ABI ${vox.mic.ABI_VERSION} ok")
+        0
+    }
+}

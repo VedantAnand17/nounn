@@ -1,0 +1,16 @@
+/// Blood side of the mic half of `voice_bridge.h`. N1 replaces the capture stub.
+namespace vox.mic
+
+pub const ABI_VERSION: u32 = 1
+
+extern service VxMic {
+    fn abi_version() -> u32 = "vx_abi_version"
+    fn devices(mut out: [u8]) -> i64 = "vx_mic_devices"
+    fn open(device: [u8], mut out: u64) -> i32 = "vx_mic_open"
+    fn read(mic: u64, mut out: [f32]) -> i64 = "vx_mic_read"
+    fn dropped(mic: u64) -> u64 = "vx_mic_dropped"
+    fn close(mic: u64) = "vx_mic_close"
+    fn test_push(mic: u64, pcm: [f32]) -> u64 = "vx_test_push"
+}
+
+pub fn abi_matches() -> bool needs { VxMic } { VxMic.abi_version() == ABI_VERSION }
