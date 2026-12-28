@@ -31,3 +31,24 @@ pub enum Action {
     CancelInject { session_id: u64 }
     FlashError { stage: vox.contracts.Stage }
 }
+
+@derive(Copy, Eq, Show)
+pub enum Worker { Absent, Loading, Ready }
+
+pub struct Engine {
+    pub phase: vox.contracts.Phase = .Idle
+    pub session_id: u64 = 0
+    pub raw: str = ""
+    pub polish: bool = false
+    pub worker: Worker = .Absent
+    pub idle_since_ms: u64 = 0
+    pub unload_after_ms: u64 = 60_000
+}
+
+/// Cancel during injection denotes an accepted cancellation. C7 keeps late delivery pending.
+pub fn Engine.step(mut e: Engine, move ev: Event, now_ms: u64) -> Vec<Action> {
+    let _ = e.phase
+    let _ = ev
+    let _ = now_ms
+    []
+}

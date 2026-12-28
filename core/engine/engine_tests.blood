@@ -1,0 +1,154 @@
+namespace vox.engine
+
+priv fn transcribing(polish: bool) -> Engine {
+    let e = Engine { polish }
+    let _ = e.step(.KeyDown, 1)
+    let _ = e.step(.MicReady { session_id: 1 }, 2)
+    let _ = e.step(.Ready { session_id: 1 }, 3)
+    let _ = e.step(.KeyUp, 4)
+    e
+}
+
+test "capture starts once and finishes after exactly one stop" {
+    let e = Engine {}
+    assert e.step(.KeyDown, 10) == [Action.StartMic(1), Action.WarmModel(1)]
+    assert e.phase is .Arming && e.worker is .Loading
+    assert e.step(.KeyDown, 11).len() == 0
+    assert e.step(.MicReady(1), 12).len() == 0 && e.phase is .Recording
+    assert e.step(.KeyUp, 13) == [Action.StopMic(1), Action.Finish(1)]
+    assert e.step(.KeyUp, 14).len() == 0 && e.phase is .Transcribing
+}
+
+test "release before capture and cancellation before Ready abort the loading worker" {
+    for release in [true, false] {
+        let e = Engine {}
+        let _ = e.step(.KeyDown, 1)
+        assert e.worker is .Loading
+        let actions = if release { e.step(.KeyUp, 2) } else { e.step(.Cancel, 2) }
+        assert actions == [Action.StopMic(1), Action.KillWorker]
+        assert e.phase is .Idle && e.worker is .Absent
+        assert e.step(.Ready(1), 3).len() == 0
+        assert e.step(.Text { session_id: 1, text: "late" }, 4).len() == 0
+        assert e.step(.Tick, 90_000).len() == 0
+    }
+}
+
+test "old sessions and wrong phase results never deliver text" {
+    let e = transcribing(false)
+    assert e.phase is .Transcribing
+    assert e.step(.Cancel, 5) == [Action.KillWorker]
+    let _ = e.step(.KeyDown, 6)
+    let current = e.session_id
+    assert current > 1
+    assert e.step(.MicReady(1), 7).len() == 0 && e.phase is .Arming
+    assert e.step(.Text { session_id: current, text: "early" }, 8).len() == 0
+    let _ = e.step(.MicReady(current), 9)
+    let _ = e.step(.Ready(current), 9)
+    let _ = e.step(.KeyUp, 10)
+    assert e.step(.Text { session_id: 1, text: "stale" }, 11).len() == 0
+    assert e.step(.Text { session_id: current, text: "ok" }, 12) == [
+        Action.Inject { session_id: current, text: "ok" }
+    ]
+    let cancel = e.step(.Cancel, 13)
+    assert cancel.contains(Action.CancelInject(current))
+    assert e.phase is .Idle
+    assert e.step(.Injected { session_id: current, delivery: .Typed }, 14).len() == 0
+}
+
+test "retained worker unloads once sixty seconds after returning idle" {
+    let e = transcribing(false)
+    assert e.worker is .Ready && e.unload_after_ms == 60_000
+    let _ = e.step(.Text { session_id: 1, text: "dictated" }, 10)
+    assert e.phase is .Injecting
+    assert e.step(.Tick, 90_000).len() == 0
+    let _ = e.step(.Injected { session_id: 1, delivery: .Pasted }, 90_010)
+    assert e.phase is .Idle && e.idle_since_ms == 90_010
+    assert e.step(.Tick, 150_009).len() == 0
+    assert e.step(.Tick, 150_010) == [Action.KillWorker]
+    assert e.worker is .Absent && e.step(.Tick, 200_000).len() == 0
+}
+
+test "polish failure falls back to raw while success injects the accepted text" {
+    for failed in [true, false] {
+        let e = transcribing(true)
+        assert e.step(.Text { session_id: 1, text: "raw" }, 5) == [
+            Action.Polish { session_id: 1, text: "raw" }
+        ]
+        assert e.phase is .PostProcessing && e.raw == "raw"
+        let result = if failed { Event.PolishFailed(1) } else { Event.Polished { session_id: 1, text: "fixed" } }
+        let expected = if failed { "raw" } else { "fixed" }
+        assert e.step(move result, 6) == [Action.Inject { session_id: 1, text: expected }]
+        assert e.phase is .Injecting
+    }
+}
+
+test "silence returns idle without polish or injection" {
+    for blank in ["", "   "] {
+        let e = transcribing(true)
+        assert e.phase is .Transcribing
+        assert e.step(.Text { session_id: 1, text: blank.clone() }, 5).len() == 0
+        assert e.phase is .Idle
+    }
+}
+
+test "clipboard fallback completes once and delivery failure flashes without retry" {
+    let e = transcribing(false)
+    assert e.step(.Text { session_id: 1, text: "keep" }, 5) == [
+        Action.Inject { session_id: 1, text: "keep" }
+    ]
+    assert e.raw == "keep"
+    assert e.step(.Injected { session_id: 1, delivery: .ClipboardOnly }, 6).len() == 0
+    assert e.phase is .Idle
+    let other = transcribing(false)
+    let _ = other.step(.Text { session_id: 1, text: "keep" }, 5)
+    let actions = other.step(.Failed { session_id: 1, stage: .Inject }, 6)
+    assert actions.contains(Action.FlashError(.Inject))
+    assert !actions.contains(Action.Inject { session_id: 1, text: "keep" })
+    assert other.phase is .Idle
+}
+
+test "worker loss stops an active microphone and reports an error" {
+    let e = Engine {}
+    let _ = e.step(.KeyDown, 1)
+    let _ = e.step(.MicReady(1), 2)
+    let actions = e.step(.WorkerExited, 3)
+    assert actions.contains(Action.StopMic(1))
+    assert actions.contains(Action.FlashError(.Asr))
+    assert e.phase is .Idle && e.worker is .Absent
+    assert e.step(.WorkerExited, 4).len() == 0
+}
+
+test "seeded edges balance capture across failures and repeated events" {
+    let e = Engine {}
+    let seed: u64 = 137
+    let starts: u64 = 0
+    let stops: u64 = 0
+    for i in 0u64..2000 {
+        seed = (seed * 48271) % 2147483647
+        let id = e.session_id
+        let events: Vec<Event> = [.KeyDown, .KeyUp, .Cancel, .MicReady(id), .Ready(id),
+            .Tick, .WorkerExited, .Failed { session_id: id, stage: .Mic },
+            .Text { session_id: id, text: "text" }, .Injected { session_id: id, delivery: .Typed }]
+        let actions = e.step(events[seed % events.len()].clone(), i)
+        for action in actions {
+            if action is .StartMic { .. } { starts += 1 }
+            if action is .StopMic { .. } { stops += 1 }
+            assert stops <= starts && starts <= stops + 1
+        }
+        if e.phase is .Idle { assert starts == stops }
+    }
+    for action in e.step(.Cancel, 2000) {
+        if action is .StopMic { .. } { stops += 1 }
+    }
+    assert starts > 0 && starts == stops && e.phase is .Idle
+}
+
+test "cancel during polish suppresses late completion" {
+    let e = transcribing(true)
+    let _ = e.step(.Text { session_id: 1, text: "raw" }, 5)
+    assert e.phase is .PostProcessing
+    let actions = e.step(.Cancel, 6)
+    assert actions.contains(Action.CancelPolish(1))
+    assert e.phase is .Idle
+    assert e.step(.Polished { session_id: 1, text: "late" }, 7).len() == 0
+}
