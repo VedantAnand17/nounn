@@ -1,0 +1,11 @@
+# Template, off by default. Copy to ~/.config/autostart/vox.desktop to start Vox at login.
+# Use this or vox.service, not both.
+[Desktop Entry]
+Type=Application
+Name=Vox
+Comment=Start Vox dictation at login
+Exec=/usr/bin/vox
+Icon=vox
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Stage the file tree shared by the .deb, .rpm and AppImage.
+
+Usage: stage.py BIN_DIR OUT_ROOT
+
+BIN_DIR holds the release builds of vox, vox-asr and vox-ui.
+Needs strip, patchelf and the inputs from `tools/fetch-native --ci-assets`.
+"""
+
+import hashlib
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PROGRAMS = ("vox", "vox-asr", "vox-ui")
+BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
+WGPU_ZIP = "wgpu-linux-x86_64-release.zip"
+
+
+def read(path):
+    if not path.is_file():
+        raise ValueError(f"missing {path}")
+    return path.read_bytes()
+
+
+def pinned(path, sha256):
+    data = read(path)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != sha256:
+        raise ValueError(f"{path}: SHA-256 is {actual}, expected {sha256}")
+    return data
+
+
+def assets(root):
+    """Map every installed path except the programs to its verified bytes."""
+    native = root / "vendor/native"
+    pins = json.loads(read(root / "tools/native-pins.json"))
+    third_party = read(root / "THIRD_PARTY.md")
+    zip_path = native / WGPU_ZIP
+    pinned(zip_path, pins["ci"][WGPU_ZIP]["sha256"])
+    with zipfile.ZipFile(zip_path) as archive:
+        wgpu = archive.read("lib/libwgpu_native.so")
+
+    silero = "fixtures/silero_vad.onnx"
+    notices = "ThirdPartyNotices.txt"
+    share = "usr/share/vox"
+    licenses = "usr/share/licenses/vox"
+    files = {
+        "usr/lib/vox/libwgpu_native.so": wgpu,
+        f"{share}/silero_vad.onnx": pinned(
+            root / silero, pins["files"][silero]["sha256"]
+        ),
+        f"{share}/models.json": read(root / "core/models/models.json"),
+        f"{share}/archive-policy.json": read(root / "core/models/archive-policy.json"),
+        f"{share}/70-vox-evdev.rules": read(HERE / "70-vox-evdev.rules"),
+        f"{share}/autostart/vox.desktop": read(HERE / "vox-autostart.desktop"),
+        "usr/share/applications/vox.desktop": read(HERE / "vox.desktop"),
+        "usr/share/icons/hicolor/scalable/apps/vox.svg": read(HERE / "vox.svg"),
+        "usr/lib/systemd/user/vox.service": read(HERE / "vox.service"),
+        f"{licenses}/LICENSE": read(root / "LICENSE"),
+        f"{licenses}/THIRD_PARTY.md": third_party,
+        f"{licenses}/onnxruntime/{notices}": pinned(
+            native / notices, pins["ci"][notices]["sha256"]
+        ),
+    }
+    for path in sorted((root / "docs/licenses").iterdir()):
+        files[f"{licenses}/docs/licenses/{path.name}"] = read(path)
+    for name in BLOOD_NOTICES:
+        data = read(native / "blood" / name)
+        row = f"| `{name}` | `{hashlib.sha256(data).hexdigest()}` |"
+        if row.encode() not in third_party:
+            raise ValueError(f"blood/{name} does not match its hash in THIRD_PARTY.md")
+        files[f"{licenses}/blood/{name}"] = data
+    return files
+
+
+def stage(bins, out, root=ROOT):
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out} is not empty")
+    # Read and verify everything before the first write.
+    files = assets(root)
+    programs = {f"usr/bin/{name}": read(bins / name) for name in PROGRAMS}
+    for name, data in (files | programs).items():
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o755 if name in programs else 0o644)
+    for path in [out, *out.rglob("*")]:
+        if path.is_dir():
+            path.chmod(0o755)
+    # Strip first: stripping a patched ELF can corrupt it.
+    subprocess.run(
+        ["strip", "--strip-unneeded", *(out / p for p in programs)], check=True
+    )
+    # Blood's ui package links with /usr/local/lib. This works at any install prefix.
+    rpath = ["patchelf", "--set-rpath", "$ORIGIN/../lib/vox"]
+    subprocess.run([*rpath, out / "usr/bin/vox-ui"], check=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    try:
+        stage(Path(sys.argv[1]), Path(sys.argv[2]))
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"stage: {e}")

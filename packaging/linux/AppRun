@@ -1,0 +1,8 @@
+#!/bin/sh
+# Put the bundled vox-asr and vox-ui on PATH. The worker finds the bundled Silero model
+# through its cwd fallback, fixtures/silero_vad.onnx, because /usr/share/vox is absent.
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+export PATH="$here/usr/bin:$PATH"
+cd "$here/usr/share/vox"
+exec "$here/usr/bin/vox" "$@"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vox
+GenericName=Dictation
+Comment=Hold a key, speak, and the text lands in the focused app
+Exec=vox
+Icon=vox
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;microphone;transcribe;
