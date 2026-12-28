@@ -1,2 +1,15 @@
 /// Replacement rules and tidying. F2 prepares the signatures, C3 implements them.
 namespace vox.text
+
+pub struct Rule {
+    pub from: str
+    pub to: str
+    pub enabled: bool = true
+}
+
+pub fn apply(text: str, rules: Vec<Rule>) -> str {
+    let _ = rules
+    text.clone()
+}
+
+pub fn tidy(text: str) -> str { text.clone() }
