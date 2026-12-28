@@ -1,0 +1,213 @@
+namespace vox.ui.main
+
+/// Every id is on the page, inside its width, and clear of every other one.
+fn apart(g: Stage, ids: Vec<ui.Id>) -> bool {
+    for i in 0..ids.len() {
+        let .Some(a) = g.w.rect_of(ids[i]) else { return false }
+        if a.w <= 0.0 || a.h <= 0.0 || a.x < 20.0 || a.x + a.w > W - 20.0 { return false }
+        for j in 0..i {
+            let .Some(b) = g.w.rect_of(ids[j]) else { return false }
+            if a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h { return false }
+        }
+    }
+    ids.len() > 1
+}
+
+/// The text and the buttons of one `line`.
+fn sides(at: ui.Id) -> Vec<ui.Id> { [at.child("about").child("title"), at.child("controls")] }
+
+fn edited(s: UiState, change: |mut vox.contracts.Settings| -> ()) -> vox.contracts.CommandAction {
+    let settings = s.snapshot.settings.clone()
+    change(mut settings)
+    .SetSettings { settings }
+}
+
+test "nothing overlaps on any tab at normal and at 1.5 times text size" {
+    for scale in [1.0f32, 1.5] {
+        let g = stage(scale)
+        show(mut g, Peer { s: sample(.Settings) })
+        let at = page("settings")
+        let ids: Vec<ui.Id> = [at.child("shortcut").child("chord").child("key"), at.child("shortcut").child("chord").child("save"), at.child("microphone").child("default"), at.child("microphone").index(0)]
+        ids.append_copy(sides(at.child("shortcut").child("mode")))
+        ids.append_copy(sides(at.child("memory").child("unload")))
+        assert apart(g, ids)
+
+        show(mut g, Peer { s: sample(.Models) })
+        let ids: Vec<ui.Id> = []
+        for i in 0..6u64 { ids.append_copy(sides(page("models").index(i).child("model").child("state"))) }
+        assert apart(g, ids)
+
+        show(mut g, Peer { s: sample(.History) })
+        let ids: Vec<ui.Id> = [page("history").child("pages")]
+        for i in 1..3u64 { ids.append_copy(sides(page("history").index(i).child("row").child("text"))) }
+        assert apart(g, ids)
+
+        show(mut g, Peer { s: sample(.Dictionary) })
+        assert apart(g, [page("dictionary").child("later"), page("dictionary").child("rules")])
+
+        show(mut g, Peer { s: sample(.Permissions) })
+        let at = page("permissions")
+        let ids: Vec<ui.Id> = [at.child("about")]
+        ids.append_copy(sides(at.child("polish").child("later")))
+        for i in 0..2u64 { ids.append_copy(sides(at.child("permissions").index(i).child("permission"))) }
+        assert apart(g, ids)
+    }
+}
+
+test "general sends a new shortcut only after an edit" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Settings) }
+    show(mut g, p)
+    let save = page("settings").child("shortcut").child("chord").child("save")
+    tap(mut g, mut p, save)
+    assert p.sent.is_empty()
+    let before = p.s.snapshot.settings.clone()
+    assert on(mut p.s, .Settings { msg: .Edit { field: 0, text: " F9 " } }) is .None
+    show(mut g, p)
+    tap(mut g, mut p, save)
+    before.chord = "F9"
+    assert p.sent == [vox.contracts.CommandAction.SetSettings { settings: before }]
+}
+
+test "two quick general clicks both survive" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Settings) }
+    let want = edited(p.s, |mut n| { n.mode = .Toggle; n.device_id = "usb" })
+    show(mut g, p)
+    let at = page("settings")
+    tap(mut g, mut p, at.child("shortcut").child("mode").child("controls").child("pick").child("items").child("Toggle"))
+    tap(mut g, mut p, at.child("microphone").index(0).child("device").child("action"))
+    assert p.sent == [want]
+}
+
+test "0.1 offers no lock, unload choice, polish switch or whisper, and 0.2 does" {
+    for v02 in [false, true] {
+        let s = sample(.Settings)
+        s.snapshot.models[0].backend = .Whisper
+        let w = ui.Scene.open<TabMsg>(512, W, 2_000.0)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, |s, mut v| {
+            v.col("g", ui.Box {}) { mut v => draw_general(s, v02, mut v) }
+            v.col("m", ui.Box {}) { mut v => draw_catalog(s, v02, mut v) }
+            v.col("a", ui.Box {}) { mut v => draw_advanced(s, v02, mut v) }
+        })
+        let pick = ui.key("g").child("shortcut").child("mode").child("controls").child("pick").child("items")
+        assert w.rect_of(pick.child("Hold")) is .Some(_)
+        assert (w.rect_of(pick.child("Double-tap lock")) is .Some(_)) == v02
+        assert (w.rect_of(ui.key("g").child("memory").child("unload").child("controls").child("pick")) is .Some(_)) == v02
+        assert (w.rect_of(ui.key("m").index(0)) is .Some(_)) == v02 && w.rect_of(ui.key("m").index(1)) is .Some(_)
+        assert (w.rect_of(ui.key("a").child("polish").child("switch")) is .Some(_)) == v02
+    }
+}
+
+fn control(model: u64, name: str) -> ui.Id { page("models").index(model).child("model").child("state").child("controls").child(name) }
+
+test "each model state offers its own actions" {
+    let g = stage(1.0, 1_200.0)
+    let p = Peer { s: sample(.Models) }
+    show(mut g, p)
+    let want: [(str, vox.contracts.CommandAction); 7] = [
+        ("download", .Download { id: "a" }), ("cancel", .CancelDownload { id: "b" }), ("download", .Download { id: "c" })
+        ("delete", .DeleteModel { id: "d" }), ("use", .Activate { id: "e" }), ("download", .Download { id: "f" }), ("delete", .DeleteModel { id: "f" })
+    ]
+    let rows: [u64; 7] = [0, 1, 2, 3, 4, 5, 5]
+    for i in 0..7u64 {
+        tap(mut g, mut p, control(rows[i], want[i].0))
+        assert p.sent == [want[i].1.clone()]
+    }
+    assert g.w.rect_of(control(3, "active")) is .Some(_) && g.w.rect_of(control(3, "use")) is .None
+    assert g.w.rect_of(control(1, "progress")) is .Some(_) && g.w.rect_of(control(4, "active")) is .None
+    assert g.w.rect_of(control(6, "cancel")) is .None
+}
+
+test "model text names size, progress and failure" {
+    assert state_name(model("b", .Downloading)) == "Downloading, 122 of 488 MB"
+    assert state_name(model("a", .Absent)) == "Not downloaded"
+    assert megabytes(0) == "0 MB" && megabytes(9_000) == "under 1 MB" && megabytes(44_200_000) == "44 MB"
+    assert fraction(vox.contracts.Progress { received: 1, total: 4 }) == 0.25 && fraction(vox.contracts.Progress { received: 0, total: 0 }) == 0.0
+}
+
+test "history is newest first, pages, copies and deletes" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.History) }
+    show(mut g, p)
+    let at = page("history")
+    let (.Some(old), .Some(new)) = (g.w.rect_of(at.index(1)), g.w.rect_of(at.index(2))) else { assert false; return }
+    assert new.y < old.y
+    let controls = at.index(2).child("row").child("text").child("controls")
+    tap(mut g, mut p, controls.child("copy"))
+    assert p.sent == [vox.contracts.CommandAction.CopyHistory { id: 2 }]
+    tap(mut g, mut p, controls.child("delete"))
+    assert p.sent == [vox.contracts.CommandAction.DeleteHistory { id: 2 }]
+    assert g.w.rect_of(at.child("pages").child("newest")) is .None
+    tap(mut g, mut p, at.child("pages").child("older"))
+    assert p.sent == [vox.contracts.CommandAction.ListHistory { before: p.s.snapshot.next, limit: PAGE }]
+    tap(mut g, mut p, at.child("pages").child("newest"))
+    assert p.sent == [vox.contracts.CommandAction.ListHistory { before: .None, limit: PAGE }]
+    p.s.snapshot.history = []
+    show(mut g, p)
+    assert g.w.rect_of(at.child("empty")) is .Some(_)
+}
+
+test "history text is clipped between characters and dated in UTC" {
+    assert clip("abc", 3) == "abc" && clip("aé", 2) == "a…"
+    assert about(row(1, 1_798_553_100_000, "x")) == "2026-12-29 14:05 UTC, Firefox, 3.2 s"
+}
+
+test "the dictionary is read-only in 0.1" {
+    let g = stage(1.0)
+    show(mut g, Peer { s: sample(.Dictionary) })
+    let at = page("dictionary")
+    assert g.w.rect_of(at.child("later")) is .Some(_) && g.w.rect_of(at.child("editor")) is .None
+    let rule = at.child("rules").index(7).child("rule")
+    assert g.w.rect_of(rule) is .Some(_) && g.w.rect_of(rule.child("controls").child("delete")) is .None
+}
+
+test "the 0.2 dictionary edits a rule and clears once the snapshot has it" {
+    let s = sample(.Dictionary)
+    assert on(mut s, .Dictionary { msg: .Edit { field: 2, text: "7" } }) is .None
+    assert s.drafts == ["vocks", "vox", "7"]
+    assert on(mut s, .Dictionary { msg: .Edit { field: 1, text: "Vox" } }) is .None
+    let .Some(rule) = draft_rule(s) else { assert false; return }
+    assert rule == vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "Vox", enabled: true }
+    let next = s.snapshot.clone()
+    next.revision += 1
+    take_snapshot(mut s, next.clone())
+    assert s.drafts == ["vocks", "Vox", "7"]
+    next.rules = [rule.clone()]
+    take_snapshot(mut s, move next)
+    assert s.drafts == ["", "", "0"]
+}
+
+priv struct TabPeer { s: UiState, sent: Vec<TabMsg> }
+
+fn draw_editable(p: TabPeer, mut v: ui.View<TabMsg>) { v.col("g", ui.Box {}) { mut v => draw_rules(p.s, true, mut v) } }
+
+test "the 0.2 dictionary adds, switches and deletes" {
+    let s = sample(.Dictionary)
+    s.drafts = ["teh", "the", "0"]
+    let w = ui.Scene.open<TabMsg>(512, W, H)
+    let sh = ui.Window.headless(.Dark)
+    let p = TabPeer { s, sent: [] }
+    let controls = ui.key("g").child("rules").index(7).child("rule").child("controls")
+    for id in [ui.key("g").child("editor").child("fields").child("save"), controls.child("enable"), controls.child("delete"), controls.child("edit")] {
+        for _ in 0..2 {
+            w.invalidate()
+            let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_editable)
+        }
+        w.input_with(mut p, .Activate { id }, draw_editable, |mut p, move m, move c| { p.sent.push(move m); move c })
+    }
+    assert p.sent.len() == 4
+    assert p.sent[0] == .Submit { action: .SaveRule { rule: vox.contracts.Rule { id: 0, from_text: "teh", to_text: "the", enabled: true } } }
+    assert p.sent[1] == .Submit { action: .SaveRule { rule: vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "vox", enabled: false } } }
+    assert p.sent[2] == .Submit { action: .DeleteRule { id: 7 } }
+    assert p.sent[3] == .Edit { field: 2, text: "7" }
+}
+
+test "each permission opens its own settings" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Permissions) }
+    show(mut g, p)
+    tap(mut g, mut p, page("permissions").child("permissions").index(1).child("permission").child("controls").child("open"))
+    assert p.sent == [vox.contracts.CommandAction.OpenPermission { kind: .InputMonitoring }]
+}

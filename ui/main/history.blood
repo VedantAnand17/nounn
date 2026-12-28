@@ -1,0 +1,58 @@
+/// History: past dictations, newest first, one page at a time.
+namespace vox.ui.main
+
+const PAGE: u32 = 50
+/// Longest transcript shown. Copy always takes all of it.
+const PREVIEW: u64 = 280
+
+pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
+    let rows = s.snapshot.history
+    let older = !s.drafts.is_empty() && s.drafts[0] != ""
+    if rows.is_empty() && !older {
+        ui.kit.empty_state(mut v, "empty", "", "No dictations yet", "Hold your shortcut and speak. What you say is listed here.", "", DARK, .None)
+        return
+    }
+    for i in newest_first(rows) {
+        let r = rows[i]
+        v.row_ix(r.id.to_u64(), ui.Box {}) { mut v =>
+            card(mut v, "row", "", "") { mut v =>
+                let text = if r.final == "" { r.raw } else { r.final }
+                line(mut v, "text", clip(text, PREVIEW), about(r)) { mut v =>
+                    button(mut v, "copy", "Copy", .Secondary, .CopyHistory { id: r.id })
+                    button(mut v, "delete", "Delete", .Danger, .DeleteHistory { id: r.id })
+                }
+            }
+        }
+    }
+    v.row("pages", ui.Box { gap: 8.0 }) { mut v =>
+        if older { button(mut v, "newest", "Newest", .Secondary, .ListHistory { before: .None, limit: PAGE }) }
+        if s.snapshot.next is .Some(before) {
+            button(mut v, "older", "Older", .Secondary, .ListHistory { before: .Some(before), limit: PAGE })
+        }
+    }
+}
+
+pub fn on_history(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+    if msg is .Submit { action } && action is .ListHistory { before, .. } {
+        s.drafts = [if before is .Some(_) { "older" } else { "" }]
+    }
+    on_tab(mut s, move msg)
+}
+
+fn newest_first(rows: Vec<vox.contracts.HistoryRow>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..rows.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if rows[a].id == rows[b].id { return .Equal }
+        let first = rows[a].at_ms > rows[b].at_ms || (rows[a].at_ms == rows[b].at_ms && rows[a].id > rows[b].id)
+        if first { .Less } else { .Greater }
+    }
+    order
+}
+
+/// "2026-12-29 14:05 UTC, Firefox, 3.2 s". A view has no time zone service.
+fn about(r: vox.contracts.HistoryRow) -> str {
+    let at = std.time.utc(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) })
+    let app = if r.app == "" { "" } else { ", ${r.app}" }
+    "${std.time.format_civil(at, "%Y-%m-%d %H:%M")} UTC$app, ${r.ms / 1_000}.${r.ms / 100 % 10} s"
+}

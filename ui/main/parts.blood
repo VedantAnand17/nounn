@@ -1,0 +1,45 @@
+/// Pieces shared by the tabs.
+namespace vox.ui.main
+
+const DARK: ui.tokens.Theme = .Dark
+
+/// A titled card.
+fn card(mut v: ui.View<TabMsg>, key: str, title: str, note: str, body: |mut ui.View<TabMsg>| -> ()) {
+    ui.kit.card_titled(mut v, key, title, note, .Default, DARK) { mut v => body(mut v) }
+}
+
+/// A row whose text takes the room its buttons leave.
+fn line(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
+    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    v.row(key, ui.Box { gap: 16.0, align: .Center, min_h: 32.0 }) { mut v =>
+        v.col("about", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", title, ui.StyleId.none())
+            if detail != "" { v.text("detail", detail, muted) }
+        }
+        v.row("controls", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => controls(mut v) }
+    }
+}
+
+fn button(mut v: ui.View<TabMsg>, key: str, label: str, kind: ui.kit.ButtonKind, move action: vox.contracts.CommandAction) {
+    ui.kit.button(mut v, key, label, .{ kind, size: .Sm }, DARK, .Submit { action: move action })
+}
+
+/// The settings with one change, ready to send.
+fn changed(s: UiState, change: |mut vox.contracts.Settings| -> ()) -> TabMsg {
+    let settings = s.snapshot.settings.clone()
+    change(mut settings)
+    .Submit { action: .SetSettings { settings } }
+}
+
+/// Decimal megabytes, as in the model catalog. "0 MB" never stands for real bytes.
+fn megabytes(bytes: u64) -> str {
+    if bytes > 0 && bytes < 1_000_000 { return "under 1 MB" }
+    "${bytes / 1_000_000} MB"
+}
+
+/// The first `max` bytes of `text`, cut between characters.
+fn clip(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let end = text.floor_char_boundary(max)
+    "${text[0..end]}…"
+}

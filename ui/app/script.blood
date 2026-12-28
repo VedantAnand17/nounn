@@ -1,0 +1,31 @@
+/// The fixed session behind `--headless-render` and `--headless-pill`.
+namespace vox.ui.app
+
+/// A listening pill with 24 known levels, sent through the real encoder, pipe splits and decoder.
+fn scripted() -> Shell fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..vox.ui.pill.BARS {
+        let level = (1 + i * 7 % 12).to_f32() / 12.0
+        vox.contracts.put_ui_message(mut out, .Pill(vox.contracts.Pill { session_id: 1, face: .Listening, level }))?
+    }
+    let s = Shell.new()
+    let bytes = out.view_of()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(bytes.len(), at + 7)
+        s.receive(bytes[at..end])?
+        at = end
+    }
+    s
+}
+
+/// Lays out the scripted pill without a GPU and says what it holds.
+fn describe_pill(s: Shell) -> Option<str> {
+    let scene = ui.Scene.open<vox.ui.pill.Msg>(64, vox.ui.pill.W, vox.ui.pill.H)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_pill)
+    let .Some(r) = scene.rect_of(ui.key("pill")) else { return .None }
+    let bars: u64 = 0
+    while scene.rect_of(ui.key("pill").child("bars").index(bars)) is .Some(_) { bars += 1 }
+    .Some("pill ${r.w.to_u64()}x${r.h.to_u64()} $bars bars")
+}

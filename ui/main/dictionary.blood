@@ -1,0 +1,73 @@
+/// Dictionary: replacements applied to every transcript. Read-only until V0.2.
+namespace vox.ui.main
+
+pub fn draw_dictionary(s: UiState, mut v: ui.View<TabMsg>) { draw_rules(s, V02, mut v) }
+
+/// Editing field 2 opens the rule with that id, or a blank one for "0".
+pub fn on_dictionary(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+    if msg is .Edit { field, text } && field == 2 {
+        s.drafts = ["", "", "0"]
+        for r in s.snapshot.rules {
+            if "${r.id}" == text { s.drafts = [r.from_text.clone(), r.to_text.clone(), text.clone()] }
+        }
+        return .None
+    }
+    on_tab(mut s, move msg)
+}
+
+fn draw_rules(s: UiState, editable: bool, mut v: ui.View<TabMsg>) {
+    if editable { draw_editor(s, mut v) } else {
+        ui.kit.callout(mut v, "later", .Info, "Coming in 0.2", "You will be able to replace words vox mishears.", DARK)
+    }
+    if s.snapshot.rules.is_empty() {
+        if editable { ui.kit.empty_state(mut v, "empty", "", "No replacements yet", "Add a word vox gets wrong and what to write instead.", "", DARK, .None) }
+        return
+    }
+    card(mut v, "rules", "Replacements", "") { mut v =>
+        for i in 0..s.snapshot.rules.len() {
+            let r = s.snapshot.rules[i]
+            v.row_ix(r.id.to_u64(), ui.Box {}) { mut v => draw_rule(r, editable, mut v) }
+        }
+    }
+}
+
+fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
+    line(mut v, "rule", "${clip(r.from_text, 80)} → ${clip(r.to_text, 80)}", if r.enabled { "" } else { "Off" }) { mut v =>
+        if editable {
+            let flipped = r.clone()
+            flipped.enabled = !r.enabled
+            button(mut v, "enable", if r.enabled { "Turn off" } else { "Turn on" }, .Secondary, .SaveRule { rule: flipped })
+            ui.kit.button(mut v, "edit", "Edit", .{ size: .Sm }, DARK, .Edit { field: 2, text: "${r.id}" })
+            button(mut v, "delete", "Delete", .Danger, .DeleteRule { id: r.id })
+        }
+    }
+}
+
+fn draw_editor(s: UiState, mut v: ui.View<TabMsg>) {
+    let .Some(rule) = draft_rule(s) else { return }
+    let fresh = rule.id == 0
+    card(mut v, "editor", if fresh { "Add a replacement" } else { "Edit replacement" }, "") { mut v =>
+        v.row("fields", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.field("from", "When vox hears", s.drafts[0], field_spec(mut v), |move text| .Edit { field: 0, text: move text })
+            v.field("to", "Write", s.drafts[1], field_spec(mut v), |move text| .Edit { field: 1, text: move text })
+            let blank = rule.from_text == ""
+            ui.kit.button(mut v, "save", if fresh { "Add" } else { "Save" }, .{ kind: .Primary, disabled: blank }, DARK, .Submit { action: .SaveRule { rule: rule.clone() } })
+            if !fresh { ui.kit.button(mut v, "discard", "Cancel", .{}, DARK, .Edit { field: 2, text: "0" }) }
+        }
+    }
+}
+
+/// The rule in the editor. An edited rule keeps its switch.
+fn draft_rule(s: UiState) -> Option<vox.contracts.Rule> {
+    if s.drafts.len() != 3 { return .None }
+    let id = std.num.parse_i64(s.drafts[2]) ?? 0
+    let enabled = true
+    for r in s.snapshot.rules { if r.id == id { enabled = r.enabled } }
+    .Some(vox.contracts.Rule { id, from_text: s.drafts[0].trim().clone(), to_text: s.drafts[1].trim().clone(), enabled })
+}
+
+/// True once `next` holds the edited rule, so the editor can be cleared.
+fn rule_saved(s: UiState, next: vox.contracts.Snapshot) -> bool {
+    let .Some(d) = draft_rule(s) else { return true }
+    d.from_text != "" && next.rules.any { r => r.from_text == d.from_text && r.to_text == d.to_text && (d.id == 0 || d.id == r.id) }
+}

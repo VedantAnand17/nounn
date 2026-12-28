@@ -1,0 +1,145 @@
+/// The `vox-ui` state machine: frames in, state, frames out. Pure, so tests drive it with a fake clock.
+namespace vox.ui.app
+
+/// How long the process outlives its last window.
+pub const GRACE_MS: u64 = 10_000
+/// A pipe that polls writable takes this many bytes without blocking.
+pub const CHUNK: u64 = 4_096
+
+pub struct Shell {
+    pub main: vox.ui.main.UiState
+    pub main_open: bool = false
+    pub pill: vox.ui.pill.Pill
+    /// The newest session shown. IDs only grow, so a lower one is stale.
+    pub session: u64 = 0
+    session_over: bool = true
+    cancelled: u64 = 0
+    /// Settings `vox` last confirmed, restored when it refuses a change.
+    confirmed: vox.contracts.Settings
+    inbox: Vec<u8> = []
+    outbox: std.VecDeque<Vec<u8>>
+    /// Bytes of the front frame already written.
+    written: u64 = 0
+    last_id: u64 = 0
+    waiting: Vec<u64> = []
+    exit_at: Option<u64> = .None
+    changed: bool = false
+}
+
+pub fn Shell.new() -> Shell {
+    let pill = vox.ui.pill.Pill {}
+    vox.ui.pill.reset(mut pill)
+    let main = vox.ui.main.new_state()
+    Shell { confirmed: main.snapshot.settings.clone(), main, pill, outbox: std.VecDeque.new() }
+}
+
+/// Takes whatever bytes arrived. A failure means the stream lost sync and must close.
+pub fn Shell.receive(mut s: Shell, bytes: [u8]) fails { std.Malformed } {
+    s.inbox.push_bytes(bytes)
+    while vox.contracts.take_frame(mut s.inbox)? is .Some(frame) {
+        s.changed = true
+        match vox.contracts.read_ui_message(frame)? {
+            .Pill(p) => s.show_pill(p)
+            .OpenMain(open) => {
+                if !s.main_open || s.main.tab != open.tab { vox.ui.main.select(mut s.main, open.tab) }
+                s.main_open = true
+            }
+            .Snapshot(next) => {
+                if next.revision >= s.main.snapshot.revision {
+                    s.confirmed = next.settings.clone()
+                    vox.ui.main.take_snapshot(mut s.main, next.clone())
+                }
+            }
+            .Reply(reply) => s.settle(reply)
+        }
+    }
+}
+
+fn Shell.show_pill(mut s: Shell, p: vox.contracts.Pill) {
+    if p.session_id < s.session || (p.session_id == s.session && s.session_over) { return }
+    let hidden = p.face is .Hidden
+    if p.session_id > s.session {
+        // Hidden closes only the session on screen.
+        if hidden { return }
+        vox.ui.pill.reset(mut s.pill)
+        s.session = p.session_id
+    }
+    s.session_over = hidden
+    vox.ui.pill.apply(mut s.pill, p.face, p.level)
+}
+
+fn Shell.settle(mut s: Shell, reply: vox.contracts.Reply) {
+    let known = false
+    let rest: Vec<u64> = []
+    for id in s.waiting { if id == reply.command_id { known = true } else { rest.push(id) } }
+    if !known { return }
+    s.waiting = rest
+    if reply.error is .Some(e) { s.refuse(e.message) }
+}
+
+fn Shell.refuse(mut s: Shell, message: str) {
+    s.main.error = message.clone()
+    s.main.snapshot.settings = s.confirmed.clone()
+}
+
+/// Runs one message from the main window and queues the command it asks for.
+pub fn Shell.act(mut s: Shell, move msg: vox.ui.main.UiMsg) {
+    let .Some(action) = vox.ui.main.on(mut s.main, move msg) else { return }
+    // One slot stays free for a Cancel.
+    if s.waiting.len() >= vox.contracts.CONTROL_QUEUE - 1 || s.outbox.len() >= vox.contracts.CONTROL_QUEUE - 1 {
+        s.refuse("vox is busy. Try again in a moment.")
+        return
+    }
+    let id = s.last_id + 1
+    if s.queue(.Command(vox.contracts.Command { command_id: id, action: action.clone() })) {
+        s.last_id = id
+        s.waiting.push(id)
+    } else { s.refuse("That is too long for vox to accept.") }
+}
+
+/// True when a frame arrived since the last call, so the windows must redraw.
+pub fn Shell.take_changed(mut s: Shell) -> bool {
+    let changed = s.changed
+    s.changed = false
+    changed
+}
+
+/// Asks to cancel the shown session, once. The pill stays until `vox` hides it.
+pub fn Shell.cancel(mut s: Shell) {
+    if s.session_over || s.cancelled == s.session || s.outbox.len() >= vox.contracts.CONTROL_QUEUE { return }
+    if s.queue(.Cancel { session_id: s.session }) { s.cancelled = s.session }
+}
+
+fn Shell.queue(mut s: Shell, request: vox.contracts.UiRequest) -> bool {
+    let out = std.bytes.Bytes.new()
+    let ok = try { vox.contracts.put_ui_request(mut out, request)?; true } catch { std.Malformed { .. } => false }
+    if ok { s.outbox.push_back(out.view_of().to_vec()) }
+    ok
+}
+
+/// The next bytes to write: the rest of the front frame, at most `CHUNK`. Empty when idle.
+pub fn Shell.unsent(s: Shell) -> Vec<u8> {
+    let .Some(frame) = s.outbox.front() else { return [] }
+    frame.slice(s.written, std.num.min(frame.len(), s.written + CHUNK))
+}
+
+/// Records that `n` of the `unsent` bytes went out.
+pub fn Shell.wrote(mut s: Shell, n: u64) {
+    s.written += n
+    let done = if s.outbox.front() is .Some(frame) { s.written >= frame.len() } else { true }
+    if done {
+        let _ = s.outbox.pop_front()
+        s.written = 0
+    }
+}
+
+/// True once nothing has been on screen for `GRACE_MS`. Call it on every tick.
+pub fn Shell.expired(mut s: Shell, now_ms: u64) -> bool {
+    if s.main_open || !(s.pill.face is .Hidden) {
+        s.exit_at = .None
+        return false
+    }
+    let at = s.exit_at ?? now_ms + GRACE_MS
+    s.exit_at = .Some(at)
+    now_ms >= at
+}

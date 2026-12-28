@@ -1,0 +1,124 @@
+namespace vox.ui.pill
+
+priv struct Stage { w: ui.Scene<Msg>, sh: ui.Window }
+
+fn stage() -> Stage {
+    let w = ui.Scene.open<Msg>(64, W, H)
+    w.prefer(.Instant)
+    Stage { w, sh: ui.Window.headless(.Dark) }
+}
+
+fn show(mut s: Stage, p: Pill) {
+    s.w.invalidate()
+    let _ = s.w.step_with(p, mut s.sh, ui.OutlineText {}, draw)
+}
+
+fn at(face: Face) -> Pill {
+    let p = Pill {}
+    reset(mut p)
+    p.face = face
+    p
+}
+
+fn part(s: Stage, name: str) -> Option<ui.Rect> { s.w.rect_of(ui.key("pill").child(name)) }
+
+test "bar heights at zero, half, one and out of range" {
+    assert bar_height(0.0) == 3.0 && bar_height(0.5) == 12.0 && bar_height(1.0) == 24.0
+    assert bar_height(-1.0) == 3.0 && bar_height(9.0) == 24.0
+    assert bar_height(std.f32.from_bits(0x7fc00000)) == 3.0
+}
+
+test "a push shifts left, clamps, and keeps twenty-four bars" {
+    let p = Pill {}
+    for i in 0..30u64 { push_level(mut p, i.to_f32() / 100.0) }
+    assert p.levels.len() == 24 && p.levels[0] == 0.06 && p.levels[23] == 0.29
+    push_level(mut p, 2.0)
+    push_level(mut p, -2.0)
+    assert p.levels.len() == 24 && p.levels[22] == 1.0 && p.levels[23] == 0.0
+    p.face = .Listening
+    reset(mut p)
+    assert p.face is .Hidden && p.levels == Vec.filled(24, 0.0)
+}
+
+test "silence is arming until the first sound, and stays listening through a pause" {
+    let p = Pill {}
+    apply(mut p, .Listening, 0.0)
+    assert p.face is .Arming
+    apply(mut p, .Listening, 0.4)
+    assert p.face is .Listening && p.levels[23] == 0.4
+    apply(mut p, .Listening, 0.0)
+    assert p.face is .Listening
+    apply(mut p, .Working, 0.0)
+    assert p.face is .Working
+    apply(mut p, .Error, 0.0)
+    assert p.face is .Error
+    apply(mut p, .Hidden, 0.0)
+    assert p.face is .Hidden && p.levels == Vec.filled(24, 0.0)
+}
+
+test "hidden draws nothing and every other face is forty points high" {
+    let s = stage()
+    show(mut s, at(.Hidden))
+    assert s.w.rect_of(ui.key("pill")) is .None
+    for face in [Face.Arming, .Listening, .Working, .Error] {
+        show(mut s, at(face))
+        let .Some(r) = s.w.rect_of(ui.key("pill")) else { assert false; return }
+        assert r.h == 40.0 && r.w == 220.0
+        assert (part(s, "bars") is .Some(_)) == (face is .Listening)
+        assert (part(s, "status") is .Some(_)) == !(face is .Listening)
+        assert (part(s, "cancel") is .Some(_)) == !(face is .Error)
+    }
+    show(mut s, at(.Hidden))
+    assert s.w.rect_of(ui.key("pill")) is .None
+}
+
+test "twenty-four bars follow their levels inside the pill" {
+    let s = stage()
+    let p = at(.Listening)
+    for i in 0..24u64 { push_level(mut p, i.to_f32() / 23.0) }
+    show(mut s, p)
+    let bars = ui.key("pill").child("bars")
+    let (.Some(first), .Some(last)) = (s.w.rect_of(bars.index(0)), s.w.rect_of(bars.index(23))) else { assert false; return }
+    assert first.h == 3.0 && last.h == 24.0
+    let .Some(cancel) = part(s, "cancel") else { assert false; return }
+    assert last.x + last.w <= cancel.x && last.y >= 0.0 && last.y + last.h <= 40.0
+}
+
+test "every status fits beside the cancel button" {
+    let s = stage()
+    for face in [Face.Arming, .Working, .Error] {
+        show(mut s, at(face))
+        let .Some(text) = part(s, "status") else { assert false; return }
+        let right = if part(s, "cancel") is .Some(c) { c.x } else { W - 16.0 }
+        assert text.x > 16.0 && text.x + text.w <= right
+        assert text.h > 0.0 && text.h < 24.0
+    }
+}
+
+priv struct Log { pill: Pill, sent: Vec<Msg> }
+
+fn draw_log(l: Log, mut v: ui.View<Msg>) { draw(l.pill, mut v) }
+
+fn on_log(mut l: Log, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    l.sent.push(m)
+    move cmds
+}
+
+fn press(mut s: Stage, mut l: Log, ev: ui.Input) { s.w.input_with(mut l, ev, draw_log, on_log) }
+
+test "the cancel button and Escape send Cancel, except after an error" {
+    let s = stage()
+    let l = Log { pill: at(.Listening), sent: [] }
+    show(mut s, l.pill)
+    let .Some(r) = part(s, "cancel") else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    press(mut s, mut l, .Down { x, y })
+    press(mut s, mut l, .Up { x, y })
+    assert l.sent == [Msg.Cancel]
+    press(mut s, mut l, .Key { key: .Escape })
+    assert l.sent == [Msg.Cancel, .Cancel]
+    l.pill.face = .Error
+    show(mut s, l.pill)
+    press(mut s, mut l, .Key { key: .Escape })
+    assert l.sent.len() == 2
+}

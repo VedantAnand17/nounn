@@ -1,0 +1,70 @@
+/// Stdin and stdout without blocking: each is touched only when poll says it is ready.
+namespace vox.ui.app
+
+const STDIN: u64 = 0
+const STDOUT: u64 = 1
+const READ_MAX: u64 = 65_536
+/// Reads and writes per tick, so a busy peer cannot starve the windows.
+const TURNS: u64 = 32
+
+@derive(Copy, Eq, Show)
+pub enum PipeEnd { Eof, Garbage, Failed }
+
+pub struct Pipes {
+    poller: std.sys.Poller
+    events: Vec<std.sys.PollEvent> = []
+    /// Files and `/dev/null` cannot be polled and never block.
+    always: [bool; 2] = [false, false]
+}
+
+pub fn Pipes.open() -> Pipes needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = Pipes { poller: std.sys.Poll.open()? }
+    p.always[STDIN] = !watch(mut p.poller, STDIN, .Readable)
+    p.always[STDOUT] = !watch(mut p.poller, STDOUT, .Writable)
+    p
+}
+
+fn watch(mut poller: std.sys.Poller, fd: u64, flag: std.sys.InterestFlag) -> bool needs { std.sys.Poll } {
+    try {
+        std.sys.Poll.register(mut poller, fd.to_i32(), std.sys.Token { raw: fd }, std.sys.Interest.of(flag))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Which of stdin and stdout are ready now.
+fn Pipes.ready(mut p: Pipes) -> [bool; 2] needs { std.sys.Poll } fails { std.sys.IoError } {
+    let ready = p.always
+    let _ = std.sys.Poll.wait(mut p.poller, mut p.events, .Some(0))?
+    for e in p.events {
+        if e.token.raw == STDIN && (e.readable || e.hangup || e.error) { ready[STDIN] = true }
+        if e.token.raw == STDOUT && (e.writable || e.hangup || e.error) { ready[STDOUT] = true }
+    }
+    ready
+}
+
+/// Moves what can move now. `.Some` means the peer is gone or unusable and the process must exit.
+pub fn Pipes.pump(mut p: Pipes, mut s: Shell) -> Option<PipeEnd> needs { std.sys.Poll, std.sys.Stdio } {
+    try {
+        for _ in 0..TURNS {
+            let ready = p.ready()?
+            let moved = false
+            if ready[STDIN] {
+                let got = std.bytes.Bytes.new()
+                if std.sys.Stdio.read_in_max(mut got, READ_MAX)? == 0 { return .Some(.Eof) }
+                s.receive(got.view_of())?
+                moved = true
+            }
+            let next = s.unsent()
+            if ready[STDOUT] && !next.is_empty() {
+                std.sys.Stdio.write_out_no_sigpipe(next)?
+                s.wrote(next.len())
+                moved = true
+            }
+            if !moved { return .None }
+        }
+        .None
+    } catch {
+        std.Malformed { .. } => .Some(.Garbage)
+        std.sys.IoError { .. } => .Some(.Failed)
+    }
+}

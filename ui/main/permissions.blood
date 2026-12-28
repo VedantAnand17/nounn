@@ -1,0 +1,52 @@
+/// Advanced: polish, permissions, version and model credits.
+namespace vox.ui.main
+
+pub fn draw_permissions(s: UiState, mut v: ui.View<TabMsg>) { draw_advanced(s, V02, mut v) }
+
+pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> { on_tab(mut s, move msg) }
+
+fn draw_advanced(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
+    card(mut v, "polish", "Polish", "Cleans up a transcript with your own AI provider. The text leaves this computer.") { mut v =>
+        if v02 {
+            let on = s.snapshot.settings.polish
+            ui.kit.switch(mut v, "switch", "Polish transcripts", on, changed(s, |mut n| { n.polish = !on }), DARK)
+            ui.kit.callout(mut v, "tls", .Warn, "", "The encryption library vox uses for this has not been audited.", DARK)
+        } else {
+            line(mut v, "later", "Polish transcripts", "The encryption it needs has not been audited yet.") { mut v => ui.kit.badge(mut v, "soon", "Coming in 0.2", .Neutral, DARK) }
+        }
+    }
+    card(mut v, "permissions", "Permissions", "") { mut v =>
+        for i in 0..s.snapshot.permissions.len() {
+            let p = s.snapshot.permissions[i]
+            v.row_ix(i, ui.Box {}) { mut v => draw_permission(p, mut v) }
+        }
+        if s.snapshot.permissions.is_empty() { v.text("none", "This system asks for none.", ui.StyleId.none()) }
+    }
+    card(mut v, "about", "vox $VERSION", "Local dictation. MIT license.") { mut v =>
+        for i in 0..CREDITS.len() { v.row_ix(i, ui.Box {}) { mut v => v.text("credit", CREDITS[i], ui.StyleId.none()) } }
+    }
+}
+
+const CREDITS: [str; 3] = [
+    "Parakeet TDT 0.6B v2 and v3 by NVIDIA, CC BY 4.0, converted to int8 ONNX by the sherpa-onnx project."
+    "Moonshine Tiny English by Useful Sensors, MIT."
+    "Silero VAD by Silero Team, MIT."
+]
+
+fn draw_permission(p: vox.contracts.PermissionRow, mut v: ui.View<TabMsg>) {
+    let (name, why) = match p.kind {
+        .Microphone => ("Microphone", "Hears you while you dictate.")
+        .InputMonitoring => ("Input monitoring", "Notices your shortcut in other apps.")
+        .Accessibility => ("Accessibility", "Types the text into the app you are using.")
+    }
+    let (state, tone): (str, ui.kit.BadgeTone) = match p.state {
+        .Granted => ("Granted", .Ok)
+        .Denied => ("Denied", .Danger)
+        .Unknown => ("Not checked", .Warn)
+        .NotNeeded => ("Not needed", .Neutral)
+    }
+    line(mut v, "permission", name, why) { mut v =>
+        ui.kit.badge(mut v, "state", state, tone, DARK)
+        if !(p.state is .NotNeeded) { button(mut v, "open", "Open settings", .Secondary, .OpenPermission { kind: p.kind }) }
+    }
+}

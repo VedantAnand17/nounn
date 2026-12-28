@@ -1,2 +1,142 @@
-/// The main window shell and its message types. Implemented by U0.
+/// The main window shell: tab bar, child scopes, drafts and snapshot handling. No services.
 namespace vox.ui.main
+
+pub const W: f32 = 760.0
+pub const H: f32 = 520.0
+pub const VERSION: str = "0.1.0"
+
+/// Lock, custom unload times, polish, dictionary edits and Whisper. V0.1 `vox` rejects them all.
+pub const V02: bool = false
+
+pub struct UiState {
+    pub snapshot: vox.contracts.Snapshot
+    pub tab: vox.contracts.Tab
+    /// The open tab's text fields. `load_drafts` lists what each index holds.
+    pub drafts: Vec<str> = []
+    pub error: str = ""
+}
+
+@derive(Eq, Show)
+pub enum TabMsg {
+    Edit { field: u64, text: str }
+    Submit { action: vox.contracts.CommandAction }
+}
+
+@derive(Eq, Show)
+pub enum UiMsg {
+    Select { tab: vox.contracts.Tab }
+    Settings { msg: TabMsg }
+    Models { msg: TabMsg }
+    History { msg: TabMsg }
+    Dictionary { msg: TabMsg }
+    Permissions { msg: TabMsg }
+}
+
+const TABS: [vox.contracts.Tab; 5] = [.Settings, .Models, .Dictionary, .History, .Permissions]
+const TAB_NAMES: [str; 5] = ["General", "Models", "Dictionary", "History", "Advanced"]
+
+/// The state before `vox` sends its first snapshot, which revision 0 marks.
+pub fn new_state() -> UiState {
+    UiState {
+        tab: .Settings
+        snapshot: vox.contracts.Snapshot {
+            revision: 0
+            settings: vox.contracts.Settings {
+                chord: "", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV, active_model: .None
+            }
+            devices: [], permissions: [], models: [], history: [], next: .None, rules: []
+        }
+    }
+}
+
+pub fn select(mut s: UiState, tab: vox.contracts.Tab) {
+    s.tab = tab
+    s.error = ""
+    load_drafts(mut s)
+}
+
+/// General: shortcut. History: "older" while past the first page. Dictionary: from, to, rule id.
+fn load_drafts(mut s: UiState) {
+    s.drafts = match s.tab {
+        .Settings => [s.snapshot.settings.chord.clone()]
+        .History => [""]
+        .Dictionary => ["", "", "0"]
+        .Models => []
+        .Permissions => []
+    }
+}
+
+/// Replaces the snapshot unless it is older than the shown one. Unsaved text survives.
+pub fn take_snapshot(mut s: UiState, move next: vox.contracts.Snapshot) {
+    if next.revision < s.snapshot.revision { return }
+    let untouched = match s.tab {
+        .Settings => s.drafts.is_empty() || s.drafts[0] == s.snapshot.settings.chord
+        .Dictionary => rule_saved(s, next)
+        .History => false
+        .Models => false
+        .Permissions => false
+    }
+    s.snapshot = move next
+    if untouched { load_drafts(mut s) }
+}
+
+/// Runs one message. The caller numbers and sends the returned action.
+pub fn on(mut s: UiState, move msg: UiMsg) -> Option<vox.contracts.CommandAction> {
+    match move msg {
+        .Select { tab } => { select(mut s, tab); .None }
+        .Settings { msg: child } => on_settings(mut s, move child)
+        .Models { msg: child } => on_models(mut s, move child)
+        .History { msg: child } => on_history(mut s, move child)
+        .Dictionary { msg: child } => on_dictionary(mut s, move child)
+        .Permissions { msg: child } => on_permissions(mut s, move child)
+    }
+}
+
+/// What every tab does. Settings change at once, so a second quick click builds on the first.
+/// The shell puts the old ones back if `vox` refuses.
+fn on_tab(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+    match move msg {
+        .Edit { field, text } => {
+            if field < s.drafts.len() { s.drafts[field] = text }
+            .None
+        }
+        .Submit { action } => {
+            s.error = ""
+            if action is .SetSettings { settings } { s.snapshot.settings = settings.clone() }
+            .Some(move action)
+        }
+    }
+}
+
+pub fn draw(s: UiState, mut v: ui.View<UiMsg>) {
+    let t = ui.Theme.dark()
+    let page = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.col("main", ui.Box { h: .Fill, style: page }) { mut v =>
+        let active: u64 = 0
+        for i in 0..TABS.len() { if TABS[i] == s.tab { active = i } }
+        v.col("nav", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+            ui.kit.tabs(mut v, "tabs", TAB_NAMES, active, .Underline, DARK, |i| .Select { tab: TABS[i] })
+        }
+        if s.error != "" {
+            v.col("alert", ui.Box { pad: ui.Insets.xy(20.0, 8.0) }) { mut v =>
+                ui.kit.callout(mut v, "error", .Danger, "", s.error, DARK)
+                v.describe_live_polite()
+            }
+        }
+        v.scroll("page", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(20.0, 16.0) }) { mut v =>
+            if s.snapshot.revision == 0 {
+                ui.kit.empty_state(mut v, "waiting", "", "Connecting to vox", "Settings appear once it answers.", "", DARK, .None)
+            } else { draw_tab(s, mut v) }
+        }
+    }
+}
+
+fn draw_tab(s: UiState, mut v: ui.View<UiMsg>) {
+    match s.tab {
+        .Settings => v.scope("settings", |move m: TabMsg| -> UiMsg { .Settings { msg: move m } }, |mut v| { draw_settings(s, mut v) })
+        .Models => v.scope("models", |move m: TabMsg| -> UiMsg { .Models { msg: move m } }, |mut v| { draw_models(s, mut v) })
+        .History => v.scope("history", |move m: TabMsg| -> UiMsg { .History { msg: move m } }, |mut v| { draw_history(s, mut v) })
+        .Dictionary => v.scope("dictionary", |move m: TabMsg| -> UiMsg { .Dictionary { msg: move m } }, |mut v| { draw_dictionary(s, mut v) })
+        .Permissions => v.scope("permissions", |move m: TabMsg| -> UiMsg { .Permissions { msg: move m } }, |mut v| { draw_permissions(s, mut v) })
+    }
+}

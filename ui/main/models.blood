@@ -1,0 +1,63 @@
+/// Models: what is installed, what is downloading and which one is active.
+namespace vox.ui.main
+
+pub fn draw_models(s: UiState, mut v: ui.View<TabMsg>) { draw_catalog(s, V02, mut v) }
+
+pub fn on_models(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> { on_tab(mut s, move msg) }
+
+fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
+    let shown: u64 = 0
+    for i in 0..s.snapshot.models.len() {
+        let m = s.snapshot.models[i]
+        if m.backend is .Whisper && !v02 { continue }
+        shown += 1
+        let active = if s.snapshot.settings.active_model is .Some(id) { id == m.id } else { false }
+        v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, mut v) }
+    }
+    if shown == 0 {
+        ui.kit.empty_state(mut v, "empty", "", "No models", "The model catalog is empty.", "", DARK, .None)
+    }
+}
+
+fn draw_model(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
+    let note = "${megabytes(m.installed_bytes)}, ${m.license} license"
+    card(mut v, "model", m.name, note) { mut v =>
+        line(mut v, "state", state_name(m), if m.error is .Some(code) { "Error $code. Check your connection and free space." } else { "" }) { mut v =>
+            if m.state is .Downloading && m.progress is .Some(p) { ui.kit.progress_bar(mut v, "progress", fraction(p), 160.0, DARK) }
+            if active { ui.kit.badge(mut v, "active", "Active", .Ok, DARK) }
+            match m.state {
+                .Absent => button(mut v, "download", "Download", .Primary, .Download { id: m.id.clone() })
+                .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() })
+                .Verifying => {}
+                .Partial => {
+                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+                    button(mut v, "download", "Resume", .Primary, .Download { id: m.id.clone() })
+                }
+                .Failed => {
+                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+                    button(mut v, "download", "Retry", .Primary, .Download { id: m.id.clone() })
+                }
+                .Installed => {
+                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+                    if !active { button(mut v, "use", "Use", .Primary, .Activate { id: m.id.clone() }) }
+                }
+            }
+        }
+    }
+}
+
+fn state_name(m: vox.contracts.ModelState) -> str {
+    let done = if m.progress is .Some(p) { ", ${p.received / 1_000_000} of ${megabytes(p.total)}" } else { "" }
+    match m.state {
+        .Absent => "Not downloaded"
+        .Partial => "Paused$done"
+        .Downloading => "Downloading$done"
+        .Verifying => "Checking the download"
+        .Installed => "Installed"
+        .Failed => "Download failed"
+    }
+}
+
+fn fraction(p: vox.contracts.Progress) -> f32 {
+    if p.total == 0 { 0.0 } else { (p.received.to_f64() / p.total.to_f64()).to_f32() }
+}

@@ -1,0 +1,181 @@
+namespace vox.ui.app
+
+fn feed(mut s: Shell, m: vox.contracts.UiMessage) fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    vox.contracts.put_ui_message(mut out, m)?
+    s.receive(out.view_of())?
+}
+
+fn pill(session_id: u64, face: vox.contracts.Face, level: f32) -> vox.contracts.UiMessage {
+    .Pill(vox.contracts.Pill { session_id, face, level })
+}
+
+fn snapshot(revision: u64, chord: str) -> vox.contracts.UiMessage {
+    let next = vox.ui.main.new_state().snapshot
+    next.revision = revision
+    next.settings.chord = chord.clone()
+    .Snapshot(next)
+}
+
+fn failed(command_id: u64) -> vox.contracts.UiMessage {
+    .Reply(vox.contracts.Reply { command_id, error: .Some(vox.contracts.ReplyError { code: .Denied, message: "No." }) })
+}
+
+/// Reads everything queued, `step` bytes at a time.
+fn drain(mut s: Shell, step: u64) -> Vec<vox.contracts.UiRequest> fails { std.Malformed } {
+    let buf: Vec<u8> = []
+    loop {
+        let next = s.unsent()
+        if next.is_empty() { break }
+        let n = std.num.min(step, next.len())
+        buf.push_bytes(next.view_of()[0..n])
+        s.wrote(n)
+    }
+    let got: Vec<vox.contracts.UiRequest> = []
+    while vox.contracts.take_frame(mut buf)? is .Some(f) { got.push(vox.contracts.read_ui_request(f)?) }
+    got
+}
+
+fn chord(text: str) -> vox.ui.main.UiMsg {
+    let settings = vox.ui.main.new_state().snapshot.settings
+    settings.chord = text.clone()
+    .Settings { msg: .Submit { action: .SetSettings { settings } } }
+}
+
+test "settings open, change and close without a recording, then the child waits ten seconds" {
+    let s = Shell.new()
+    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .Settings }))?
+    feed(mut s, snapshot(1, "F8"))?
+    assert s.main_open && s.pill.face is .Hidden && s.main.drafts == ["F8"]
+    s.act(chord("F9"))
+    let sent = drain(mut s, 3)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 1
+    feed(mut s, snapshot(2, "F9"))?
+    feed(mut s, .Reply(vox.contracts.Reply { command_id: 1, error: .None }))?
+    assert s.main.error == "" && s.main.snapshot.settings.chord == "F9" && s.waiting.is_empty()
+
+    assert !s.expired(50_000)
+    s.main_open = false
+    assert !s.expired(60_000) && !s.expired(69_999)
+    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .History }))?
+    assert !s.expired(70_000) && s.main.tab is .History
+    s.main_open = false
+    assert !s.expired(80_000) && !s.expired(89_999) && s.expired(90_000)
+}
+
+test "a refused change puts the confirmed settings back and shows why" {
+    let s = Shell.new()
+    feed(mut s, snapshot(1, "F8"))?
+    s.act(chord("F9"))
+    assert s.main.snapshot.settings.chord == "F9"
+    feed(mut s, failed(7))?
+    assert s.main.error == "" && s.main.snapshot.settings.chord == "F9"
+    feed(mut s, failed(1))?
+    assert s.main.error == "No." && s.main.snapshot.settings.chord == "F8"
+    s.main.error = ""
+    feed(mut s, failed(1))?
+    assert s.main.error == ""
+}
+
+test "cancel goes out once and the pill stays until its own session hides" {
+    let s = Shell.new()
+    s.cancel()
+    assert s.unsent().is_empty()
+    feed(mut s, pill(4, .Listening, 0.5))?
+    s.cancel()
+    s.cancel()
+    assert drain(mut s, 100)? == [vox.contracts.UiRequest.Cancel { session_id: 4 }]
+    assert s.pill.face is .Listening && !s.expired(0) && !s.expired(20_000)
+    feed(mut s, pill(3, .Hidden, 0.0))?
+    feed(mut s, pill(9, .Hidden, 0.0))?
+    assert s.pill.face is .Listening
+    feed(mut s, pill(4, .Hidden, 0.0))?
+    assert s.pill.face is .Hidden
+    s.cancel()
+    assert s.unsent().is_empty()
+    feed(mut s, pill(4, .Listening, 0.9))?
+    assert s.pill.face is .Hidden
+    feed(mut s, pill(5, .Listening, 0.9))?
+    assert s.pill.face is .Listening && s.pill.levels[23] == 0.9 && s.pill.levels[22] == 0.0
+    s.cancel()
+    assert drain(mut s, 100)? == [vox.contracts.UiRequest.Cancel { session_id: 5 }]
+}
+
+test "a stalled reader fills the queue, then commands are refused and cancel still fits" {
+    let s = Shell.new()
+    feed(mut s, snapshot(1, "F8"))?
+    feed(mut s, pill(1, .Working, 0.0))?
+    for i in 0..40u64 { s.act(chord("F$i")) }
+    assert s.outbox.len() == 31 && s.main.error != "" && s.main.snapshot.settings.chord == "F8"
+    s.cancel()
+    let sent = drain(mut s, 5)?
+    assert sent.len() == 32 && sent[31] == .Cancel { session_id: 1 }
+    for i in 0..31u64 { assert sent[i] is .Command(c) && c.command_id == i + 1 }
+}
+
+test "a command past the frame limit is refused and uses no id" {
+    let s = Shell.new()
+    feed(mut s, snapshot(1, "F8"))?
+    s.act(chord("x".repeat(1_100_000)))
+    assert s.unsent().is_empty() && s.main.error != "" && s.main.snapshot.settings.chord == "F8"
+    s.act(chord("F9"))
+    let sent = drain(mut s, 4_096)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 1
+}
+
+test "a large frame leaves in poll-safe chunks" {
+    let s = Shell.new()
+    s.act(chord("x".repeat(10_000)))
+    assert s.unsent().len() == CHUNK
+    assert drain(mut s, CHUNK)?.len() == 1
+}
+
+test "bytes that are not a frame end the stream" {
+    let s = Shell.new()
+    assert try { s.receive([1, 0, 0, 0, 99, 0])?; false } catch { std.Malformed { .. } => true }
+}
+
+test "end of input stops the pump at once" {
+    provide { std.sys.Poll.Test, std.sys.Stdio.Capture } {
+        let p = Pipes.open()?
+        p.always = [true, true]
+        let s = Shell.new()
+        assert p.pump(mut s) == .Some(PipeEnd.Eof)
+    }
+}
+
+test "the pump decodes input, answers on stdout and stops on garbage" {
+    provide { std.sys.Poll.Test, std.sys.Stdio.Capture } {
+        let p = Pipes.open()?
+        let s = Shell.new()
+        assert p.pump(mut s) is .None
+        let out = std.bytes.Bytes.new()
+        vox.contracts.put_ui_message(mut out, pill(2, .Listening, 0.5))?
+        std.sys.Stdio.Capture.feed(out.view_of())
+        p.always = [true, false]
+        assert p.pump(mut s) == .Some(PipeEnd.Eof)
+        assert s.session == 2 && s.pill.face is .Listening
+        s.cancel()
+        p.always = [false, true]
+        assert p.pump(mut s) is .None
+        let buf = std.sys.Stdio.Capture.stdout_bytes()
+        let .Some(f) = vox.contracts.take_frame(mut buf)? else { assert false; return }
+        assert vox.contracts.read_ui_request(f)? == .Cancel { session_id: 2 }
+        std.sys.Stdio.Capture.feed([1, 0, 0, 0, 99, 0])
+        p.always = [true, false]
+        assert p.pump(mut s) == .Some(PipeEnd.Garbage)
+    }
+}
+
+test "the scripted session draws a full pill" {
+    let s = scripted()?
+    assert s.pill.levels[0] == 1.0 / 12.0 && s.pill.levels[1] == 8.0 / 12.0
+    let .Some(line) = describe_pill(s) else { assert false; return }
+    assert line == "pill 220x40 24 bars"
+    assert describe_pill(Shell.new()) is .None
+}
+
+test "the pill sits bottom center whichever way the screen counts" {
+    assert bottom_center([0.0, 30.0, 1_920.0, 1_050.0], true) == (850.0, 992.0)
+    assert bottom_center([100.0, 70.0, 1_000.0, 800.0], false) == (490.0, 118.0)
+}

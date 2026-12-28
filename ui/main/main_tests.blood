@@ -1,0 +1,124 @@
+namespace vox.ui.main
+
+struct Stage { w: ui.Scene<UiMsg>, sh: ui.Window, text: ui.OutlineText }
+
+/// The shell's half: it holds the state and collects what would be sent.
+struct Peer { s: UiState, sent: Vec<vox.contracts.CommandAction> = [] }
+
+/// `h` past the window's own height keeps a long page on screen, where controls answer.
+fn stage(scale: f32, h: f32 = H) -> Stage {
+    let w = ui.Scene.open<UiMsg>(512, W, h)
+    w.prefer(.Instant)
+    Stage { w, sh: ui.Window.headless(.Dark), text: ui.OutlineText { advance: 7.0 * scale, line: 16.0 * scale, ascent: 12.0 * scale, cap: 9.0 * scale } }
+}
+
+fn draw_peer(p: Peer, mut v: ui.View<UiMsg>) { draw(p.s, mut v) }
+
+fn on_peer(mut p: Peer, move m: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
+    if on(mut p.s, move m) is .Some(action) { p.sent.push(action.clone()) }
+    move cmds
+}
+
+fn show(mut g: Stage, p: Peer) {
+    for _ in 0..2 {
+        g.w.invalidate()
+        let _ = g.w.step_with(p, mut g.sh, g.text, draw_peer)
+    }
+}
+
+/// Activates one control the way a click or a screen reader does.
+fn tap(mut g: Stage, mut p: Peer, id: ui.Id) {
+    p.sent.clear()
+    g.w.input_with(mut p, .Activate { id }, draw_peer, on_peer)
+    show(mut g, p)
+}
+
+fn page(tab: str) -> ui.Id { ui.key("main").child("page").child(tab) }
+
+fn model(move id: str, state: vox.contracts.InstallState) -> vox.contracts.ModelState {
+    vox.contracts.ModelState {
+        id: id.clone(), name: "Parakeet $id", backend: .Parakeet, license: "CC-BY-4.0", installed_bytes: 680_000_000, state
+        progress: if state is .Downloading || state is .Partial { .Some(vox.contracts.Progress { received: 122_000_000, total: 488_000_000 }) } else { .None }
+        error: if state is .Failed { .Some(-6) } else { .None }
+    }
+}
+
+fn row(id: i64, at_ms: i64, text: str) -> vox.contracts.HistoryRow {
+    vox.contracts.HistoryRow { id, at_ms, raw: text.clone(), final: text.clone(), app: "Firefox", model: "a", ms: 3_240 }
+}
+
+/// A state with something on every tab.
+fn sample(tab: vox.contracts.Tab) -> UiState {
+    let s = new_state()
+    let n = new_state().snapshot
+    n.revision = 5
+    n.settings.chord = "Alt_R"
+    n.settings.active_model = .Some("d")
+    n.devices = [vox.contracts.Device { id: "usb", name: "USB microphone", default: true }]
+    n.permissions = [vox.contracts.PermissionRow { kind: .Microphone, state: .Granted }, vox.contracts.PermissionRow { kind: .InputMonitoring, state: .Denied }]
+    n.models = [model("a", .Absent), model("b", .Downloading), model("c", .Partial), model("d", .Installed), model("e", .Installed), model("f", .Failed), model("g", .Verifying)]
+    n.history = [row(1, 1_000, "first words"), row(2, 9_000, "a longer thought ".repeat(30))]
+    n.next = .Some(vox.contracts.Cursor { at_ms: 1_000, id: 1 })
+    n.rules = [vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "vox", enabled: true }]
+    s.snapshot = n
+    select(mut s, tab)
+    s
+}
+
+test "a click on each tab selects it and shows only that tab" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Settings) }
+    show(mut g, p)
+    let names: [str; 5] = ["settings", "models", "dictionary", "history", "permissions"]
+    let firsts: [str; 5] = ["shortcut", "", "later", "pages", "polish"]
+    for i in 0..5u64 {
+        let nav = ui.key("main").child("nav").child("tabs").child("items").index(i).child("tab")
+        tap(mut g, mut p, nav)
+        assert p.s.tab == TABS[i] && p.sent.is_empty()
+        for j in 0..5u64 {
+            if firsts[j] != "" { assert (g.w.rect_of(page(names[j]).child(firsts[j])) is .Some(_)) == (i == j) }
+        }
+    }
+}
+
+test "nothing shows but a waiting note before the first snapshot" {
+    let g = stage(1.0)
+    show(mut g, Peer { s: new_state() })
+    assert g.w.rect_of(ui.key("main").child("page").child("waiting")) is .Some(_)
+    assert g.w.rect_of(page("settings").child("shortcut")) is .None
+}
+
+test "an older snapshot is dropped and an equal one is taken" {
+    let s = sample(.Settings)
+    let old = s.snapshot.clone()
+    old.revision = 4
+    old.settings.chord = "F8"
+    take_snapshot(mut s, move old)
+    assert s.snapshot.settings.chord == "Alt_R"
+    let same = s.snapshot.clone()
+    same.settings.chord = "F8"
+    take_snapshot(mut s, move same)
+    assert s.snapshot.settings.chord == "F8" && s.drafts == ["F8"]
+}
+
+test "typed text survives a snapshot" {
+    let s = sample(.Settings)
+    assert on(mut s, .Settings { msg: .Edit { field: 0, text: "F9" } }) is .None
+    let next = s.snapshot.clone()
+    next.revision = 6
+    take_snapshot(mut s, move next)
+    assert s.drafts == ["F9"] && s.snapshot.revision == 6
+}
+
+test "an error shows above the page and clears on the next command" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Models) }
+    p.s.error = "vox is busy"
+    show(mut g, p)
+    let alert = ui.key("main").child("alert")
+    let (.Some(a), .Some(body)) = (g.w.rect_of(alert), g.w.rect_of(ui.key("main").child("page"))) else { assert false; return }
+    assert a.y + a.h <= body.y && body.y + body.h <= H
+    tap(mut g, mut p, page("models").index(0).child("model").child("state").child("controls").child("download"))
+    assert p.sent == [vox.contracts.CommandAction.Download { id: "a" }]
+    assert p.s.error == "" && g.w.rect_of(alert) is .None
+}

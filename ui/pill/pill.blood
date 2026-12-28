@@ -1,2 +1,122 @@
-/// The floating pill. U0 freezes the signatures, U1 implements them.
+/// The floating pill. A pure function of `Pill`: no services, no clock.
 namespace vox.ui.pill
+
+pub const W: f32 = 220.0
+pub const H: f32 = 40.0
+pub const BARS: u64 = 24
+pub const BAR_MAX: f32 = 24.0
+
+/// `Arming` is local: the wire says Listening before the first sound has arrived.
+@derive(Copy, Eq, Show) pub enum Face { Hidden, Arming, Listening, Working, Error }
+
+pub struct Pill {
+    pub face: Face = .Hidden
+    pub levels: Vec<f32> = []
+}
+
+@derive(Copy, Eq, Show) pub enum Msg { Cancel }
+
+pub fn reset(mut p: Pill) {
+    p.face = .Hidden
+    p.levels = Vec.filled(BARS, 0.0)
+}
+
+/// Drops the oldest bar and appends `level`, clamped to [0,1].
+pub fn push_level(mut p: Pill, level: f32) {
+    if p.levels.len() != BARS { p.levels = Vec.filled(BARS, 0.0) }
+    for i in 0..BARS - 1 { p.levels[i] = p.levels[i + 1] }
+    p.levels[BARS - 1] = unit(level)
+}
+
+pub fn bar_height(level: f32) -> f32 { std.f32.max(3.0, unit(level) * BAR_MAX) }
+
+/// NaN counts as silence.
+fn unit(level: f32) -> f32 { if level > 0.0 { std.f32.min(level, 1.0) } else { 0.0 } }
+
+/// Applies one wire frame of the current session.
+pub fn apply(mut p: Pill, face: vox.contracts.Face, level: f32) {
+    match face {
+        .Hidden => reset(mut p)
+        .Listening => {
+            push_level(mut p, level)
+            let live = p.face is .Listening || level > 0.0
+            p.face = if live { .Listening } else { .Arming }
+        }
+        .Working => p.face = .Working
+        .Error => p.face = .Error
+    }
+}
+
+/// The one status label a face shows. Listening shows bars instead.
+pub fn status(face: Face) -> str {
+    match face {
+        .Hidden => ""
+        .Arming => "Starting"
+        .Listening => ""
+        .Working => "Transcribing"
+        .Error => "Could not transcribe"
+    }
+}
+
+fn dot_color(face: Face) -> ui.Color {
+    let rgb: u32 = match face {
+        .Hidden => 0x71717a
+        .Arming => 0xfbbf24
+        .Listening => 0xef4444
+        .Working => 0x60a5fa
+        .Error => 0xef4444
+    }
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+pub fn draw(p: Pill, mut v: ui.View<Msg>) {
+    if p.face is .Hidden { return }
+    let t = ui.Theme.dark()
+    let failed = p.face is .Error
+    let shell = v.style(ui.Style {
+        bg: .Some(if failed { ui.Color.from_rgb(0x3b1114, 1.0) } else { t.bg })
+        border_w: 1.0
+        border: .Some(if failed { dot_color(.Error) } else { t.border })
+        radius: H / 2.0
+        pad: ui.Insets.xy(16.0, 0.0)
+    })
+    v.row("pill", ui.Box { w: .Fixed(W), h: .Fixed(H), gap: 10.0, align: .Center, style: shell }) { mut v =>
+        // A new key per face mounts a new node, so each badge fades in once. Error flashes the shell too.
+        let dot = v.style(ui.Style { bg: .Some(dot_color(p.face)), radius: 4.0, fade_enter: true })
+        v.row_ix(face_key(p.face), ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot }) { mut v => v.decorative() }
+        if p.face is .Listening { draw_bars(p, mut v, t.text) } else {
+            let ink = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+            v.text("status", status(p.face), ink)
+            v.describe_live_polite()
+        }
+        v.spacer("push", .Fill, .Fixed(0.0))
+        if !failed { draw_cancel(mut v, t) }
+    }
+    if !failed { v.key(.Escape, ui.Mods {}, .Cancel) }
+}
+
+fn face_key(face: Face) -> u64 {
+    match face { .Hidden => 0, .Arming => 1, .Listening => 2, .Working => 3, .Error => 4 }
+}
+
+fn draw_bars(p: Pill, mut v: ui.View<Msg>, ink: ui.Color) {
+    let bar = v.style(ui.Style { bg: .Some(ink), radius: 1.5 })
+    v.row("bars", ui.Box { w: .Hug, h: .Fixed(BAR_MAX), gap: 2.0, align: .Center }) { mut v =>
+        v.describe_image("Microphone level")
+        for i in 0..p.levels.len() {
+            v.row_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(bar_height(p.levels[i])), style: bar }) { mut v => v.decorative() }
+        }
+    }
+}
+
+fn draw_cancel(mut v: ui.View<Msg>, t: ui.Theme) {
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        hover_bg: .Some(t.border)
+        color: .Some(t.muted)
+        radius: 12.0
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+    })
+    v.button_box("cancel", "×", .Fixed(24.0), .Fixed(24.0), st, .Cancel)
+    v.describe_click_label("Cancel dictation")
+}
