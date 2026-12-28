@@ -1,0 +1,35 @@
+namespace vox.fakes
+
+priv struct NotifyState {
+    calls: Calls = Calls {}
+    messages: Vec<(str, str)> = []
+}
+
+pub service NotifyCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn messages() -> Vec<(str, str)>
+}
+
+pub layer FakeNotify: vox.contracts.Notify, NotifyCtl {
+    let state: Shared<Mutex<NotifyState>> = Shared.new_mutex(NotifyState {})
+
+    fn send(title: str, body: str) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "send")?
+            st.messages.push((title.clone(), body.clone()))
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn messages() -> Vec<(str, str)> {
+        state.with_mutex { mut st => st.messages.clone() }
+    }
+}

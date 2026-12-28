@@ -1,0 +1,78 @@
+namespace vox.fakes
+
+priv struct MicState {
+    calls: Calls = Calls {}
+    devices: Vec<str> = []
+    active: bool = false
+    samples: std.VecDeque<f32>
+    lost: u64 = 0
+}
+
+pub service MicCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn push(pcm: [f32])
+    fn drop_samples(count: u64)
+    fn devices() -> Vec<str>
+}
+
+pub layer FakeMic: vox.contracts.Mic, MicCtl {
+    let state: Shared<Mutex<MicState>> = Shared.new_mutex(MicState { samples: std.VecDeque.new() })
+
+    fn start(device: str) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "start")?
+            st.devices.push(device.clone())
+            st.active = true
+        }
+    }
+
+    fn read(mut out: [f32]) -> u64 fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "read")?
+            if !st.active { fail vox.contracts.HostError.DeviceLost }
+            let n: u64 = 0
+            while n < out.len() && st.samples.pop_front() is .Some(value) {
+                out[n] = value
+                n += 1
+            }
+            n
+        }
+    }
+
+    fn dropped() -> u64 {
+        state.with_mutex { mut st =>
+            st.calls.names.push("dropped")
+            st.lost
+        }
+    }
+
+    fn stop() {
+        state.with_mutex { mut st =>
+            st.calls.names.push("stop")
+            st.active = false
+            st.samples = std.VecDeque.new()
+            st.lost = 0
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn push(pcm: [f32]) {
+        state.with_mutex { mut st => for sample in pcm { st.samples.push_back(sample) } }
+    }
+
+    fn drop_samples(count: u64) {
+        state.with_mutex { mut st => st.lost += count }
+    }
+
+    fn devices() -> Vec<str> {
+        state.with_mutex { mut st => st.devices.clone() }
+    }
+}

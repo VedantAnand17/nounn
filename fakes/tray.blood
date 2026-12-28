@@ -1,0 +1,55 @@
+namespace vox.fakes
+
+priv struct TrayState {
+    calls: Calls = Calls {}
+    events: std.VecDeque<vox.contracts.TrayCommand>
+    faces: Vec<vox.contracts.TrayFace> = []
+}
+
+pub service TrayCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn push(event: vox.contracts.TrayCommand)
+    fn faces() -> Vec<vox.contracts.TrayFace>
+}
+
+pub layer FakeTray: vox.contracts.Tray, TrayCtl {
+    let state: Shared<Mutex<TrayState>> = Shared.new_mutex(TrayState { events: std.VecDeque.new() })
+
+    fn show(face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "show")?
+            st.faces.push(face)
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.TrayCommand> {
+        state.with_mutex { mut st =>
+            st.calls.names.push("poll")
+            st.events.pop_front()
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        state.with_mutex { mut st =>
+            st.calls.names.push("wake_fd")
+            .None
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn push(event: vox.contracts.TrayCommand) {
+        state.with_mutex { mut st => st.events.push_back(event) }
+    }
+
+    fn faces() -> Vec<vox.contracts.TrayFace> {
+        state.with_mutex { mut st => st.faces.clone() }
+    }
+}

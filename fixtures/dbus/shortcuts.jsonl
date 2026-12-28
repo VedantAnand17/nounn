@@ -1,0 +1,2 @@
+{"path":"/org/freedesktop/portal/desktop","interface":"org.freedesktop.portal.GlobalShortcuts","member":"Activated","signature":"osta{sv}","body":["/org/freedesktop/portal/desktop/session/test","dictate",100,{}]}
+{"path":"/org/freedesktop/portal/desktop","interface":"org.freedesktop.portal.GlobalShortcuts","member":"Deactivated","signature":"osta{sv}","body":["/org/freedesktop/portal/desktop/session/test","dictate",100,{}]}

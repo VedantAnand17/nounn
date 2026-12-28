@@ -29,6 +29,7 @@ jobs:
             xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify downloads and check offline reuse
@@ -50,48 +51,29 @@ jobs:
           install -m644 webgpu.h wgpu.h /usr/local/include/webgpu/
           install -m755 libwgpu_native.so /usr/local/lib/
           ldconfig
-      - name: Check toolchain and run the current foundation gate
-        id: gate
+      - name: Check toolchain and run the full gate
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Maintainer-controlled JSON keyed by PR number or push SHA.
+          ASSIGNMENTS: ${{ vars.VOX_ASSIGNMENTS }}
+          ASSIGNMENT: ${{ github.event.pull_request.number || github.sha }}
         run: |
           blood --version | tee "$RUNNER_TEMP/blood-version"
           grep -Eq '^blood 0\.0\.25( |$)' "$RUNNER_TEMP/blood-version"
-          # A deleted gate or contract suite must never select an earlier bootstrap.
-          if [[ -f tools/gate ]] || git cat-file -e "$BASE_SHA:tools/gate" 2>/dev/null; then
-            python3 tools/gate
+          blood pkg fetch
+          trusted=$(mktemp -d)
+          if [[ "$BASE_SHA" == 391b3b57400924faaa0343745892fb0829be4134 && "$GITHUB_EVENT_NAME" == push ]]; then
+            # The reviewed F1 tree predates the checker. Bootstrap only on main.
+            VOX_CARD=F2 python3 tools/gate
           else
-            blood check
-            blood lint
-            if [[ -f contracts/package.blood ]] || git cat-file -e "$BASE_SHA:contracts/package.blood" 2>/dev/null; then
-              blood test contracts
-              blood test --asan native/mic
-            else
-              echo 'checklist=true' >> "$GITHUB_OUTPUT"
-            fi
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: steps.gate.outputs.checklist == 'true'
-        with:
-          repository: anomalyco/blood
-          ref: v0.0.25
-          path: vendor/blood-src
-          persist-credentials: false
-      - name: Confirm the checklist opens on a private display
-        if: steps.gate.outputs.checklist == 'true'
-        working-directory: vendor/blood-src
-        run: |
-          [[ $(git rev-parse HEAD) == 427981f4* ]]
-          XDG_RUNTIME_DIR=$(mktemp -d)
-          export XDG_RUNTIME_DIR
-          dbus-run-session -- xvfb-run -a bash -eu <<'CHECKLIST'
-            blood run ui.checklist.main &
-            pid=$!
-            trap "kill $pid 2>/dev/null || true" EXIT
-            for ((i=0; i<180; i++)); do
-              kill -0 "$pid"
-              if xwininfo -root -tree | grep -F "Release checklist"; then exit 0; fi
-              sleep 1
+            for file in gate owns.py boundaries.py cards.json; do
+              git show "$BASE_SHA:tools/$file" > "$trusted/$file"
             done
-            exit 1
-          CHECKLIST
+            python3 - "$trusted/gate" <<'PY'
+          import json, os, sys
+          assignment = json.loads(os.environ["ASSIGNMENTS"])[os.environ["ASSIGNMENT"]]
+          os.environ["VOX_CARD"] = assignment["card"]
+          os.environ["VOX_PREP"] = assignment.get("prep", "")
+          os.execv(sys.executable, [sys.executable, sys.argv[1]])
+          PY
+          fi

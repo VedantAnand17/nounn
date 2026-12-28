@@ -1,0 +1,264 @@
+"""Parse Blood manifests and check the frozen production edges and source boundaries."""
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+# Package, direct production deps. Unqualified names are from the Blood distribution.
+GRAPH = {
+    "contracts": "vox.contracts",
+    "fakes": "vox.fakes vox.contracts",
+    "core/engine": "vox.engine vox.contracts",
+    "core/text": "vox.text",
+    "core/store": "vox.store sql sql.sqlite",
+    "core/models": "vox.models vox.contracts",
+    "core/polish": "vox.polish vox.contracts",
+    "core/session": "vox.session vox.contracts vox.engine vox.text vox.polish audio",
+    "native/mic": "vox.mic vox.contracts",
+    "native/asr": "vox.asr vox.contracts audio",
+    "native/asr_client": "vox.asr_client vox.contracts",
+    "os/net": "vox.net vox.contracts",
+    "ui/main": "vox.ui.main ui vox.contracts",
+    "ui/pill": "vox.ui.pill ui vox.contracts",
+    "ui/app": "vox.ui.app ui ui.app vox.contracts vox.ui.main vox.ui.pill",
+}
+REQUIRED = set(GRAPH)
+GRAPH["ui/web"] = "vox.ui.web ui ui.web vox.ui.pill vox.ui.main"
+FFI = {"native/mic", "native/asr", "os/net"}
+HOST = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
+for system, services in {
+    "linux": "portal evdev x11 inject tray",
+    "macos": "hotkeys inject tray permissions",
+    "windows": "hotkeys inject tray",
+}.items():
+    app = f"app/{system}"
+    GRAPH[app] = (
+        f"vox.app.{system} vox.contracts vox.engine vox.session vox.text vox.store "
+        "vox.models vox.polish vox.mic vox.asr_client vox.net sql.sqlite"
+    )
+    for service in services.split():
+        folder = f"os/{system}/{service}"
+        GRAPH[folder] = f"vox.{system}.{service} vox.contracts"
+        GRAPH[app] += " " + GRAPH[folder].split()[0]
+        if folder != "os/linux/inject":
+            FFI.add(folder)
+    if system == "windows":
+        GRAPH["os/windows/probe"] = (
+            "vox.windows.probe vox.contracts vox.windows.hotkeys vox.windows.inject vox.windows.tray"
+        )
+REQUIRED.update(k for k in GRAPH if k.startswith(("app/linux", "os/linux/")))
+
+# Strings and comments cannot introduce fields, even inside a multiline Dep.
+TOKEN = re.compile(r'//[^\n]*|r(#+)".*?"\1|"(?:\\.|[^"\\])*"|\w+|[^\s]', re.DOTALL)
+
+
+def tokens(text):
+    return [m[0] for m in TOKEN.finditer(text) if not m[0].startswith("//")]
+
+
+def manifest(path, kind):
+    stream = iter(t for t in tokens(Path(path).read_text()) if t != ",")
+
+    def expect(want):
+        if next(stream, None) != want:
+            raise ValueError(f"{path}: expected {want}")
+
+    def value(first):
+        if first == "[":
+            return [value(token) for token in iter(lambda: next(stream), "]")]
+        if first.startswith('"'):
+            return json.loads(first)
+        if first == ".":
+            return "." + next(stream)
+        if first in {"true", "false"}:
+            return first == "true"
+        expect("{")
+        fields = {}
+        while (key := next(stream)) != "}":
+            if key in fields:
+                raise ValueError(f"{path}: duplicate {key}")
+            expect(":")
+            fields[key] = value(next(stream))
+        return fields
+
+    expect(kind)
+    result = value(kind)
+    if next(stream, None):
+        raise ValueError(f"{path}: trailing data")
+    return result
+
+
+def packages():
+    members = manifest("workspace.blood", "Workspace")["members"]
+    if len(set(members)) != len(members) or not REQUIRED <= set(members) <= set(GRAPH):
+        raise ValueError("unexpected or missing workspace member")
+    return {path: manifest(Path(path) / "package.blood", "Package") for path in members}
+
+
+def references(path, name, allowed, ffi):
+    text = path.read_text()
+
+    # Keep expressions inside interpolated strings. Raw and literal text are inert.
+    def code(m):
+        if m[0].startswith("//") or m[1]:
+            return " "
+        if m[0].startswith('"'):
+            return (
+                " " + " ".join(re.findall(r"\$\{([^}]*)", m[0].replace("$$", ""))) + " "
+            )
+        return m[0]
+
+    source = re.sub(r"\s*\.\s*", ".", TOKEN_SUB.sub(code, text)).replace("r#", "")
+    if not ffi and re.search(r"\b(?:extern|Unsafe|std\.ffi)\b", source):
+        raise ValueError(f"{path}: FFI outside a bridge")
+    if name == "vox.engine":
+        if re.search(r"\bneeds\b", source):
+            raise ValueError(f"{path}: engine must be pure")
+        # Permit propagation only in a catch block.
+        stack = []
+        for match in re.finditer(r"\bcatch\s*\{|[{}]|\b_\s*=>\s*\??", source):
+            token = match[0]
+            if token == "}":
+                stack.pop()
+            elif token.endswith("{"):
+                stack.append(token.startswith("catch"))
+            elif not (stack and stack[-1] and token.endswith("?")):
+                raise ValueError(f"{path}: engine wildcard")
+    for ns in re.findall(r"\bnamespace\s+([\w.]+)", source):
+        if ns != name and not ns.startswith(name + "."):
+            raise ValueError(f"{path}: foreign namespace {ns}")
+    for ref in re.findall(r"(?<![\w.])(?:vox|ui|sql|audio)(?:\.\w+)+", source):
+        candidates = [n for n in NAMES if ref == n or ref.startswith(n + ".")]
+        if not candidates or max(candidates, key=len) not in allowed:
+            raise ValueError(f"{path}: undeclared reference {ref}")
+
+
+TOKEN_SUB = re.compile(r'//[^\n]*|r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
+NAMES = {item for row in GRAPH.values() for item in row.split()}
+C_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm", ".s"}
+VENDORED = {"native/mic/csrc/miniaudio.h", "native/asr/csrc/c-api.h"}
+
+
+def check():
+    data = packages()
+    names = {p["name"] for p in data.values()}
+    if len(names) != len(data):
+        raise ValueError("duplicate package name")
+    for root, p in data.items():
+        name = p["name"]
+        want, *deps = GRAPH[root].split()
+        prod = [d["name"] for d in p.get("deps", [])]
+        test = [d["name"] for d in p.get("test_deps", [])]
+        if "caps" not in p or not isinstance(p["caps"], list):
+            raise ValueError(f"{root}: explicit caps required")
+        if name != want or sorted(prod) != sorted(deps):
+            raise ValueError(f"{root}: wrong production graph {name} -> {prod}")
+        program = root.startswith("app/") or root in (
+            "native/asr",
+            "ui/app",
+            "ui/web",
+            "os/windows/probe",
+        )
+        if p.get("entry") != (name + ".main" if program else None):
+            raise ValueError(f"{root}: unexpected entry point")
+        for dep in prod + test:
+            if dep.startswith("vox.") and dep not in names:
+                raise ValueError(f"{root}: missing member {dep}")
+            if dep.split(".")[0] == "ui" and not name.startswith("vox.ui."):
+                raise ValueError(f"{root}: renderer dependency")
+        if (
+            root
+            in {
+                "native/mic",
+                "native/asr",
+                "os/net",
+                "os/linux/portal",
+                "os/linux/tray",
+                "os/linux/evdev",
+                "os/linux/x11",
+            }
+            and "ffi" not in p
+        ):
+            raise ValueError(f"{root}: missing FFI declaration")
+        ffi = root in FFI and "ffi" in p
+        if "ffi" in p and not ffi:
+            raise ValueError(f"{root}: FFI outside a bridge")
+        for path in Path(root).rglob("*"):
+            if path.name == "package.blood" and path.parent != Path(root):
+                raise ValueError(f"nested package: {path}")
+            if path.is_symlink():
+                raise ValueError(f"symlink in package: {path}")
+            ext = path.suffix.lower()
+            if ext not in C_EXT | {".blood"} or path.as_posix() in VENDORED:
+                continue
+            if len(path.read_bytes().splitlines()) > 400:
+                raise ValueError(f"{path}: over 400 lines")
+            if ext in C_EXT:
+                if not ffi:
+                    raise ValueError(f"{path}: C outside a bridge")
+                if path.name == "voice_bridge.h":
+                    header = re.sub(
+                        r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"',
+                        " ",
+                        path.read_text(),
+                        flags=re.DOTALL,
+                    )
+                    if re.search(r"\(\s*\*", header):
+                        raise ValueError(f"{path}: function pointer")
+            elif path.name != "package.blood":
+                allowed = {name, *prod}
+                if path.name.endswith("_tests.blood"):
+                    allowed.update(test)
+                references(path, name, allowed, ffi)
+    print(f"boundaries OK ({len(data)} packages)")
+
+
+def audit(product, inputs, symbols, dynamic):
+    """Check the pre-GC inputs, linked symbol table and runtime library closure."""
+    common = r"vox[._-]fakes|fake(?:mic|asrlink|injector|hotkeys|tray|notify|permissions|net|secrets|archive)\b"
+    renderer = r"wgpu|vox[._-]ui|blood\$ui[._]|libui(?:\.|_)"
+    worker = (
+        r"sherpa|onnx[_-]?runtime|vx_(?:asr|vad)_\w+|voice_asr|vox[._-]asr(?!_client)"
+    )
+    mic = r"vox[._-]mic|vx_mic_|voice_mic|miniaudio|(?:lib|[/\\])mic\."
+    forbidden = {
+        "vox": [renderer, worker],
+        "vox-ui": [mic, worker, r"(?:vox[._-]|lib|[/\\])asr[_-]client"],
+        "vox-asr": [mic, renderer, r"(?:vox[._-]|lib|[/\\])asr[_-]client"],
+    }[product]
+    for text, patterns in [
+        (inputs, forbidden),
+        (symbols, forbidden),
+        (dynamic, [*forbidden, worker]),
+    ]:
+        match = re.search("|".join([common, *patterns]), text, re.IGNORECASE)
+        if match:
+            raise ValueError(f"{product}: forbidden link input {match[0]}")
+    if product == "vox-asr" and re.search(
+        r"(?:sherpa|onnxruntime)[\w.-]*\.(?:so|dylib|dll)\b", inputs, re.IGNORECASE
+    ):
+        raise ValueError("dynamic ASR dependency")
+    # Only the exact F1 stubs are exempt from positive controls.
+    if (
+        product == "vox-asr"
+        and hashlib.sha256(Path("native/asr/main.blood").read_bytes()).hexdigest()
+        != "4e403392211f9c04263f70de01e7b1d804afd8a413b1cf6f1ffdd27a3e719f4f"
+        and not re.search(r"SherpaOnnxCreateOfflineRecognizer", symbols)
+    ):
+        raise ValueError("missing worker symbol")
+    if (
+        product == "vox-ui"
+        and hashlib.sha256(Path("ui/app/main.blood").read_bytes()).hexdigest()
+        != "ad8ad39617ab9627d9a2c2da13297b4a4938f7eb902bf4ed994d1efcb16ff6de"
+        and not re.search("wgpu", symbols + dynamic, re.IGNORECASE)
+    ):
+        raise ValueError("missing renderer")
+
+
+if __name__ == "__main__":
+    try:
+        check()
+    except (OSError, ValueError, KeyError, StopIteration) as e:
+        sys.exit(f"boundaries: {e}")

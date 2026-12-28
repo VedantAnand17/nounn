@@ -803,6 +803,8 @@ Handle it: `std.tasks.sleep(std.time.millis(20)) ?? ()`.
 |---|---|---|
 | `$ORIGIN` in `ld_flags` | Refused on Linux, also when written `$$ORIGIN` | Link static, or use a fixed `-Wl,-rpath,/usr/lib/vox` |
 | Headers in a custom prefix | `outside package root` for fetched packages, even with `-isystem` | Install under `/usr/local/include` |
+| `?` in a layer | A service declaration alone does not propagate failures | Repeat `fails { ... }` on each fallible layer operation |
+| Parallel Blood commands in one store | One cancels another with "source was superseded" | Give each worktree its own `blood --db DIR` and set `VOX_DB=DIR` for the gate |
 | `blood check` as a boundary | Undeclared workspace packages still pass | `tools/boundaries.py` |
 | `caps: []` as a sandbox | A function with `needs { std.sys.Fs }` still passes | In review, question every `needs` naming a `std.sys` service |
 | Your `caps` and a dependency's | `blood pkg lock` refuses `audio` (needs `.Fs`) in a package with `caps: []` | Your own `caps` must cover every `Dep` cap |

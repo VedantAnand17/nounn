@@ -1,0 +1,183 @@
+{
+  "protected": [
+    "**/package.blood",
+    "**/*.lock",
+    "workspace.blood",
+    ".github/**",
+    "tools/**",
+    "contracts/**",
+    "fakes/**",
+    "fixtures/**",
+    "**/*_tests.blood",
+    "**/tests/**",
+    "**/*golden*",
+    "**/*harness*",
+    "**/*headless*",
+    "**/*smoke*",
+    "**/test_*",
+    "**/*.png",
+    "**/voice_bridge.h",
+    "**/abi_tests.blood"
+  ],
+  "cards": {
+    "F0": {
+      "allow": ["tools/fetch-native", "tools/native-pins.json", "tools/test_fetch_native.py", "core/models/archive-policy.json", ".github/workflows/*", ".gitignore", "LICENSE", "THIRD_PARTY.md"]
+    },
+    "F1": {
+      "allow": ["contracts/*", "CONTRACTS.md", "contracts.lock", "workspace.blood", "blood-lint.json", "AGENTS.md", "package.lock", "native/*/csrc/voice_bridge.h", "fakes/package.blood", "fakes/fakes.blood", "core/*/*.blood", "native/*/*.blood", "native/*/csrc/voice_*.c", "os/net/*.blood", "os/net/csrc/vx_archive.c", "os/linux/*/*.blood", "os/linux/*/csrc/vx_*.c", "ui/*/*.blood", "app/linux/*.blood"]
+    },
+    "F2": {
+      "allow": ["fakes/*.blood", "tools/gate", "tools/boundaries.py", "tools/owns.py", "tools/test_gate.py", "tools/cards.json", "fixtures/**", ".github/workflows/ci.yml", "BLOOD_CHEATSHEET.md"]
+    },
+    "C1": {
+      "allow": ["core/engine/engine.blood"],
+      "prepare": ["core/engine/engine.blood", "core/engine/engine_tests.blood"],
+      "transfer": ["core/engine/engine.blood"]
+    },
+    "C2": {
+      "allow": ["core/engine/gesture.blood"],
+      "prepare": ["core/engine/gesture.blood", "core/engine/gesture_tests.blood"],
+      "transfer": ["core/engine/gesture.blood"]
+    },
+    "C3": {
+      "allow": ["core/text/rules.blood"],
+      "prepare": ["core/text/rules.blood", "core/text/rules_tests.blood"],
+      "transfer": ["core/text/rules.blood"]
+    },
+    "C4": {
+      "allow": ["core/store/store.blood", "core/store/migrations.blood"],
+      "prepare": ["core/store/store.blood", "core/store/migrations.blood", "core/store/store_tests.blood"],
+      "transfer": ["core/store/store.blood", "core/store/migrations.blood"]
+    },
+    "C5": {
+      "allow": ["core/models/catalog.blood", "core/models/inventory.blood", "core/models/models.json"],
+      "prepare": ["core/models/catalog.blood", "core/models/inventory.blood", "core/models/models.json", "core/models/models_tests.blood"],
+      "transfer": ["core/models/catalog.blood", "core/models/inventory.blood", "core/models/models.json"]
+    },
+    "C6": {
+      "allow": ["core/polish/polish.blood"],
+      "prepare": ["core/polish/polish.blood", "core/polish/polish_tests.blood"],
+      "transfer": ["core/polish/polish.blood"]
+    },
+    "N1": {
+      "allow": ["native/mic/*.blood", "native/mic/csrc/voice_mic.c"]
+    },
+    "U0": {
+      "allow": ["ui/app/main.blood", "ui/app/hud.blood", "ui/app/ipc.blood", "ui/app/lifecycle_tests.blood", "ui/main/main.blood", "ui/main/settings.blood", "ui/main/models.blood", "ui/main/history.blood", "ui/main/dictionary.blood", "ui/main/permissions.blood", "ui/pill/pill.blood", "fixtures/ui/**", "docs/overlay-findings.md"]
+    },
+    "L0": {
+      "allow": ["docs/linux-findings.md", "spikes/linux/*"]
+    },
+    "C5S": {
+      "allow": ["core/models/install.blood", "core/models/install_tests.blood", "os/net/curl.blood", "os/net/curl_tests.blood", "os/net/csrc/vx_archive.c"]
+    },
+    "N2": {
+      "allow": ["native/asr/*.blood", "native/asr/csrc/voice_asr.c", "native/asr_client/*.blood"]
+    },
+    "U1": {
+      "allow": ["ui/pill/pill.blood"],
+      "prepare": ["ui/pill/pill.blood", "ui/pill/pill_tests.blood", "ui/pill/headless.blood", "fixtures/ui/pill/**"],
+      "transfer": ["ui/pill/pill.blood"]
+    },
+    "U2a": {
+      "allow": ["ui/main/settings.blood"],
+      "prepare": ["ui/main/settings.blood", "ui/main/settings_tests.blood", "ui/main/headless.blood", "fixtures/ui/settings/**"],
+      "transfer": ["ui/main/settings.blood"]
+    },
+    "U2b": {
+      "allow": ["ui/main/models.blood"],
+      "prepare": ["ui/main/models.blood", "ui/main/models_tests.blood", "ui/main/headless.blood", "fixtures/ui/models/**"],
+      "transfer": ["ui/main/models.blood"]
+    },
+    "U2c": {
+      "allow": ["ui/main/history.blood"],
+      "prepare": ["ui/main/history.blood", "ui/main/history_tests.blood", "ui/main/headless.blood", "fixtures/ui/history/**"],
+      "transfer": ["ui/main/history.blood"]
+    },
+    "U2d": {
+      "allow": ["ui/main/dictionary.blood"],
+      "prepare": ["ui/main/dictionary.blood", "ui/main/dictionary_tests.blood", "ui/main/headless.blood", "fixtures/ui/dictionary/**"],
+      "transfer": ["ui/main/dictionary.blood"]
+    },
+    "U2e": {
+      "allow": ["ui/main/permissions.blood"],
+      "prepare": ["ui/main/permissions.blood", "ui/main/permissions_tests.blood", "ui/main/headless.blood", "fixtures/ui/permissions/**"],
+      "transfer": ["ui/main/permissions.blood"]
+    },
+    "L1": {
+      "allow": ["os/linux/portal/portal.blood", "os/linux/portal/csrc/vx_portal.c", "os/linux/portal/portal_tests.blood"]
+    },
+    "L2": {
+      "allow": ["os/linux/evdev/evdev.blood", "os/linux/evdev/csrc/vx_evdev.c"],
+      "prepare": ["os/linux/evdev/evdev.blood", "os/linux/evdev/csrc/vx_evdev.c", "os/linux/evdev/evdev_tests.blood", "os/linux/evdev/csrc/harness.c", "os/linux/evdev/harness.blood"],
+      "transfer": ["os/linux/evdev/evdev.blood", "os/linux/evdev/csrc/vx_evdev.c"]
+    },
+    "L3": {
+      "allow": ["os/linux/x11/x11.blood", "os/linux/x11/csrc/vx_x11.c"],
+      "prepare": ["os/linux/x11/x11.blood", "os/linux/x11/csrc/vx_x11.c", "os/linux/x11/x11_tests.blood", "os/linux/x11/csrc/harness.c", "os/linux/x11/harness.blood"],
+      "transfer": ["os/linux/x11/x11.blood", "os/linux/x11/csrc/vx_x11.c"]
+    },
+    "L4": {
+      "allow": ["os/linux/inject/inject.blood"],
+      "prepare": ["os/linux/inject/inject.blood", "os/linux/inject/inject_tests.blood", "os/linux/inject/csrc/harness.c", "os/linux/inject/harness.blood"],
+      "transfer": ["os/linux/inject/inject.blood"]
+    },
+    "L5": {
+      "allow": ["os/linux/tray/tray.blood", "os/linux/tray/csrc/vx_tray.c", "os/linux/tray/tray_tests.blood", "os/linux/tray/icons/*"]
+    },
+    "C7": {
+      "allow": ["core/session/*.blood"]
+    },
+    "A1": {
+      "allow": ["app/linux/*.blood", "blood-lint.json", "docs/linux-alpha.md", "workspace.blood", "package.lock"]
+    },
+    "P1": {
+      "allow": ["packaging/linux/*"],
+      "prepare": ["packaging/linux/*", "packaging/linux/tests/**"],
+      "transfer": ["packaging/linux/*.sh", "packaging/linux/*.desktop", "packaging/linux/*.spec", "packaging/linux/*.svg", "packaging/linux/*.rules", "packaging/linux/control", "packaging/linux/build"]
+    },
+    "M1": {
+      "allow": ["os/macos/hotkeys/*", "os/macos/**/package.blood", "app/macos/package.blood", "app/macos/main.blood", "os/macos/inject/*", "os/macos/tray/*", "os/macos/permissions/*", "workspace.blood", "package.lock"]
+    },
+    "A2": {
+      "allow": ["app/macos/*", "packaging/macos/**", "docs/macos-alpha.md", "workspace.blood", "package.lock"]
+    },
+    "M2": {
+      "allow": ["os/macos/inject/*"],
+      "prepare": ["os/macos/inject/*", "os/macos/inject/tests/**"],
+      "transfer": ["os/macos/inject/inject.blood", "os/macos/inject/inject.m"]
+    },
+    "M3": {
+      "allow": ["os/macos/tray/*"]
+    },
+    "M4": {
+      "allow": ["os/macos/permissions/*"],
+      "prepare": ["os/macos/permissions/*", "os/macos/permissions/tests/**"],
+      "transfer": ["os/macos/permissions/permissions.blood", "os/macos/permissions/permissions.m"]
+    },
+    "W0": {
+      "allow": ["os/windows/probe/*", "os/windows/**/package.blood", "app/windows/package.blood", "app/windows/main.blood", "os/windows/hotkeys/*", "os/windows/inject/*", "os/windows/tray/*", "workspace.blood", "package.lock", "docs/windows-findings.md"]
+    },
+    "A3": {
+      "allow": ["app/windows/*", "packaging/windows/**", "docs/windows-alpha.md", "workspace.blood", "package.lock", "ui/app/main.blood", "ui/app/ipc.blood"]
+    },
+    "W1a": {
+      "allow": ["os/windows/hotkeys/*"]
+    },
+    "W1b": {
+      "allow": ["os/windows/inject/*"],
+      "prepare": ["os/windows/inject/*", "os/windows/inject/tests/**"],
+      "transfer": ["os/windows/inject/inject.blood", "os/windows/inject/inject.c"]
+    },
+    "W1c": {
+      "allow": ["os/windows/tray/*"],
+      "prepare": ["os/windows/tray/*", "os/windows/tray/tests/**"],
+      "transfer": ["os/windows/tray/tray.blood", "os/windows/tray/tray.c"]
+    },
+    "U3": {
+      "allow": ["ui/web/*.blood"],
+      "prepare": ["ui/web/*.blood", "ui/web/package.blood", "workspace.blood", "package.lock"],
+      "transfer": ["ui/web/main.blood"]
+    }
+  }
+}

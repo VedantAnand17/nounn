@@ -1,0 +1,100 @@
+namespace vox.fakes
+
+priv struct NetState {
+    calls: Calls = Calls {}
+    downloads: Vec<(str, str, u64)> = []
+    posts: Vec<(str, str, u64)> = []
+    downloading: bool = false
+    posting: bool = false
+    download_result: Option<vox.contracts.DownloadEnd> = .None
+    post_result: Option<vox.contracts.PostEnd> = .None
+}
+
+pub service NetCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn downloads() -> Vec<(str, str, u64)>
+    fn posts() -> Vec<(str, str, u64)>
+    fn download_reply(result: vox.contracts.DownloadEnd)
+    fn post_reply(result: vox.contracts.PostEnd)
+}
+
+pub layer FakeNet: vox.contracts.Net, NetCtl {
+    let state: Shared<Mutex<NetState>> = Shared.new_mutex(NetState {})
+
+    fn download(url: str, part: str, bytes: u64) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "download")?
+            if st.downloading { fail vox.contracts.HostError.Failed { code: -5 } }
+            st.downloading = true
+            st.downloads.push((url.clone(), part.clone(), bytes))
+        }
+    }
+
+    fn download_poll() -> Option<vox.contracts.DownloadEnd> fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "download_poll")?
+            if st.download_result is .Some(_) { st.downloading = false }
+            st.download_result.take()
+        }
+    }
+
+    fn download_cancel() {
+        state.with_mutex { mut st =>
+            st.calls.names.push("download_cancel")
+            st.downloading = false
+            st.download_result = .None
+        }
+    }
+
+    fn post(url: str, key: str, body: str, timeout_ms: u64) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "post")?
+            if st.posting { fail vox.contracts.HostError.Failed { code: -5 } }
+            // Credentials never enter the call log.
+            let _ = key
+            st.posting = true
+            st.posts.push((url.clone(), body.clone(), timeout_ms))
+        }
+    }
+
+    fn post_cancel() {
+        state.with_mutex { mut st =>
+            st.calls.names.push("post_cancel")
+            st.posting = false
+            st.post_result = .None
+        }
+    }
+
+    fn post_poll() -> Option<vox.contracts.PostEnd> fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "post_poll")?
+            if st.post_result is .Some(_) { st.posting = false }
+            st.post_result.take()
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn downloads() -> Vec<(str, str, u64)> {
+        state.with_mutex { mut st => st.downloads.clone() }
+    }
+
+    fn posts() -> Vec<(str, str, u64)> {
+        state.with_mutex { mut st => st.posts.clone() }
+    }
+
+    fn download_reply(result: vox.contracts.DownloadEnd) {
+        state.with_mutex { mut st => if st.downloading { st.download_result = .Some(result) } }
+    }
+
+    fn post_reply(result: vox.contracts.PostEnd) {
+        state.with_mutex { mut st => if st.posting { st.post_result = .Some(result.clone()) } }
+    }
+}

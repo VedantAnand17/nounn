@@ -1,2 +1,12 @@
-/// Test doubles, one file per service. F2 adds them.
+/// One log per provided layer. Record attempts even when the next fallible call fails.
 namespace vox.fakes
+
+priv struct Calls {
+    names: Vec<str> = []
+    error: Option<vox.contracts.HostError> = .None
+}
+
+priv fn attempt(mut calls: Calls, name: str) fails { vox.contracts.HostError } {
+    calls.names.push(name.clone())
+    if calls.error.take() is .Some(err) { fail err }
+}

@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Run from the workspace root. Set branch.<name>.vox-card, .vox-target and (Cheap) .vox-prep."""
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import boundaries
+import owns
+
+HOST = boundaries.HOST
+TOOLS = Path(__file__).resolve().parent
+BLOOD = ["blood"]
+if os.getenv("VOX_DB"):
+    BLOOD.extend(["--db", os.environ["VOX_DB"]])
+
+
+def run(*cmd, env=None, capture=False):
+    result = subprocess.run(
+        cmd,
+        env=env,
+        check=True,
+        text=True,
+        errors="replace",
+        stdout=subprocess.PIPE if capture else None,
+    )
+    return result.stdout
+
+
+def lock():
+    paths = [
+        *Path("contracts").rglob("*.blood"),
+        *(Path(f"native/{p}/csrc/voice_bridge.h") for p in ("mic", "asr")),
+    ]
+    inventory = "".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.as_posix()}\n"
+        for p in sorted(paths)
+    )
+    if Path("contracts.lock").read_text() != inventory:
+        raise ValueError("contracts.lock digest or inventory mismatch")
+    print("contracts.lock OK", flush=True)
+
+
+def selection(args, packages):
+    host = {
+        p
+        for p in packages
+        if not re.match(r"(os|app)/(linux|macos|windows)/?", p)
+        or p.split("/")[1] == HOST
+    }
+    if not args:
+        return host
+    result = set()
+    for arg in args:
+        p = Path(arg)
+        if (
+            not arg
+            or arg.startswith("-")
+            or p.is_absolute()
+            or ".." in p.parts
+            or not p.is_dir()
+            or p.resolve() != Path.cwd() / p
+        ):
+            raise ValueError(f"invalid test target {arg!r}")
+        selected = {k for k in host if Path(k).is_relative_to(p)}
+        if not selected:
+            raise ValueError(f"no host packages at {arg}")
+        result.update(selected)
+    return result
+
+
+def test_command(selected, args, asan=False):
+    prefix = []
+    env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1")
+    if HOST == "linux":
+        for key in (
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DBUS_STARTER_ADDRESS",
+            "SESSION_MANAGER",
+        ):
+            env.pop(key, None)
+        if not args or "os/linux/tray" in selected:
+            prefix += ["dbus-run-session", "--"]
+        if not args or "os/linux/x11" in selected:
+            prefix += ["xvfb-run", "-a"]
+    return [
+        *prefix,
+        *BLOOD,
+        "test",
+        *(["--asan"] if asan else []),
+        "--skip-tag",
+        "model",
+        *args,
+    ], env
+
+
+def tests(args, packages):
+    selected = selection(args, packages)
+    cmd, env = test_command(selected, args)
+    print("+", *cmd, flush=True)
+    run(*cmd, env=env)
+    candidates = {
+        k for k in selected if k.startswith(("native/", "os/")) or "ffi" in packages[k]
+    }
+    if HOST == "windows":
+        print("ASan unsupported on Windows with this Blood toolchain")
+        return
+    if not candidates and args:
+        return
+    listing = run(*cmd, "--list", env=env, capture=True)
+    names = {line.split(" ", 1)[0] for line in listing.splitlines()}
+    targets = sorted(
+        k
+        for k in candidates
+        if any(n.startswith(packages[k]["name"] + ".") for n in names)
+    )
+    if not targets:
+        if not args and HOST == "linux":
+            raise ValueError("missing mandatory ASan tests")
+        return
+    cmd, env = test_command(selected, targets, True)
+    print("+", *cmd, flush=True)
+    output = run(*cmd, env=env, capture=True)
+    print(output, end="")
+    if not re.search(r"\bexecuted=[1-9]\d*\b", output):
+        raise ValueError("ASan did not execute tests")
+
+
+def compiler(args):
+    # Blood invokes the same driver for C compilation and the final response-file link.
+    if "-c" not in args and "-o" in args and any(a.startswith("@") for a in args):
+        folder = Path(os.environ["VOX_EVIDENCE"])
+        linkmap = folder / "link.map"
+        flags = {
+            "linux": [f"-Wl,-Map,{linkmap}", "-Wl,-t"],
+            "macos": [f"-Wl,-map,{linkmap}", "-Wl,-t"],
+            "windows": [f"-Wl,/MAP:{linkmap}", "-Wl,/VERBOSE:LIB"],
+        }[HOST]
+        with (folder / "trace").open("w") as trace:
+            subprocess.run(
+                ["clang", *args, *flags],
+                check=True,
+                stdout=trace,
+                stderr=subprocess.STDOUT,
+            )
+        with (folder / "inputs").open("w") as inputs:
+            for arg in args:
+                if arg.startswith("@"):
+                    inputs.write(Path(arg[1:]).read_text())
+                else:
+                    print(arg, file=inputs)
+        # Inspect object symbols while even Blood's temporary objects still exist.
+        with (folder / "objects").open("w") as symbols:
+            for rsp in (a[1:] for a in args if a.startswith("@")):
+                subprocess.run(
+                    ["llvm-nm" if HOST == "windows" else "nm", "@" + rsp]
+                    if HOST != "macos"
+                    else ["nm", *Path(rsp).read_text().splitlines()],
+                    check=True,
+                    stdout=symbols,
+                    stderr=subprocess.PIPE,
+                )
+    else:
+        run("clang", *args)
+
+
+def imports(exe):
+    if HOST == "linux":
+        direct = run("readelf", "-d", exe, capture=True)
+        closure = run("ldd", exe, capture=True)
+        if "NEEDED" not in direct or "not found" in closure or "=>" not in closure:
+            raise ValueError(f"incomplete ELF imports for {exe}")
+        return direct + closure
+    pending = [exe]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if HOST == "macos":
+            lines = run("otool", "-L", path, capture=True).splitlines()[1:]
+            libs = [line.split(" (", 1)[0].strip() for line in lines]
+        else:
+            libs = re.findall(
+                r"(?im)^\s*([\w.-]+\.dll)\s*$",
+                run("dumpbin", "/dependents", path, capture=True),
+            )
+        for lib in libs:
+            if lib in seen:
+                continue
+            seen.add(lib)
+            if HOST == "macos":
+                if lib.startswith(("/usr/lib/", "/System/Library/")):
+                    continue  # OS libraries in the dyld shared cache
+                pending.append(
+                    Path(
+                        lib.replace("@loader_path", str(path.parent)).replace(
+                            "@executable_path", str(exe.parent)
+                        )
+                    )
+                )
+            elif not lib.lower().startswith(("api-ms-", "ext-ms-")):
+                dll = shutil.which(
+                    lib, path=os.pathsep.join([str(exe.parent), os.environ["PATH"]])
+                )
+                if not dll:
+                    raise ValueError(f"unresolved import {lib}")
+                pending.append(Path(dll))
+    if not seen:
+        raise ValueError("no dynamic imports")
+    return "\n".join(seen)
+
+
+def archives(trace):
+    seen = set()
+    for line in trace.splitlines():
+        match = re.search(r"(?i)(?:^|\s)([^()]*?\.(?:a|lib))(?:$|\()", line.strip())
+        if match:
+            archive = Path(match[1])
+            if archive not in seen:
+                seen.add(archive)
+                yield archive
+
+
+def audit_link(product, evidence, symbols, dynamic):
+    boundaries.audit(product, "\n".join(evidence), symbols, dynamic)
+    # Linker traces include whole archives even if no member survived dead stripping.
+    for archive in archives(evidence[1]):
+        archive_symbols = subprocess.run(
+            ["llvm-nm" if HOST == "windows" else "nm", "-g", archive],
+            check=True,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        ).stdout
+        boundaries.audit(product, archive_symbols, symbols, dynamic)
+
+
+def build(folder, product, entry):
+    folder.mkdir()
+    exe = folder / (product + (".exe" if HOST == "windows" else ""))
+    driver = folder / ("cc.cmd" if HOST == "windows" else "cc")
+    if HOST == "windows":
+        driver.write_text(f'@"{sys.executable}" "{TOOLS / "gate"}" --cc %*\n')
+    else:
+        driver.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{TOOLS / "gate"}" --cc "$@"\n'
+        )
+        driver.chmod(0o755)
+    env = dict(os.environ, BLOOD_CC=str(driver), VOX_EVIDENCE=str(folder))
+    try:
+        run(*BLOOD, "build", "--dev", "--symbols", entry, "-o", exe, env=env)
+    except subprocess.CalledProcessError:
+        if (folder / "trace").is_file():
+            print((folder / "trace").read_text()[-2000:], file=sys.stderr)
+        raise
+    symbols = run("llvm-nm" if HOST == "windows" else "nm", exe, capture=True)
+    evidence = [
+        (folder / f).read_text(errors="replace")
+        for f in ("link.map", "trace", "inputs", "objects")
+    ]
+    if not all(s.strip() for s in [*evidence, symbols]) or not re.search(
+        r"\.(?:o|obj)\b", evidence[0]
+    ):
+        raise ValueError(f"missing link evidence for {product}")
+    audit_link(product, evidence, symbols, imports(exe))
+    print(f"link audit OK ({product})", flush=True)
+
+
+def main(args):
+    if os.getenv("CI") and args:
+        raise ValueError("CI must run the full gate")
+    card, target, _ = owns.assignment()
+    base = owns.merge_base(target)
+    run(sys.executable, TOOLS / "owns.py", base, card)
+    lock()
+    run(sys.executable, TOOLS / "boundaries.py")
+    packages = boundaries.packages()
+    run(*BLOOD, "check")
+    run(*BLOOD, "lint")
+    tests(args, packages)
+    if not args:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, path in [
+                ("vox", f"app/{HOST}"),
+                ("vox-asr", "native/asr"),
+                ("vox-ui", "ui/app"),
+            ]:
+                build(Path(tmp) / name, name, packages[path]["entry"])
+    print("GATE OK")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:2] == ["--cc"] and os.getenv("VOX_EVIDENCE"):
+            compiler(sys.argv[2:])
+        else:
+            main(sys.argv[1:])
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"gate: {e}")

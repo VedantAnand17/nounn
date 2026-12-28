@@ -1,0 +1,55 @@
+namespace vox.fakes
+
+priv struct HotkeysState {
+    calls: Calls = Calls {}
+    events: std.VecDeque<vox.contracts.HotkeyEdge>
+    chords: Vec<str> = []
+}
+
+pub service HotkeysCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn push(event: vox.contracts.HotkeyEdge)
+    fn chords() -> Vec<str>
+}
+
+pub layer FakeHotkeys: vox.contracts.Hotkeys, HotkeysCtl {
+    let state: Shared<Mutex<HotkeysState>> = Shared.new_mutex(HotkeysState { events: std.VecDeque.new() })
+
+    fn bind(chord: str) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "bind")?
+            st.chords.push(chord.clone())
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+        state.with_mutex { mut st =>
+            st.calls.names.push("poll")
+            st.events.pop_front()
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        state.with_mutex { mut st =>
+            st.calls.names.push("wake_fd")
+            .None
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn push(event: vox.contracts.HotkeyEdge) {
+        state.with_mutex { mut st => st.events.push_back(event) }
+    }
+
+    fn chords() -> Vec<str> {
+        state.with_mutex { mut st => st.chords.clone() }
+    }
+}

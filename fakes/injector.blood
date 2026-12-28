@@ -1,0 +1,105 @@
+namespace vox.fakes
+
+priv struct InjectorState {
+    calls: Calls = Calls {}
+    pending: Option<str> = .None
+    session_id: u64 = 0
+    sent: Vec<str> = []
+    delivery: vox.contracts.Delivery = .Typed
+    cleanup: bool = false
+    clipboard: str = ""
+    saved: str = ""
+    owned: bool = false
+    generation: u64 = 0
+    token: u64 = 0
+}
+
+pub service InjectorCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn sent() -> Vec<str>
+    fn deliver_as(value: vox.contracts.Delivery)
+    fn clipboard() -> str
+    fn copy(text: str)
+    fn lose_ownership()
+}
+
+pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
+    let state: Shared<Mutex<InjectorState>> = Shared.new_mutex(InjectorState {})
+
+    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "start")?
+            if st.cleanup || st.pending is .Some(_) { fail vox.contracts.HostError.Failed { code: -5 } }
+            st.session_id = session_id
+            st.pending = .Some(text.clone())
+            if st.delivery is .Pasted | .ClipboardOnly {
+                st.saved = st.clipboard.clone()
+                st.clipboard = text.clone()
+                st.generation += 1
+                st.token = st.generation
+                st.owned = true
+            }
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "poll")?
+            if st.cleanup {
+                st.cleanup = false
+                if st.owned && st.token == st.generation { st.clipboard = st.saved.clone() }
+                st.owned = false
+                return st.pending.take().map(|move _text| { vox.contracts.Delivery.Pasted })
+            }
+            let .Some(text) = st.pending.take() else { return .None }
+            st.sent.push(text.clone())
+            if st.delivery is .Pasted {
+                st.cleanup = true
+                st.pending = .Some(text)
+                return .None
+            }
+            .Some(st.delivery)
+        }
+    }
+
+    fn cancel(session_id: u64) -> bool {
+        state.with_mutex { mut st =>
+            st.calls.names.push("cancel")
+            if st.cleanup || st.session_id != session_id || st.pending.take() is .None { return false }
+            st.cleanup = st.delivery != vox.contracts.Delivery.Typed
+            true
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn sent() -> Vec<str> {
+        state.with_mutex { mut st => st.sent.clone() }
+    }
+
+    fn deliver_as(value: vox.contracts.Delivery) {
+        state.with_mutex { mut st => st.delivery = value }
+    }
+
+    fn clipboard() -> str {
+        state.with_mutex { mut st => st.clipboard.clone() }
+    }
+
+    fn copy(text: str) {
+        state.with_mutex { mut st =>
+            st.clipboard = text.clone()
+            st.generation += 1
+        }
+    }
+
+    fn lose_ownership() {
+        state.with_mutex { mut st => st.owned = false }
+    }
+}

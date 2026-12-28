@@ -1,0 +1,59 @@
+namespace vox.fakes
+
+priv struct ArchiveState {
+    calls: Calls = Calls {}
+    jobs: Vec<vox.contracts.ArchiveJob> = []
+    active: bool = false
+    result: Option<vox.contracts.ArchiveEnd> = .None
+}
+
+pub service ArchiveCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn jobs() -> Vec<vox.contracts.ArchiveJob>
+    fn reply(result: vox.contracts.ArchiveEnd)
+}
+
+pub layer FakeArchive: vox.contracts.Archive, ArchiveCtl {
+    let state: Shared<Mutex<ArchiveState>> = Shared.new_mutex(ArchiveState {})
+
+    fn start(job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "start")?
+            if st.active { fail vox.contracts.HostError.Failed { code: -5 } }
+            st.active = true
+            st.jobs.push(job.clone())
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "poll")?
+            if st.result is .Some(_) { st.active = false }
+            st.result.take()
+        }
+    }
+
+    fn cancel() {
+        state.with_mutex { mut st =>
+            st.calls.names.push("cancel")
+            if st.active { st.result = .Some(.Cancelled) }
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn jobs() -> Vec<vox.contracts.ArchiveJob> {
+        state.with_mutex { mut st => st.jobs.clone() }
+    }
+
+    fn reply(result: vox.contracts.ArchiveEnd) {
+        state.with_mutex { mut st => if st.active && st.result is .None { st.result = .Some(result) } }
+    }
+}

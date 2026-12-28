@@ -1,0 +1,106 @@
+namespace vox.fakes
+
+priv struct AsrLinkState {
+    calls: Calls = Calls {}
+    active: Option<u64> = .None
+    ready: bool = false
+    buffered: u64 = 0
+    pcm: Vec<f32> = []
+    models: Vec<vox.contracts.ModelRef> = []
+    events: std.VecDeque<vox.contracts.AsrEvent>
+}
+
+pub service AsrLinkCtl {
+    fn calls() -> Vec<str>
+    fn fail_next(err: vox.contracts.HostError)
+    fn reply(event: vox.contracts.AsrEvent)
+    fn samples() -> Vec<f32>
+    fn models() -> Vec<vox.contracts.ModelRef>
+}
+
+pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
+    let state: Shared<Mutex<AsrLinkState>> = Shared.new_mutex(AsrLinkState { events: std.VecDeque.new() })
+
+    fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "warm")?
+            st.active = .Some(session_id)
+            st.models.push(model.clone())
+            st.ready = false
+            st.buffered = 0
+            st.pcm = []
+            st.events = std.VecDeque.new()
+        }
+    }
+
+    fn feed(session_id: u64, pcm: [f32]) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "feed")?
+            if st.active != Option.Some(session_id) { return }
+            if !st.ready {
+                if st.buffered + pcm.len() > vox.contracts.PCM_QUEUE {
+                    st.active = .None
+                    fail vox.contracts.HostError.Failed { code: -5 }
+                }
+                st.buffered += pcm.len()
+            }
+            for sample in pcm { st.pcm.push(sample) }
+        }
+    }
+
+    fn finish(session_id: u64) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "finish")?
+            if st.active != Option.Some(session_id) { return }
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.AsrEvent> fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            attempt(mut st.calls, "poll")?
+            while st.active is .Some(id) && st.events.pop_front() is .Some(event) {
+                if event.session() is .Some(other) && id != other { continue }
+                if event is .Ready { .. } { st.ready = true }
+                if event is .Exited { st.active = .None }
+                return .Some(event)
+            }
+            .None
+        }
+    }
+
+    fn kill() {
+        state.with_mutex { mut st =>
+            st.calls.names.push("kill")
+            st.active = .None
+            st.events = std.VecDeque.new()
+            st.pcm = []
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        state.with_mutex { mut st =>
+            st.calls.names.push("wake_fd")
+            .None
+        }
+    }
+
+    fn calls() -> Vec<str> {
+        state.with_mutex { mut st => st.calls.names.clone() }
+    }
+
+    fn fail_next(err: vox.contracts.HostError) {
+        state.with_mutex { mut st => st.calls.error = .Some(err) }
+    }
+
+    fn reply(event: vox.contracts.AsrEvent) {
+        state.with_mutex { mut st => if st.active is .Some(_) { st.events.push_back(event.clone()) } }
+    }
+
+    fn samples() -> Vec<f32> {
+        state.with_mutex { mut st => st.pcm.clone() }
+    }
+
+    fn models() -> Vec<vox.contracts.ModelRef> {
+        state.with_mutex { mut st => st.models.clone() }
+    }
+}
