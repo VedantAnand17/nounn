@@ -1,2 +1,81 @@
-/// Installed state and deletion eligibility. F2 prepares the signatures, C5 implements them.
 namespace vox.models
+
+priv struct Entry {
+    model: Model
+    archive: Option<vox.contracts.ArchiveJob>
+    row: vox.contracts.ModelState
+}
+
+pub struct Inventory {
+    priv entries: Vec<Entry> = []
+    priv selected: Option<str> = .None
+    priv loaded: Option<str> = .None
+}
+
+pub fn inventory(json: str, policy: str, v02: bool = false) -> Inventory fails { StoreError } {
+    let catalog = parse_catalog(json)?
+    let manifest = std.json.decode<Manifest>(policy) ?? fail .Invalid
+    if manifest.schema_version != 1 { fail .Invalid }
+    let inv = Inventory {}
+    for m in catalog.models {
+        let kind = backend(m)?
+        if kind is .Whisper && !v02 { continue }
+        let job: Option<vox.contracts.ArchiveJob> = .None
+        if m.download.format == "tar.bz2" { job = .Some(archive_job(m, manifest)?) }
+        inv.entries.push(.{ model: m.clone(), archive: job, row: .{
+            id: m.id.clone(), name: m.name.clone(), backend: kind, license: m.license.clone(),
+            installed_bytes: m.installed_bytes, state: .Absent, progress: .None, error: .None } })
+    }
+    inv
+}
+
+priv fn model_index(inv: Inventory, id: str) -> u64 fails { StoreError } {
+    for i in 0..inv.entries.len() { if inv.entries[i].model.id == id { return i } }
+    fail .Denied
+}
+
+pub fn Inventory.rows(inv: Inventory) -> Vec<vox.contracts.ModelState> {
+    inv.entries.map { entry => entry.row.clone() }
+}
+
+pub fn Inventory.active(inv: Inventory) -> Option<str> { inv.selected.clone() }
+
+pub fn Inventory.update(mut inv: Inventory, id: str, state: vox.contracts.InstallState,
+                        received: u64 = 0, error: Option<i32> = .None) fails { StoreError } {
+    let i = model_index(inv, id)?
+    let total = inv.entries[i].model.download.bytes
+    if received > total || (state is .Failed) != (error is .Some(_)) { fail .Invalid }
+    let progress: Option<vox.contracts.Progress> = .None
+    if state is .Partial || state is .Downloading || state is .Verifying {
+        progress = .Some(.{ received, total })
+    }
+    inv.entries[i].row.state = state
+    inv.entries[i].row.progress = progress
+    inv.entries[i].row.error = error
+}
+
+pub fn Inventory.select(mut inv: Inventory, id: Option<str>) fails { StoreError } {
+    if id is .Some(name) && inv.entries[model_index(inv, name)?].row.state != .Installed { fail .Denied }
+    inv.selected = id.clone()
+}
+
+pub fn Inventory.load(mut inv: Inventory, root: str, id: str) -> vox.contracts.ModelRef fails { StoreError } {
+    let i = model_index(inv, id)?
+    if inv.entries[i].row.state != .Installed { fail .Denied }
+    inv.loaded = .Some(id.clone())
+    .{ id: id.clone(), dir: "${root}/${id}", backend: inv.entries[i].row.backend }
+}
+
+pub fn Inventory.unload(mut inv: Inventory) { inv.loaded = .None }
+
+pub fn Inventory.can_delete(inv: Inventory, id: str) -> bool {
+    let i = model_index(inv, id) ?? return false
+    let state = inv.entries[i].row.state
+    inv.selected != .Some(id.clone()) && inv.loaded != .Some(id.clone()) &&
+        state != .Downloading && state != .Verifying && state != .Absent
+}
+
+pub fn Inventory.forget(mut inv: Inventory, id: str) fails { StoreError } {
+    if !inv.can_delete(id) { fail .Denied }
+    inv.update(id, .Absent)?
+}

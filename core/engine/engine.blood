@@ -1,4 +1,4 @@
-/// Vocabulary of the pure state machine. F2 prepares `Engine`, C1 implements it.
+/// Vocabulary of the pure state machine. No clock and no IO: time comes in, actions go out.
 namespace vox.engine
 
 /// Results carry the session they belong to, so a stale one can be ignored.
@@ -47,8 +47,137 @@ pub struct Engine {
 
 /// Cancel during injection denotes an accepted cancellation. C7 keeps late delivery pending.
 pub fn Engine.step(mut e: Engine, move ev: Event, now_ms: u64) -> Vec<Action> {
-    let _ = e.phase
-    let _ = ev
-    let _ = now_ms
-    []
+    match move ev {
+        .KeyDown => e.begin()
+        .KeyUp => match e.phase {
+            .Arming => e.abort(now_ms)
+            .Recording => {
+                e.phase = .Transcribing
+                [.StopMic { session_id: e.session_id }, .Finish { session_id: e.session_id }]
+            }
+            .Idle | .Transcribing | .PostProcessing | .Injecting => []
+        }
+        .Cancel => e.abort(now_ms)
+        .MicReady { session_id } => {
+            if session_id == e.session_id && e.phase is .Arming { e.phase = .Recording }
+            []
+        }
+        .Ready { session_id } => {
+            if session_id == e.session_id && e.phase is .Arming | .Recording | .Transcribing {
+                e.worker = .Ready
+            }
+            []
+        }
+        .Text { session_id, text } => {
+            if session_id != e.session_id || !(e.phase is .Transcribing) { return [] }
+            // A worker that produced text has loaded, even if its Ready was never seen.
+            e.worker = .Ready
+            if is_blank(text) {
+                e.enter_idle(now_ms)
+                return []
+            }
+            e.raw = text.clone()
+            if !e.polish { return e.inject(move text) }
+            e.phase = .PostProcessing
+            [.Polish { session_id, text }]
+        }
+        .Polished { session_id, text } => {
+            if session_id != e.session_id || !(e.phase is .PostProcessing) { return [] }
+            e.inject(move text)
+        }
+        .PolishFailed { session_id } => {
+            if session_id != e.session_id { return [] }
+            e.inject_raw()
+        }
+        .Injected { session_id, delivery: _ } => {
+            if session_id == e.session_id && e.phase is .Injecting { e.enter_idle(now_ms) }
+            []
+        }
+        .Failed { session_id, stage } => {
+            if session_id != e.session_id { return [] }
+            e.failed(stage, now_ms)
+        }
+        .WorkerExited => {
+            e.worker = .Absent
+            e.failed(.Asr, now_ms)
+        }
+        .Tick => {
+            let due = now_ms >= e.idle_since_ms && now_ms - e.idle_since_ms >= e.unload_after_ms
+            if !due || !(e.phase is .Idle) { return [] }
+            e.kill_worker()
+        }
+    }
+}
+
+priv fn Engine.begin(mut e: Engine) -> Vec<Action> {
+    if !(e.phase is .Idle) { return [] }
+    e.session_id += 1
+    e.phase = .Arming
+    e.raw = ""
+    if e.worker is .Absent { e.worker = .Loading }
+    [.StartMic { session_id: e.session_id }, .WarmModel { session_id: e.session_id }]
+}
+
+priv fn Engine.enter_idle(mut e: Engine, now_ms: u64) {
+    e.phase = .Idle
+    e.idle_since_ms = now_ms
+}
+
+priv fn Engine.kill_worker(mut e: Engine) -> Vec<Action> {
+    if e.worker is .Absent { return [] }
+    e.worker = .Absent
+    [.KillWorker]
+}
+
+/// Stops whatever the phase left running. A worker that already delivered its text stays warm.
+priv fn Engine.abort(mut e: Engine, now_ms: u64) -> Vec<Action> {
+    let actions: Vec<Action> = []
+    match e.phase {
+        .Idle => return []
+        .Arming | .Recording => {
+            actions.push(.StopMic { session_id: e.session_id })
+            actions.append_move(e.kill_worker())
+        }
+        .Transcribing => actions.append_move(e.kill_worker())
+        .PostProcessing => actions.push(.CancelPolish { session_id: e.session_id })
+        .Injecting => actions.push(.CancelInject { session_id: e.session_id })
+    }
+    e.enter_idle(now_ms)
+    actions
+}
+
+/// A stage can only fail the phases that depend on it. Later reports are stale.
+priv fn Engine.failed(mut e: Engine, stage: vox.contracts.Stage, now_ms: u64) -> Vec<Action> {
+    match stage {
+        .Mic | .Asr => {
+            if !(e.phase is .Arming | .Recording | .Transcribing) { return [] }
+            let actions = e.abort(now_ms)
+            actions.push(.FlashError { stage })
+            actions
+        }
+        .Polish => e.inject_raw()
+        .Inject => {
+            if !(e.phase is .Injecting) { return [] }
+            e.enter_idle(now_ms)
+            [.FlashError { stage }]
+        }
+    }
+}
+
+priv fn Engine.inject_raw(mut e: Engine) -> Vec<Action> {
+    if !(e.phase is .PostProcessing) { return [] }
+    e.inject(e.raw.clone())
+}
+
+priv fn Engine.inject(mut e: Engine, move text: str) -> Vec<Action> {
+    e.phase = .Injecting
+    [.Inject { session_id: e.session_id, text }]
+}
+
+/// `str.trim` only knows ASCII, and recognizers can emit wider spaces.
+priv fn is_blank(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) { return false }
+    }
+    true
 }

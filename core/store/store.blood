@@ -1,2 +1,101 @@
-/// History, settings and rules. F2 prepares the signatures, C4 implements them.
+/// History, settings and dictionary rules. API keys belong in `Secrets`, never here.
 namespace vox.store
+
+pub const MAX_PAGE: u32 = 100
+
+@derive(sql.Row, Eq, Show)
+pub struct HistoryRow {
+    pub id: i64
+    pub at_ms: i64
+    pub raw: str
+    pub final: str
+    pub app: str
+    pub model: str
+    pub ms: i64
+}
+
+@derive(Eq, Show)
+pub struct NewHistory {
+    pub at_ms: i64
+    pub raw: str
+    pub final: str
+    pub app: str
+    pub model: str
+    pub ms: i64
+}
+
+/// The last row already shown. It stays valid when that row is deleted.
+@derive(Copy, Eq, Show)
+pub struct Cursor { pub at_ms: i64, pub id: i64 }
+
+@derive(Eq, Show)
+pub struct Page { pub rows: Vec<HistoryRow>, pub next: Option<Cursor> }
+
+@derive(sql.Row, Eq, Show)
+pub struct Rule { pub id: i64, pub from_text: str, pub to_text: str, pub enabled: bool }
+
+@derive(sql.Row, Copy)
+priv struct RowId { id: i64 }
+
+pub fn set_setting(key: str, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO settings(key, value) VALUES($key, $value)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value".exec()?
+}
+
+pub fn get_setting(key: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT value FROM settings WHERE key = $key".scalar_opt<str>()?
+}
+
+pub fn add_history(row: NewHistory) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"INSERT INTO history(at_ms, raw, final, app, model, ms)
+        VALUES(${row.at_ms}, ${row.raw}, ${row.final}, ${row.app}, ${row.model}, ${row.ms})
+        RETURNING id".returning_one<RowId>()?.id
+}
+
+/// Newest first, strictly older than `before`. `limit` is clamped to 1 through `MAX_PAGE`.
+pub fn list_history(limit: u32, before: Option<Cursor>) -> Page needs { sql.Db } fails { sql.Error } {
+    let size = std.num.clamp(limit, 1, MAX_PAGE).to_u64()
+    // The first bound is redundant, but Blood's SQLite only seeks the index on a plain column.
+    let older = sql.opt(before) { c =>
+        sql"WHERE at_ms <= ${c.at_ms} AND (at_ms, id) < (${c.at_ms}, ${c.id})"
+    }
+    let rows = sql"SELECT id, at_ms, raw, final, app, model, ms FROM history $older
+        ORDER BY at_ms DESC, id DESC LIMIT ${size + 1}".query_as<HistoryRow>()?
+    let next: Option<Cursor> = .None
+    if rows.len() > size {
+        rows.truncate(size)
+        next = .Some(Cursor { at_ms: rows[size - 1].at_ms, id: rows[size - 1].id })
+    }
+    Page { rows, next }
+}
+
+pub fn delete_history(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM history WHERE id = $id".exec()? > 0
+}
+
+/// Deletes history strictly older than the cutoff and returns how many rows went.
+pub fn prune(older_than_ms: i64) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM history WHERE at_ms < $older_than_ms".exec()?.to_u64()
+}
+
+/// ID zero inserts. Any other ID updates that row, or fails with `NotFound`.
+pub fn save_rule(row: Rule) -> i64 needs { sql.Db } fails { sql.Error } {
+    if row.id == 0 {
+        return sql"INSERT INTO rules(from_text, to_text, enabled)
+            VALUES(${row.from_text}, ${row.to_text}, ${row.enabled}) RETURNING id".returning_one<RowId>()?.id
+    }
+    sql"UPDATE rules SET from_text = ${row.from_text}, to_text = ${row.to_text}, enabled = ${row.enabled}
+        WHERE id = ${row.id} RETURNING id".returning_one<RowId>()?.id
+}
+
+pub fn list_rules() -> Vec<Rule> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, from_text, to_text, enabled FROM rules ORDER BY id".query_as<Rule>()?
+}
+
+pub fn get_rule(id: i64) -> Option<Rule> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, from_text, to_text, enabled FROM rules WHERE id = $id".query_opt<Rule>()?
+}
+
+pub fn delete_rule(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM rules WHERE id = $id".exec()? > 0
+}

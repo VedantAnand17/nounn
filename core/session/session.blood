@@ -1,2 +1,390 @@
-/// Runs engine actions against the services. Implemented by C7.
+/// Runs engine actions against the services and turns their results into events.
 namespace vox.session
+
+/// The app backs this with `vox.store` and the model inventory. Nothing here may block.
+pub service Store {
+    /// The installed model with this ID, if it can be used.
+    fn resolve(id: str) -> Option<vox.contracts.ModelRef>
+    /// One finished dictation. The implementation adds the wall time and the focused app.
+    fn record(raw: str, final: str, model: str, ms: u64) fails { vox.contracts.HostError }
+    /// Current settings, rules and the newest history page, with a fresh revision.
+    fn snapshot() -> vox.contracts.Snapshot fails { vox.contracts.HostError }
+}
+
+pub bundle Effects = {
+    vox.contracts.Mic, vox.contracts.AsrLink, vox.contracts.Injector, vox.contracts.Net,
+    vox.contracts.Secrets, vox.contracts.Notify, vox.contracts.Tray, vox.contracts.Hotkeys, Store
+}
+
+/// Longest wait during a session, and during clipboard cleanup.
+const ACTIVE_MS: u64 = 15
+const CLEANUP_POLL_MS: u64 = 25
+/// Covers the claim and restore deadlines of an injector, which never reports their end.
+const CLEANUP_MS: u64 = 5_000
+const POLISH_MS: u64 = 4_000
+const ERROR_MS: u64 = 1_500
+const UNLOAD_MS: u64 = 60_000
+
+@derive(Copy, Eq, Show)
+pub enum Control { Start, Stop, Toggle, Cancel }
+
+/// Call `tick` from the main loop, then take `pill`, `open` and `snapshot`.
+pub struct Session {
+    priv v02: bool
+    priv engine: vox.engine.Engine = vox.engine.Engine {}
+    priv gesture: vox.engine.Gesture
+    /// The physical key, so that repeats of a held key cannot start a session.
+    priv key_down: bool = false
+    priv settings: vox.contracts.Settings
+    priv rules: Vec<vox.text.Rule> = []
+    priv client: vox.polish.Client
+    priv polish_end: u64 = 0
+    priv capture: Capture
+    priv started: u64 = 0
+    priv duration: u64 = 0
+    /// Session that the live worker was last warmed for. `.None` once it is killed or gone.
+    priv worker: Option<u64> = .None
+    priv model: str = ""
+    priv final: str = ""
+    /// `final` still waits for the cleanup of an earlier injection.
+    priv queued: bool = false
+    priv cleanup_end: u64 = 0
+    priv error_end: u64 = 0
+    priv tray: Option<vox.contracts.TrayFace> = .None
+    priv shown: Option<vox.contracts.Pill> = .None
+    priv quitting: bool = false
+    /// Endpoint and model of the V0.2 cleanup. The settings only hold its switch.
+    pub polish: vox.polish.Settings = vox.polish.Settings { endpoint: "", model: "" }
+    pub pill: Option<vox.contracts.Pill> = .None
+    pub open: Option<vox.contracts.OpenMain> = .None
+    pub snapshot: Option<vox.contracts.Snapshot> = .None
+}
+
+/// Without `v02`, settings that V0.1 lacks are ignored even if they are stored.
+pub fn Session.new(snapshot: vox.contracts.Snapshot, v02: bool) -> Session {
+    let s = Session {
+        v02, settings: snapshot.settings.clone(), gesture: new_gesture(snapshot.settings.mode, v02)
+        client: vox.polish.Client.new(), capture: new_capture()
+    }
+    s.configure(snapshot)
+    s
+}
+
+pub fn Session.phase(s: Session) -> vox.contracts.Phase { s.engine.phase }
+pub fn Session.id(s: Session) -> u64 { s.engine.session_id }
+/// True once the user has quit and no delivery or clipboard restore is left to finish.
+pub fn Session.done(s: Session) -> bool { s.quitting && s.phase() is .Idle && s.cleanup_end == 0 }
+
+/// Reloads settings, rules and history. Call it after every change to the store.
+pub fn Session.refresh(mut s: Session, now: u64) needs { Effects } fails { vox.contracts.HostError } {
+    let snapshot = Store.snapshot()?
+    // The release of the old key may never arrive.
+    if s.rebinds(snapshot.settings) { s.control(.Stop, now) }
+    s.configure(snapshot)
+    s.snapshot = .Some(move snapshot)
+}
+
+/// Commands from the tray, the command line and the pill. Compare a pill's session with `id` first.
+/// The short tap inside a gesture is no `Cancel` here: a second tap may still latch.
+pub fn Session.control(mut s: Session, command: Control, now: u64) needs { Effects } {
+    let capturing = s.phase() is .Arming | .Recording
+    match command {
+        .Start | .Toggle if s.phase() is .Idle && !s.quitting => {
+            s.gesture.reset()
+            s.dispatch(.KeyDown, now)
+        }
+        .Stop | .Toggle if capturing => {
+            s.gesture.reset()
+            s.release(now)
+        }
+        .Cancel => {
+            s.gesture.reset()
+            // Too late once a key or paste is out: that delivery and its cleanup continue.
+            if s.phase() is .Injecting && !s.queued && !vox.contracts.Injector.cancel(s.id()) { return }
+            s.dispatch(.Cancel, now)
+        }
+        .Start | .Stop | .Toggle => {}
+    }
+}
+
+/// Never blocks. Returns how many milliseconds the loop may sleep, `.None` only at deep idle.
+pub fn Session.tick(mut s: Session, now: u64) -> Option<u64> needs { Effects } {
+    s.listen(now)
+    s.inputs(now)
+    s.transcribe(now)
+    s.clean(now)
+    s.deliver(now)
+    s.dispatch(.Tick, now)
+    s.show(now)
+    s.sleep(now)
+}
+
+priv fn new_gesture(mode: vox.contracts.ActivationMode, v02: bool) -> vox.engine.Gesture {
+    vox.engine.Gesture.new(match mode {
+        .Hold => .Hold
+        .Toggle => .Toggle
+        .Lock => if v02 { .Lock } else { .Hold }
+    })
+}
+
+priv fn Session.rebinds(s: Session, next: vox.contracts.Settings) -> bool {
+    s.settings.mode != next.mode || s.settings.chord != next.chord
+}
+
+priv fn Session.configure(mut s: Session, snapshot: vox.contracts.Snapshot) {
+    if s.rebinds(snapshot.settings) {
+        s.gesture = new_gesture(snapshot.settings.mode, s.v02)
+        s.key_down = s.key_down && s.settings.chord == snapshot.settings.chord
+    }
+    s.settings = snapshot.settings.clone()
+    s.rules = []
+    if !s.v02 { return }
+    s.engine.unload_after_ms = s.settings.unload_ms ?? std.u64.MAX
+    for r in snapshot.rules {
+        s.rules.push(vox.text.Rule { from: r.from_text.clone(), to: r.to_text.clone(), enabled: r.enabled })
+    }
+}
+
+priv fn alert(body: str) needs { vox.contracts.Notify } {
+    // Nothing is left to report a failed notification with. The pill and tray still show the error.
+    vox.contracts.Notify.send("Vox", body) ?? ()
+}
+
+priv fn message(stage: vox.contracts.Stage) -> str {
+    match stage {
+        .Mic => "Could not capture audio. Check the microphone and its permissions."
+        .Asr => "Could not transcribe. Check the selected model."
+        .Polish => "Could not polish the transcript."
+        .Inject => "Could not deliver the text. The clipboard may not have it, but History does."
+    }
+}
+
+priv fn Session.save(mut s: Session, now: u64) needs { Effects } {
+    Store.record(s.engine.raw, s.final, s.model, s.duration) ?? {
+        alert("Could not save the transcript to History.")
+        return
+    }
+    s.refresh(now) ?? alert("Could not reload History.")
+}
+
+fn Session.dispatch(mut s: Session, move event: vox.engine.Event, now: u64) needs { Effects } {
+    let next = Option.Some(move event)
+    while next.take() is .Some(ev) {
+        for action in s.engine.step(move ev, now) {
+            next = s.perform(action, now)
+            // A failure replaces what is left, so a dead microphone never warms the worker.
+            if next is .Some(_) { break }
+        }
+    }
+}
+
+/// Returns an event only for a result that is known at once.
+priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> Option<vox.engine.Event>
+    needs { Effects } {
+    match action {
+        .StartMic { session_id } => {
+            s.started = now
+            s.error_end = 0
+            s.capture.reset()
+            s.engine.polish = s.v02 && s.settings.polish && s.polish.enabled
+            vox.contracts.Mic.start(s.settings.device_id) ?? return .Some(.Failed { session_id, stage: .Mic })
+        }
+        .StopMic { .. } => {
+            vox.contracts.Mic.stop()
+            s.duration = std.u64.saturating_sub(now, s.started)
+        }
+        .WarmModel { session_id } => if !s.warm() { return .Some(.Failed { session_id, stage: .Asr }) }
+        .Finish { session_id } => {
+            vox.contracts.AsrLink.finish(session_id) ?? return .Some(.Failed { session_id, stage: .Asr })
+        }
+        .KillWorker => if s.worker.take() is .Some(_) { vox.contracts.AsrLink.kill() }
+        .Polish { session_id, text } => {
+            let key = vox.contracts.Secrets.get("polish") ?? Option.None
+            let .Some(token) = key else { return .Some(.PolishFailed { session_id }) }
+            if !s.client.start(session_id, s.polish, token, text) { return .Some(.PolishFailed { session_id }) }
+            s.polish_end = now + POLISH_MS
+        }
+        .CancelPolish { session_id } => s.client.cancel(session_id)
+        .Inject { session_id, text } => {
+            // Rules come last, so that neither polish nor `tidy` can change a replacement.
+            s.final = vox.text.apply(vox.text.tidy(text), s.rules)
+            // Rules may delete every word. That is silence, not a delivery.
+            if s.final.trim().is_empty() { return .Some(.Injected { session_id, delivery: .Typed }) }
+            return s.inject(now)
+        }
+        .CancelInject { .. } => {
+            s.queued = false
+            s.cleanup_end = now + CLEANUP_MS
+        }
+        .FlashError { stage } => {
+            s.gesture.reset()
+            s.error_end = now + ERROR_MS
+            alert(message(stage))
+        }
+    }
+    .None
+}
+
+priv fn Session.warm(mut s: Session) -> bool needs { Effects } {
+    let .Some(id) = s.settings.active_model.clone() else { return false }
+    let .Some(model) = Store.resolve(id) else { return false }
+    if model.backend is .Whisper && !s.v02 { return false }
+    // `WorkerExited` names no session. Whatever a killed worker left behind must not reach this one.
+    if s.worker is .None {
+        for _ in 0..vox.contracts.CONTROL_QUEUE {
+            if (vox.contracts.AsrLink.poll() ?? Option.None) is .None { break }
+        }
+    }
+    s.model = move id
+    s.worker = .Some(s.id())
+    vox.contracts.AsrLink.warm(s.id(), model) ?? return false
+    true
+}
+
+priv fn Session.listen(mut s: Session, now: u64) needs { Effects } {
+    if !(s.phase() is .Arming | .Recording) { return }
+    let session_id = s.id()
+    if s.capture.read(session_id) is .Some(stage) {
+        s.dispatch(.Failed { session_id, stage }, now)
+    } else if s.capture.heard() {
+        s.dispatch(.MicReady { session_id }, now)
+    }
+}
+
+/// `StopMic` discards what the microphone still holds, so read the last words first.
+priv fn Session.release(mut s: Session, now: u64) needs { Effects } {
+    s.listen(now)
+    s.dispatch(.KeyUp, now)
+}
+
+fn Session.inputs(mut s: Session, now: u64) needs { Effects } {
+    for _ in 0..vox.contracts.CONTROL_QUEUE {
+        if s.quitting { return }
+        let .Some(command) = vox.contracts.Tray.poll() else { break }
+        match command {
+            .Toggle => s.control(.Toggle, now)
+            .OpenSettings => s.open = .Some(vox.contracts.OpenMain { tab: .Settings })
+            .Quit => {
+                s.quitting = true
+                s.control(.Cancel, now)
+            }
+        }
+    }
+    for _ in 0..vox.contracts.CONTROL_QUEUE {
+        let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+        s.key(edge, now)
+    }
+}
+
+priv fn Session.key(mut s: Session, edge: vox.contracts.HotkeyEdge, now: u64) needs { Effects } {
+    let down = edge is .Down
+    if down && s.key_down { return }
+    s.key_down = down
+    if down && s.phase() is .Transcribing | .PostProcessing | .Injecting { return }
+    let .Some(event) = s.gesture.step(edge, now) else { return }
+    if event is .KeyUp { s.release(now) } else { s.dispatch(move event, now) }
+}
+
+/// An idle worker is left alone: `kill` and `warm` are all it needs.
+priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
+    for _ in 0..vox.contracts.CONTROL_QUEUE {
+        if !(s.phase() is .Arming | .Recording | .Transcribing) { return }
+        let reply = vox.contracts.AsrLink.poll() ?? {
+            s.dispatch(.Failed { session_id: s.id(), stage: .Asr }, now)
+            return
+        }
+        let .Some(event) = reply else { return }
+        match move event {
+            .Ready { session_id } => s.dispatch(.Ready { session_id }, now)
+            .Speech { .. } => {}
+            .Text { session_id, text } => s.dispatch(.Text { session_id, text }, now)
+            .Failed { session_id, .. } => s.dispatch(.Failed { session_id, stage: .Asr }, now)
+            .Exited => if s.worker.take() is .Some(_) { s.dispatch(.WorkerExited, now) }
+        }
+    }
+}
+
+priv fn Session.clean(mut s: Session, now: u64) needs { Effects } {
+    if !(s.phase() is .PostProcessing) { return }
+    let session_id = s.id()
+    match s.client.poll(session_id) {
+        .Pending => if now >= s.polish_end {
+            s.client.cancel(session_id)
+            s.dispatch(.PolishFailed { session_id }, now)
+        }
+        .Finished { text: .Some(text) } => s.dispatch(.Polished { session_id, text }, now)
+        .Inactive | .Finished { text: .None } => s.dispatch(.PolishFailed { session_id }, now)
+    }
+}
+
+fn Session.inject(mut s: Session, now: u64) -> Option<vox.engine.Event> needs { Effects } {
+    let session_id = s.id()
+    s.queued = false
+    vox.contracts.Injector.start(session_id, s.final) ?? {
+        // It refuses new work while it restores the clipboard of a cancelled session.
+        if now < s.cleanup_end {
+            s.queued = true
+            return .None
+        }
+        s.save(now)
+        return .Some(.Failed { session_id, stage: .Inject })
+    }
+    s.cleanup_end = 0
+    .None
+}
+
+priv fn Session.deliver(mut s: Session, now: u64) needs { Effects } {
+    let session_id = s.id()
+    if s.cleanup_end != 0 {
+        // Its session is over, so there is nobody to tell about the result.
+        let _ = vox.contracts.Injector.poll() ?? Option.None
+        if s.queued && s.inject(now) is .Some(event) { s.dispatch(move event, now) }
+        if now >= s.cleanup_end { s.cleanup_end = 0 }
+        return
+    }
+    if !(s.phase() is .Injecting) { return }
+    let result = vox.contracts.Injector.poll() ?? {
+        let _ = vox.contracts.Injector.cancel(session_id)
+        s.cleanup_end = now + CLEANUP_MS
+        s.save(now)
+        s.dispatch(.Failed { session_id, stage: .Inject }, now)
+        return
+    }
+    let .Some(delivery) = result else { return }
+    s.save(now)
+    if delivery is .ClipboardOnly { alert("The text is on the clipboard. Paste it where you need it.") }
+    s.dispatch(.Injected { session_id, delivery }, now)
+}
+
+priv fn Session.show(mut s: Session, now: u64) needs { Effects } {
+    if now >= s.error_end { s.error_end = 0 }
+    let look: (vox.contracts.Face, vox.contracts.TrayFace) = match s.phase() {
+        .Arming | .Recording => (.Listening, .Listening)
+        .Transcribing | .PostProcessing | .Injecting => (.Working, .Working)
+        .Idle => if s.error_end != 0 { (.Error, .Error) } else { (.Hidden, .Idle) }
+    }
+    let (face, tray) = look
+    if s.tray != .Some(tray) {
+        s.tray = .Some(tray)
+        // A desktop without a tray still has the pill.
+        vox.contracts.Tray.show(tray) ?? ()
+    }
+    if s.id() == 0 { return }
+    let level = if face is .Listening { s.capture.level } else { 0.0 }
+    let pill = vox.contracts.Pill { session_id: s.id(), face, level }
+    if s.shown != .Some(pill) {
+        s.shown = .Some(pill)
+        s.pill = .Some(pill)
+    }
+}
+
+priv fn Session.sleep(s: Session, now: u64) -> Option<u64> {
+    if !(s.phase() is .Idle) { return .Some(ACTIVE_MS) }
+    let wake = std.u64.MAX
+    if s.cleanup_end != 0 { wake = now + CLEANUP_POLL_MS }
+    if s.error_end != 0 { wake = std.num.min(wake, s.error_end) }
+    if s.engine.worker is .Ready {
+        wake = std.num.min(wake, std.u64.saturating_add(s.engine.idle_since_ms, s.engine.unload_after_ms))
+    }
+    if wake == std.u64.MAX { .None } else { .Some(std.u64.saturating_sub(wake, now)) }
+}

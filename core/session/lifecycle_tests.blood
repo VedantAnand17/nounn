@@ -1,0 +1,278 @@
+/// Workers, keys, settings and failures around a dictation.
+namespace vox.session
+
+/// Breaks the contract on purpose: `kill` leaves an `Exited` behind for the next session.
+layer LeakyLink: vox.contracts.AsrLink {
+    let late: Shared<Mutex<u64>> = Shared.new_mutex(0)
+
+    fn warm(_session_id: u64, _model: vox.contracts.ModelRef) {}
+    fn feed(_session_id: u64, _pcm: [f32]) {}
+    fn finish(_session_id: u64) {}
+    fn poll() -> Option<vox.contracts.AsrEvent> {
+        late.with_mutex { mut n =>
+            if n == 0 { return .None }
+            n -= 1
+            .Some(.Exited)
+        }
+    }
+    fn kill() { late.with_mutex { mut n => n += 1 } }
+    fn wake_fd() -> Option<i32> { .None }
+}
+
+test "the exit of a killed worker cannot abort the next session" {
+    provide {
+        vox.fakes.FakeMic, LeakyLink, vox.fakes.FakeInjector, vox.fakes.FakeNet, vox.fakes.FakeSecrets,
+        vox.fakes.FakeNotify, vox.fakes.FakeTray, vox.fakes.FakeHotkeys, FakeStore
+    } {
+        let s = session(false)?
+        s.control(.Start, 1_000)
+        s.control(.Cancel, 1_010)
+        assert s.phase() is .Idle && s.worker is .None
+        s.control(.Start, 1_020)
+        vox.fakes.MicCtl.push([0.1])
+        let _ = s.tick(1_040)
+        assert s.phase() is .Recording && s.id() == 2 && s.worker == .Some(2)
+        assert vox.fakes.NotifyCtl.messages().is_empty()
+    }
+}
+
+test "cancelling a load kills it and an idle worker is evicted once after sixty seconds" {
+    provide { Desk } {
+        let s = session(false)?
+        assert s.tick(500) is .None
+        edge(mut s, .Down, 1_000)
+        s.control(.Cancel, 1_100)
+        assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == 1
+        edge(mut s, .Up, 1_200)
+        assert s.tick(1_300) is .None
+
+        dictate(mut s, 2_000)
+        answer(mut s, "words", 3_100)
+        assert s.phase() is .Idle && s.tick(3_100) == .Some(60_000)
+        assert s.tick(63_099) == .Some(1)
+        assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == 1
+        assert s.tick(63_100) is .None && s.tick(200_000) is .None
+        assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == 2
+    }
+}
+
+test "a second dictation reuses the warm worker" {
+    provide { Desk } {
+        let s = session(false)?
+        for i in 0u64..2 {
+            dictate(mut s, 1_000 + i * 10_000)
+            answer(mut s, "words", 2_100 + i * 10_000)
+        }
+        assert vox.fakes.InjectorCtl.sent() == ["Words", "Words"] && s.worker == .Some(2)
+        assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == 0
+    }
+}
+
+test "a worker crash shows one error and the next dictation works" {
+    provide { Desk } {
+        let s = session(false)?
+        record(mut s, 1_000)
+        vox.fakes.AsrLinkCtl.reply(.Exited)
+        assert s.tick(1_500) == .Some(1_500)
+        assert s.phase() is .Idle && s.worker is .None
+        assert count(vox.fakes.MicCtl.calls(), "stop") == 1 && vox.fakes.NotifyCtl.messages().len() == 1
+        let .Some(pill) = s.pill.take() else { assert false; return }
+        assert pill.face is .Error && pill.session_id == 1
+        assert s.tick(3_000) is .None
+        assert s.pill.take() == .Some(vox.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0 })
+        edge(mut s, .Up, 3_100)
+        dictate(mut s, 4_000)
+        answer(mut s, "again", 5_100)
+        assert vox.fakes.InjectorCtl.sent() == ["Again"] && StoreCtl.rows().len() == 1
+    }
+}
+
+test "replies of an earlier session are ignored" {
+    provide { Desk } {
+        let s = session(false)?
+        dictate(mut s, 1_000)
+        s.control(.Cancel, 2_100)
+        dictate(mut s, 3_000)
+        assert s.id() == 2 && s.phase() is .Transcribing
+        s.dispatch(.Text { session_id: 1, text: "stale" }, 4_010)
+        s.dispatch(.Polished { session_id: 1, text: "stale" }, 4_010)
+        s.dispatch(.Failed { session_id: 1, stage: .Asr }, 4_010)
+        assert s.phase() is .Transcribing
+        answer(mut s, "fresh", 4_100)
+        assert vox.fakes.InjectorCtl.sent() == ["Fresh"]
+    }
+}
+
+test "a held key that was cancelled needs a new press" {
+    provide { Desk } {
+        let s = session(false)?
+        record(mut s, 1_000)
+        s.control(.Cancel, 1_500)
+        edge(mut s, .Down, 1_530)
+        assert s.phase() is .Idle
+        edge(mut s, .Up, 1_600)
+        assert s.phase() is .Idle
+        edge(mut s, .Down, 1_700)
+        assert s.phase() is .Arming && s.id() == 2
+    }
+}
+
+test "toggle works press after press, even with presses while busy" {
+    provide { Desk } {
+        StoreCtl.put_settings(settings(.Toggle))
+        let s = session(false)?
+        for i in 0u64..3 {
+            let at = 1_000 + i * 10_000
+            record(mut s, at)
+            edge(mut s, .Up, at + 100)
+            assert s.phase() is .Recording
+            edge(mut s, .Down, at + 1_000)
+            assert s.phase() is .Transcribing
+            edge(mut s, .Up, at + 1_100)
+            edge(mut s, .Down, at + 1_200)
+            answer(mut s, "words", at + 1_300)
+            edge(mut s, .Up, at + 1_400)
+            assert s.phase() is .Idle && s.id() == i + 1
+        }
+        assert vox.fakes.InjectorCtl.sent().len() == 3
+    }
+}
+
+test "a double tap latches in V0.2 and Lock is plain Hold before it" {
+    for v02 in [true, false] {
+        provide { Desk } {
+            StoreCtl.put_settings(settings(.Lock))
+            let s = session(v02)?
+            edge(mut s, .Down, 1_000)
+            edge(mut s, .Up, 1_050)
+            assert s.phase() is .Idle
+            record(mut s, 1_200)
+            edge(mut s, .Up, 2_000)
+            assert (s.phase() is .Recording) == v02
+        }
+    }
+}
+
+test "release sends the last samples and lost audio fails the session" {
+    provide { Desk } {
+        let s = session(false)?
+        record(mut s, 1_000)
+        vox.fakes.MicCtl.push([0.4, 0.5])
+        s.control(.Stop, 2_000)
+        assert vox.fakes.AsrLinkCtl.samples() == [0.1, 0.2, 0.3, 0.4, 0.5]
+        s.control(.Cancel, 2_010)
+        edge(mut s, .Up, 2_020)
+        record(mut s, 3_000)
+        vox.fakes.MicCtl.drop_samples(1)
+        edge(mut s, .Up, 4_000)
+        assert s.phase() is .Idle && s.error_end == 5_500
+        assert count(vox.fakes.AsrLinkCtl.calls(), "finish") == 1
+    }
+}
+
+test "failures to start stop the microphone and never load a model" {
+    for case in 0u64..3 {
+        provide { Desk } {
+            let broken = settings(.Hold)
+            if case == 1 { broken.active_model = .None }
+            if case == 2 { broken.active_model = .Some("whisper") }
+            StoreCtl.put_settings(broken)
+            if case == 0 { vox.fakes.MicCtl.fail_next(.PermissionDenied) }
+            let s = session(false)?
+            edge(mut s, .Down, 1_000)
+            assert s.phase() is .Idle && vox.fakes.NotifyCtl.messages().len() == 1
+            assert count(vox.fakes.MicCtl.calls(), "stop") == 1
+            assert count(vox.fakes.AsrLinkCtl.calls(), "warm") == 0
+        }
+    }
+}
+
+test "a failed delivery is reported and stays in history" {
+    for starting in [true, false] {
+        provide { Desk } {
+            let s = session(false)?
+            dictate(mut s, 1_000)
+            if starting {
+                vox.fakes.InjectorCtl.fail_next(.DeviceLost)
+                answer(mut s, "keep", 2_100)
+            } else {
+                s.dispatch(.Text { session_id: 1, text: "keep" }, 2_100)
+                vox.fakes.InjectorCtl.fail_next(.DeviceLost)
+                let _ = s.tick(2_100)
+            }
+            assert s.phase() is .Idle && s.error_end == 3_600
+            assert vox.fakes.InjectorCtl.sent().is_empty() && StoreCtl.rows()[0].final == "Keep"
+        }
+    }
+}
+
+test "text is delivered even when history cannot be written" {
+    provide { Desk } {
+        let s = session(false)?
+        StoreCtl.break_writes()
+        dictate(mut s, 1_000)
+        answer(mut s, "words", 2_100)
+        assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == ["Words"]
+        assert s.snapshot is .None && vox.fakes.NotifyCtl.messages().len() == 1
+    }
+}
+
+test "dictionary rules reach the text only in V0.2 and may delete it" {
+    for v02 in [true, false] {
+        provide { Desk } {
+            StoreCtl.put_rule("vox", "vox-cli")
+            StoreCtl.put_rule("um", "")
+            let s = session(v02)?
+            dictate(mut s, 1_000)
+            answer(mut s, "vox runs", 2_100)
+            assert vox.fakes.InjectorCtl.sent() == [if v02 { "vox-cli runs" } else { "Vox runs" }]
+            dictate(mut s, 5_000)
+            answer(mut s, "um", 6_100)
+            assert s.phase() is .Idle && StoreCtl.rows().len() == (if v02 { 1 } else { 2 })
+        }
+    }
+}
+
+test "a new shortcut ends the recording that the old key started" {
+    provide { Desk } {
+        let s = session(false)?
+        record(mut s, 1_000)
+        s.refresh(1_500)?
+        assert s.phase() is .Recording
+        let next = settings(.Hold)
+        next.chord = "f9"
+        StoreCtl.put_settings(next)
+        s.refresh(2_000)?
+        assert s.phase() is .Transcribing
+        let .Some(shot) = s.snapshot.take() else { assert false; return }
+        assert shot.settings.chord == "f9" && shot.revision == 3
+        answer(mut s, "words", 2_100)
+        edge(mut s, .Down, 3_000)
+        assert s.phase() is .Arming
+    }
+}
+
+test "quit waits for a dispatched paste and starts nothing new" {
+    provide { Desk } {
+        let s = session(false)?
+        vox.fakes.InjectorCtl.deliver_as(.Pasted)
+        dictate(mut s, 1_000)
+        answer(mut s, "words", 2_100)
+        vox.fakes.TrayCtl.push(.OpenSettings)
+        vox.fakes.TrayCtl.push(.Quit)
+        s.inputs(2_110)
+        assert s.phase() is .Injecting && !s.done()
+        assert s.open.take() == .Some(vox.contracts.OpenMain { tab: .Settings })
+        let _ = s.tick(2_125)
+        assert s.done() && StoreCtl.rows().len() == 1
+        edge(mut s, .Down, 3_000)
+        s.control(.Toggle, 3_000)
+        assert s.done() && s.id() == 1
+    }
+}
+
+test "the meter spans quiet to loud speech" {
+    assert meter(0.0) == 0.0 && meter(std.f32.NAN) == 0.0 && meter(0.001) == 0.0 && meter(1.0) == 1.0
+    let speech = meter(0.05)
+    assert speech > 0.5 && speech < 0.7
+}

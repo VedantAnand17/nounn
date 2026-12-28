@@ -1,0 +1,70 @@
+namespace vox.polish
+
+priv fn settings() -> Settings {
+    Settings { enabled: true, endpoint: "https://example.org:443/v1/chat/completions", model: "cleanup" }
+}
+
+test "chat messages preserve quoted input and a successful response is consumed once" {
+    provide { vox.fakes.FakeNet } {
+        let client = Client {}
+        let raw = "um \"hello\"\nthere"
+        assert client.start(42, settings(), "token", raw)
+        assert client.poll(42) is .Pending
+        let posts = vox.fakes.NetCtl.posts()
+        assert posts.len() == 1 && posts[0].2 == 4000
+        let req = std.json.decode<Request>(posts[0].1)?
+        assert req.model == "cleanup" && req.messages[0].role == "system"
+        assert req.messages[1].role == "user" && req.messages[1].content == raw
+        vox.fakes.NetCtl.post_reply(.Done { body: r#"{"choices":[{"message":{"content":" Hello there. "}}]}"# })
+        assert client.poll(42) == .Finished { text: .Some("Hello there.") }
+        assert client.poll(42) is .Inactive
+    }
+}
+
+test "500 timeout malformed empty and runaway responses fall back to raw" {
+    provide { vox.fakes.FakeNet } {
+        let client = Client {}
+        let failures: Vec<vox.contracts.PostEnd> = [
+            .Failed { code: 500 }, .Failed { code: 28 }, .Done { body: "!" },
+            .Done { body: r#"{"choices":[]}"# },
+            .Done { body: r#"{"choices":[{"message":{"content":"   "}}]}"# },
+            .Done { body: r#"{"choices":[{"message":{"content":"1234567"}}]}"# }
+        ]
+        for failure in failures {
+            assert client.start(1, settings(), "key", "hi")
+            vox.fakes.NetCtl.post_reply(failure)
+            assert client.poll(1) is .Finished { text: .None }
+        }
+        assert client.start(1, settings(), "key", "hi")
+        vox.fakes.NetCtl.fail_next(.DeviceLost)
+        assert client.poll(1) is .Finished { text: .None }
+    }
+}
+
+test "disabled invalid endpoint and injected credentials never reach Net" {
+    provide { vox.fakes.FakeNet } {
+        let client = Client {}
+        let cfg = settings()
+        cfg.enabled = false
+        assert !client.start(1, cfg, "k", "hi")
+        assert !client.start(1, settings(), "k\r\nheader", "hi")
+        cfg.enabled = true
+        for url in ["http://host", "https://", "https://u@host", "https://host\r\n", "https://host:0"] {
+            cfg.endpoint = url.clone()
+            assert !client.start(1, cfg, "k", "hi")
+        }
+        assert vox.fakes.NetCtl.calls().is_empty()
+    }
+}
+
+test "cancellation discards even a queued result for the matching session" {
+    provide { vox.fakes.FakeNet } {
+        let client = Client {}
+        assert client.start(1, settings(), "k", "hi")
+        client.cancel(2)
+        vox.fakes.NetCtl.post_reply(.Failed { code: 500 })
+        client.cancel(1)
+        assert client.poll(1) is .Inactive
+        assert vox.fakes.NetCtl.calls() == ["post", "post_cancel"]
+    }
+}

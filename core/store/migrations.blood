@@ -1,2 +1,36 @@
-/// Numbered schema migrations. F2 prepares the signatures, C4 implements them.
+/// Numbered schema migrations, one transaction each, tracked in `PRAGMA user_version`.
 namespace vox.store
+
+pub const SCHEMA_VERSION: i64 = 2
+
+/// Brings the database to `SCHEMA_VERSION` and keeps existing rows.
+/// A database from a newer build fails with `MigrationMismatch` and is left alone.
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let version = user_version()?
+    if version < 0 || version > SCHEMA_VERSION { fail sql.Error.MigrationMismatch { version } }
+    if version < 1 { sql.tx_write { mut tx => v1(tx)? }? }
+    if version < 2 { sql.tx_write { mut tx => v2(tx)? }? }
+}
+
+priv fn user_version() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"PRAGMA user_version".scalar<i64>()?
+}
+
+priv fn v1(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"CREATE TABLE history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL,
+        raw TEXT NOT NULL, final TEXT NOT NULL, app TEXT NOT NULL,
+        model TEXT NOT NULL, ms INTEGER NOT NULL
+    )")?
+    let _ = tx.exec(sql"CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")?
+    let _ = tx.exec(sql"PRAGMA user_version = 1")?
+}
+
+priv fn v2(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"CREATE TABLE rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, from_text TEXT NOT NULL,
+        to_text TEXT NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+    )")?
+    let _ = tx.exec(sql"CREATE INDEX history_page ON history(at_ms DESC, id DESC)")?
+    let _ = tx.exec(sql"PRAGMA user_version = 2")?
+}

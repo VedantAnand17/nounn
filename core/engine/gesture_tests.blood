@@ -1,0 +1,186 @@
+namespace vox.engine
+
+priv struct Row { edge: vox.contracts.HotkeyEdge, at: u64, want: Option<Event> }
+
+priv fn down(at: u64, move want: Option<Event>) -> Row { Row { edge: .Down, at, want } }
+priv fn up(at: u64, move want: Option<Event>) -> Row { Row { edge: .Up, at, want } }
+
+/// The first row whose output is wrong, or "" when all match.
+priv fn mismatch(mut g: Gesture, rows: [Row]) -> str {
+    for row in rows {
+        let got = g.step(row.edge, row.at)
+        if got != row.want { return "${row.edge} at ${row.at}: got ${got}, want ${row.want}" }
+    }
+    ""
+}
+
+test "hold captures at once and splits taps from speech at 150 ms" {
+    let g = Gesture.new(.Hold)
+    assert mismatch(mut g, [
+        down(1000, .Some(.KeyDown)), up(1000, .Some(.Cancel)),
+        down(2000, .Some(.KeyDown)), up(2149, .Some(.Cancel)),
+        down(3000, .Some(.KeyDown)), up(3150, .Some(.KeyUp)),
+        down(4000, .Some(.KeyDown)), up(64_000, .Some(.KeyUp)),
+    ]) == ""
+}
+
+test "hold never latches on a double tap" {
+    let g = Gesture.new(.Hold)
+    assert mismatch(mut g, [
+        down(0, .Some(.KeyDown)), up(50, .Some(.Cancel)),
+        down(100, .Some(.KeyDown)), up(150, .Some(.Cancel)),
+        down(200, .Some(.KeyDown)), up(400, .Some(.KeyUp)),
+    ]) == ""
+}
+
+test "toggle alternates on each press and ignores every release" {
+    let g = Gesture.new(.Toggle)
+    assert mismatch(mut g, [
+        down(0, .Some(.KeyDown)), up(10, .None),
+        down(20, .Some(.KeyUp)), up(5000, .None),
+        down(5001, .Some(.KeyDown)), up(9000, .None),
+        down(9001, .Some(.KeyUp)), up(9002, .None),
+    ]) == ""
+}
+
+test "unlocked lock mode behaves like hold" {
+    let g = Gesture.new(.Lock)
+    assert mismatch(mut g, [
+        down(0, .Some(.KeyDown)), up(150, .Some(.KeyUp)),
+        // A long hold is not a tap, so the next press cannot latch.
+        down(151, .Some(.KeyDown)), up(400, .Some(.KeyUp)),
+        down(1000, .Some(.KeyDown)), up(1149, .Some(.Cancel)),
+    ]) == ""
+}
+
+test "a second press up to 300 ms after the tap latches until the next press" {
+    for gap in [0u64, 1, 299, 300] {
+        // The latching press is ignored on release, however long it was held.
+        for held in [10u64, 149, 150, 5000] {
+            let g = Gesture.new(.Lock)
+            let second = 140 + gap
+            let third = second + held + 1
+            assert mismatch(mut g, [
+                down(0, .Some(.KeyDown)), up(140, .Some(.Cancel)),
+                down(second, .Some(.KeyDown)), up(second + held, .None),
+                down(third, .Some(.KeyUp)), up(third + 1, .None),
+                // The latch is gone and its presses left no tap behind.
+                down(third + 2, .Some(.KeyDown)), up(third + 202, .Some(.KeyUp)),
+            ]) == ""
+        }
+    }
+}
+
+test "a second press after 300 ms starts a fresh hold" {
+    let g = Gesture.new(.Lock)
+    assert mismatch(mut g, [
+        down(0, .Some(.KeyDown)), up(140, .Some(.Cancel)),
+        down(441, .Some(.KeyDown)), up(591, .Some(.KeyUp)),
+        // The expired tap was forgotten, but a new tap opens its own window.
+        down(600, .Some(.KeyDown)), up(700, .Some(.Cancel)),
+        down(1001, .Some(.KeyDown)), up(1100, .Some(.Cancel)),
+        down(1400, .Some(.KeyDown)), up(1410, .None),
+        down(1500, .Some(.KeyUp)), up(1501, .None),
+    ]) == ""
+}
+
+test "key repeat neither restarts nor extends a press" {
+    for mode in [Mode.Hold, Mode.Lock] {
+        let g = Gesture.new(mode)
+        assert mismatch(mut g, [
+            down(0, .Some(.KeyDown)), down(100, .None), down(140, .None), up(150, .Some(.KeyUp)),
+            down(1000, .Some(.KeyDown)), down(1100, .None), up(1149, .Some(.Cancel)),
+        ]) == ""
+    }
+    let toggle = Gesture.new(.Toggle)
+    assert mismatch(mut toggle, [
+        down(0, .Some(.KeyDown)), down(30, .None), down(60, .None), up(90, .None),
+        down(100, .Some(.KeyUp)), down(130, .None), up(160, .None),
+    ]) == ""
+    let lock = Gesture.new(.Lock)
+    assert mismatch(mut lock, [
+        down(0, .Some(.KeyDown)), up(50, .Some(.Cancel)),
+        down(100, .Some(.KeyDown)), down(130, .None), up(160, .None),
+        down(200, .Some(.KeyUp)), down(230, .None), up(260, .None),
+    ]) == ""
+}
+
+test "an unmatched release does nothing" {
+    for mode in [Mode.Hold, Mode.Toggle, Mode.Lock] {
+        let g = Gesture.new(mode)
+        assert mismatch(mut g, [up(0, .None), up(10, .None), down(20, .Some(.KeyDown))]) == ""
+    }
+    let g = Gesture.new(.Lock)
+    assert mismatch(mut g, [
+        down(0, .Some(.KeyDown)), up(100, .Some(.Cancel)),
+        // It must not move the end of the tap either.
+        up(200, .None), down(401, .Some(.KeyDown)), up(551, .Some(.KeyUp)),
+    ]) == ""
+}
+
+test "reset clears a held key, a latch and a remembered tap but keeps the mode" {
+    for mode in [Mode.Hold, Mode.Toggle, Mode.Lock] {
+        let held = Gesture.new(mode)
+        assert mismatch(mut held, [down(0, .Some(.KeyDown))]) == ""
+        held.reset()
+        assert held == Gesture.new(mode)
+        // The physical release arrives after Escape and is unmatched.
+        assert mismatch(mut held, [up(500, .None), down(600, .Some(.KeyDown))]) == ""
+    }
+    let toggled = Gesture.new(.Toggle)
+    assert mismatch(mut toggled, [down(0, .Some(.KeyDown)), up(10, .None)]) == ""
+    toggled.reset()
+    assert mismatch(mut toggled, [down(20, .Some(.KeyDown)), up(30, .None), down(40, .Some(.KeyUp))]) == ""
+
+    let latched = Gesture.new(.Lock)
+    assert mismatch(mut latched, [
+        down(0, .Some(.KeyDown)), up(50, .Some(.Cancel)), down(100, .Some(.KeyDown)), up(150, .None),
+    ]) == ""
+    latched.reset()
+    assert mismatch(mut latched, [down(200, .Some(.KeyDown)), up(350, .Some(.KeyUp))]) == ""
+
+    let tapped = Gesture.new(.Lock)
+    assert mismatch(mut tapped, [down(0, .Some(.KeyDown)), up(50, .Some(.Cancel))]) == ""
+    tapped.reset()
+    assert mismatch(mut tapped, [down(100, .Some(.KeyDown)), up(250, .Some(.KeyUp))]) == ""
+}
+
+test "every short edge sequence opens and closes capture in turn" {
+    let gaps: Vec<u64> = [0, 149, 150, 300, 301]
+    for mode in [Mode.Hold, Mode.Toggle, Mode.Lock] {
+        for code in 0u64..10_000 {
+            let g = Gesture.new(mode)
+            let open = false
+            let in_turn = true
+            let now: u64 = 0
+            let rest = code
+            for _ in 0u64..4 {
+                now += gaps[(rest % 10) / 2]
+                let edge = if rest % 2 == 0 { vox.contracts.HotkeyEdge.Down } else { vox.contracts.HotkeyEdge.Up }
+                rest = rest / 10
+                let .Some(event) = g.step(edge, now) else { continue }
+                in_turn = in_turn && (event is .KeyDown) != open && event is .KeyDown | .KeyUp | .Cancel
+                open = !open
+            }
+            assert in_turn
+        }
+    }
+}
+
+test "a double tap drives the engine through one discarded and one kept recording" {
+    let g = Gesture.new(.Lock)
+    let e = Engine {}
+    let edges: Vec<Row> = [down(0, .None), up(100, .None), down(250, .None), up(300, .None), down(9000, .None)]
+    let seen: Vec<Action> = []
+    for row in edges {
+        let .Some(event) = g.step(row.edge, row.at) else { continue }
+        let actions = e.step(move event, row.at)
+        seen.append_move(move actions)
+        let _ = e.step(.MicReady(e.session_id), row.at)
+    }
+    assert seen == [
+        Action.StartMic(1), Action.WarmModel(1), Action.StopMic(1), Action.KillWorker,
+        Action.StartMic(2), Action.WarmModel(2), Action.StopMic(2), Action.Finish(2),
+    ]
+    assert e.phase is .Transcribing
+}

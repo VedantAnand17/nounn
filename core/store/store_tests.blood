@@ -1,0 +1,226 @@
+namespace vox.store
+
+priv const TRICKY: str = "Robert'); DROP TABLE history;-- \"q\" % _ \\ 👩‍💻 ZÜRICH\n日本"
+
+priv fn sample(at_ms: i64, raw: str) -> NewHistory {
+    NewHistory { at_ms, raw: raw.clone(), final: "${raw}.", app: "editor", model: "moonshine", ms: 42 }
+}
+
+priv fn ids(page: Page) -> Vec<i64> { page.rows.map { r => r.id } }
+
+/// Names of the tables and indexes the migrations created.
+priv fn schema() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name")?
+}
+
+test "a new database reaches the latest version and migrating again changes nothing" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        assert user_version()? == 0
+        migrate()?
+        assert user_version()? == SCHEMA_VERSION
+        assert schema()? == ["history", "history_page", "rules", "settings"]
+        let id = add_history(sample(1, "kept"))?
+        migrate()?
+        assert user_version()? == SCHEMA_VERSION
+        assert ids(list_history(10, .None)?) == [id]
+    }
+}
+
+test "version one upgrades with every row kept" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        sql.tx_write { mut tx => v1(tx)? }?
+        assert user_version()? == 1
+        assert schema()? == ["history", "settings"]
+        let first = add_history(sample(5, TRICKY))?
+        let second = add_history(sample(6, "second"))?
+        set_setting("chord", "ctrl+space")?
+        let before = list_history(10, .None)?
+
+        migrate()?
+        assert user_version()? == 2
+        assert schema()? == ["history", "history_page", "rules", "settings"]
+        assert list_history(10, .None)? == before
+        assert ids(before) == [second, first]
+        assert get_setting("chord")? == .Some("ctrl+space")
+        assert list_rules()?.len() == 0
+        assert add_history(sample(7, "third"))? > second
+    }
+}
+
+test "a future or negative version is rejected and left alone" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let _ = sql"PRAGMA user_version = 3".exec()?
+        assert (try migrate()) == .Err(sql.Error.MigrationMismatch { version: 3 })
+        assert user_version()? == 3 && schema()?.len() == 0
+        let _ = sql"PRAGMA user_version = -1".exec()?
+        assert (try migrate()) == .Err(sql.Error.MigrationMismatch { version: -1 })
+        assert user_version()? == -1 && schema()?.len() == 0
+    }
+}
+
+test "a failed migration rolls back its tables and its version" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        sql.tx_write { mut tx => v1(tx)? }?
+        let id = add_history(sample(1, "kept"))?
+        // Takes the index name, so version two fails after creating its table.
+        sql.exec_script("CREATE TABLE history_page(x)")?
+        assert (try migrate()) is .Err(_)
+        assert user_version()? == 1
+        assert schema()? == ["history", "history_page", "settings"]
+        assert ids(list_history(10, .None)?) == [id]
+        sql.exec_script("DROP TABLE history_page")?
+        migrate()?
+        assert user_version()? == 2
+    }
+}
+
+test "history keeps quotes, emoji and every other field" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        let id = add_history(NewHistory {
+            at_ms: 1_800_000_000_123, raw: TRICKY, final: "it's \"fine\" 🎙️", app: "", model: "it's", ms: 0
+        })?
+        assert list_history(1, .None)? == Page {
+            rows: [HistoryRow {
+                id, at_ms: 1_800_000_000_123, raw: TRICKY, final: "it's \"fine\" 🎙️", app: "", model: "it's", ms: 0
+            }]
+            next: .None
+        }
+    }
+}
+
+test "pages walk equal timestamps once each, newest first" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        // IDs 1 to 7. Insertion order differs from time order on purpose.
+        for at in [20i64, 10, 20, 30, 20, 10, 20] { let _ = add_history(sample(at, "t"))? }
+        let want: Vec<i64> = [4, 7, 5, 3, 1, 6, 2]
+        for size in 1u32..=8 {
+            let seen: Vec<i64> = []
+            let before: Option<Cursor> = .None
+            loop {
+                let page = list_history(size, before)?
+                assert page.rows.len() > 0 && page.rows.len() <= size.to_u64()
+                seen.append_move(ids(page))
+                before = page.next
+                let .Some(c) = before else { break }
+                assert c == Cursor { at_ms: page.rows[size.to_u64() - 1].at_ms, id: seen[seen.len() - 1] }
+            }
+            assert seen == want
+        }
+    }
+}
+
+test "the last page has no cursor, even when it is exactly full" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        assert list_history(2, .None)? == Page { rows: [], next: .None }
+        for at in 1i64..=4 { let _ = add_history(sample(at, "t"))? }
+        let first = list_history(2, .None)?
+        assert ids(first) == [4, 3] && first.next == .Some(Cursor { at_ms: 3, id: 3 })
+        let last = list_history(2, first.next)?
+        assert ids(last) == [2, 1] && last.next is .None
+        assert list_history(2, .Some(Cursor { at_ms: 1, id: 1 }))? == Page { rows: [], next: .None }
+    }
+}
+
+test "deleting rows between pages neither skips nor repeats the rest" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        for _ in 0u64..6 { let _ = add_history(sample(9, "t"))? }
+        let first = list_history(2, .None)?
+        assert ids(first) == [6, 5]
+        // The cursor row itself, and the row that would have come next.
+        assert delete_history(5)? && delete_history(4)?
+        // A newer row must not appear on an older page.
+        let _ = add_history(sample(9, "new"))?
+        let second = list_history(2, first.next)?
+        assert ids(second) == [3, 2]
+        assert delete_history(1)?
+        assert list_history(2, second.next)? == Page { rows: [], next: .None }
+    }
+}
+
+test "page size is clamped to 1 through 100" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        for at in 0i64..101 { let _ = add_history(sample(at, "t"))? }
+        assert list_history(0, .None)?.rows.len() == 1
+        for limit in [100u32, 101, 4_294_967_295] {
+            let page = list_history(limit, .None)?
+            assert page.rows.len() == 100
+            assert page.next == .Some(Cursor { at_ms: 1, id: 2 })
+        }
+    }
+}
+
+test "prune removes only rows strictly before the cutoff" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        for at in [-5i64, 99, 100, 100, 101] { let _ = add_history(sample(at, "t"))? }
+        assert prune(-5)? == 0
+        assert prune(100)? == 2
+        assert ids(list_history(10, .None)?) == [5, 4, 3]
+        assert prune(100)? == 0
+        assert prune(1000)? == 3
+        // AUTOINCREMENT: a stale ID never names a later row.
+        assert add_history(sample(1, "t"))? == 6
+    }
+}
+
+test "deleting history reports whether the row existed" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        let keep = add_history(sample(1, "keep"))?
+        let gone = add_history(sample(1, "gone"))?
+        assert delete_history(gone)?
+        assert !delete_history(gone)?
+        assert !delete_history(0)?
+        assert ids(list_history(10, .None)?) == [keep]
+    }
+}
+
+test "settings round trip, overwrite and stay separate" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        assert get_setting("chord")? is .None
+        set_setting("chord", "f9")?
+        set_setting(TRICKY, TRICKY)?
+        set_setting("empty", "")?
+        set_setting("chord", "ctrl+space")?
+        assert get_setting("chord")? == .Some("ctrl+space")
+        assert get_setting(TRICKY)? == .Some(TRICKY)
+        assert get_setting("empty")? == .Some("")
+        assert get_setting("Chord")? is .None
+        assert sql"SELECT count(*) FROM settings".scalar<i64>()? == 3
+    }
+}
+
+test "rules insert, update, list by ID and delete" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        let a = save_rule(Rule { id: 0, from_text: "vox", to_text: "Vox", enabled: true })?
+        let b = save_rule(Rule { id: 0, from_text: TRICKY, to_text: "🎙️", enabled: false })?
+        assert a > 0 && b > a
+        assert get_rule(b)? == .Some(Rule { id: b, from_text: TRICKY, to_text: "🎙️", enabled: false })
+        assert save_rule(Rule { id: a, from_text: "it's", to_text: "", enabled: false })? == a
+        assert list_rules()? == [
+            Rule { id: a, from_text: "it's", to_text: "", enabled: false },
+            Rule { id: b, from_text: TRICKY, to_text: "🎙️", enabled: false },
+        ]
+        assert delete_rule(a)? && !delete_rule(a)?
+        assert get_rule(a)? is .None
+        assert list_rules()?.len() == 1
+    }
+}
+
+test "updating a missing rule fails instead of inserting" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        migrate()?
+        for id in [7i64, -1] {
+            let result = try save_rule(Rule { id, from_text: "a", to_text: "b", enabled: true })
+            assert result == .Err(sql.Error.NotFound)
+        }
+        assert list_rules()?.len() == 0
+    }
+}

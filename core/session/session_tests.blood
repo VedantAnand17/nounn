@@ -1,0 +1,252 @@
+/// Whole dictations against the fakes, with the shared helpers.
+namespace vox.session
+
+priv struct Shelf {
+    rows: Vec<vox.contracts.HistoryRow> = []
+    settings: vox.contracts.Settings
+    rules: Vec<vox.contracts.Rule> = []
+    revision: u64 = 0
+    broken: bool = false
+}
+
+service StoreCtl {
+    fn rows() -> Vec<vox.contracts.HistoryRow>
+    fn put_settings(settings: vox.contracts.Settings)
+    fn put_rule(from_text: str, to_text: str)
+    fn break_writes()
+}
+
+fn settings(mode: vox.contracts.ActivationMode) -> vox.contracts.Settings {
+    vox.contracts.Settings { chord: "alt", mode, device_id: "mic", unload_ms: .Some(60_000), polish: true,
+        paste: .CtrlV, active_model: .Some("tiny") }
+}
+
+fn shelf_snapshot(st: Shelf) -> vox.contracts.Snapshot {
+    vox.contracts.Snapshot { revision: st.revision, settings: st.settings.clone(), devices: [], permissions: [],
+        models: [], history: st.rows.clone(), next: .None, rules: st.rules.clone() }
+}
+
+layer FakeStore: Store, StoreCtl {
+    let state: Shared<Mutex<Shelf>> = Shared.new_mutex(Shelf { settings: settings(.Hold) })
+
+    fn resolve(id: str) -> Option<vox.contracts.ModelRef> {
+        if id == "tiny" { return .Some(vox.contracts.ModelRef { id: "tiny", dir: "/m/tiny", backend: .Moonshine }) }
+        if id == "whisper" { return .Some(vox.contracts.ModelRef { id: "whisper", dir: "/m/w", backend: .Whisper }) }
+        .None
+    }
+    fn record(raw: str, final: str, model: str, ms: u64) fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            if st.broken { fail vox.contracts.HostError.Failed { code: -1 } }
+            let id = st.rows.len().to_i64() + 1
+            st.rows.push(vox.contracts.HistoryRow { id, at_ms: id, raw: raw.clone(), final: final.clone(),
+                app: "", model: model.clone(), ms: ms.to_i64() })
+        }
+    }
+    fn snapshot() -> vox.contracts.Snapshot fails { vox.contracts.HostError } {
+        state.with_mutex { mut st =>
+            st.revision += 1
+            shelf_snapshot(st)
+        }
+    }
+
+    fn rows() -> Vec<vox.contracts.HistoryRow> { state.with_mutex { mut st => st.rows.clone() } }
+    fn put_settings(settings: vox.contracts.Settings) { state.with_mutex { mut st => st.settings = settings.clone() } }
+    fn put_rule(from_text: str, to_text: str) {
+        state.with_mutex { mut st =>
+            st.rules.push(vox.contracts.Rule { id: 1, from_text: from_text.clone(), to_text: to_text.clone(), enabled: true })
+        }
+    }
+    fn break_writes() { state.with_mutex { mut st => st.broken = true } }
+}
+
+bundle Desk = {
+    vox.fakes.FakeMic, vox.fakes.FakeAsrLink, vox.fakes.FakeInjector, vox.fakes.FakeNet, vox.fakes.FakeSecrets,
+    vox.fakes.FakeNotify, vox.fakes.FakeTray, vox.fakes.FakeHotkeys, FakeStore
+}
+bundle Play = { Effects, vox.fakes.MicCtl, vox.fakes.AsrLinkCtl, vox.fakes.HotkeysCtl }
+
+fn session(v02: bool) -> Session needs { Store } fails { vox.contracts.HostError } { Session.new(Store.snapshot()?, v02) }
+
+fn polishing() -> Session needs { Store, vox.fakes.SecretsCtl } fails { vox.contracts.HostError } {
+    vox.fakes.SecretsCtl.seed("polish", "key")
+    let s = session(true)?
+    s.polish = vox.polish.Settings { enabled: true, endpoint: "https://example.org/v1", model: "cleanup" }
+    s
+}
+
+fn edge(mut s: Session, e: vox.contracts.HotkeyEdge, now: u64) needs { Play } {
+    vox.fakes.HotkeysCtl.push(e)
+    let _ = s.tick(now)
+}
+
+/// Press at `at`, first samples and Ready 20 ms later.
+fn record(mut s: Session, at: u64) needs { Play } {
+    edge(mut s, .Down, at)
+    vox.fakes.MicCtl.push([0.1, 0.2, 0.3])
+    vox.fakes.AsrLinkCtl.reply(.Ready { session_id: s.id() })
+    let _ = s.tick(at + 20)
+}
+
+/// Release one second after the press.
+fn dictate(mut s: Session, at: u64) needs { Play } {
+    record(mut s, at)
+    edge(mut s, .Up, at + 1_000)
+}
+
+fn answer(mut s: Session, text: str, now: u64) needs { Play } {
+    vox.fakes.AsrLinkCtl.reply(.Text { session_id: s.id(), text: text.clone() })
+    let _ = s.tick(now)
+}
+
+fn count(calls: Vec<str>, name: str) -> u64 { calls.filter { c => c == name }.len() }
+
+test "a spoken clip becomes injected text and a history row in the snapshot" {
+    provide { std.sys.Host, Desk } {
+        let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/hello_en.wav")?)?
+        assert wav.sample_rate == vox.contracts.SAMPLE_RATE
+        let s = session(false)?
+        edge(mut s, .Down, 1_000)
+        assert s.phase() is .Arming && vox.fakes.MicCtl.devices() == ["mic"]
+        let now: u64 = 1_000
+        let at: u64 = 0
+        let peak: f32 = 0.0
+        while at < wav.samples.len() {
+            let end = std.num.min(at + 240, wav.samples.len())
+            vox.fakes.MicCtl.push(wav.samples.view_of()[at..end])
+            at = end
+            now += 15
+            assert s.tick(now) == .Some(15)
+            assert s.phase() is .Recording
+            if s.pill.take() is .Some(p) {
+                assert p.face is .Listening && p.level >= 0.0 && p.level <= 1.0
+                peak = std.f32.max(peak, p.level)
+            }
+        }
+        assert peak > 0.3
+        edge(mut s, .Up, now)
+        assert s.phase() is .Transcribing
+        assert vox.fakes.AsrLinkCtl.samples() == wav.samples
+        assert count(vox.fakes.AsrLinkCtl.calls(), "finish") == 1
+        vox.fakes.AsrLinkCtl.reply(.Ready { session_id: 1 })
+        answer(mut s, " hello   world", now + 100)
+        assert s.phase() is .Idle
+        assert vox.fakes.InjectorCtl.sent() == ["Hello world"]
+        let .Some(shot) = s.snapshot.take() else { assert false; return }
+        assert shot.history == StoreCtl.rows() && shot.history.len() == 1
+        let row = shot.history[0].clone()
+        assert row.raw == " hello   world" && row.final == "Hello world" && row.model == "tiny"
+        assert row.ms == (now - 1_000).to_i64()
+        assert s.pill.take() == .Some(vox.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0 })
+        assert vox.fakes.TrayCtl.faces() == [vox.contracts.TrayFace.Listening, .Working, .Idle]
+    }
+}
+
+test "cancelling in any phase before dispatch injects and saves nothing" {
+    for stop in 0u64..5 {
+        provide { Desk } {
+            let s = polishing()?
+            edge(mut s, .Down, 1_000)
+            if stop > 0 { vox.fakes.MicCtl.push([0.5]); let _ = s.tick(1_020) }
+            if stop > 1 { edge(mut s, .Up, 2_000) }
+            if stop > 2 { answer(mut s, "raw words", 2_100) }
+            if stop > 3 {
+                // Start the injection without the poll that would dispatch it.
+                s.client.cancel(1)
+                s.dispatch(.PolishFailed { session_id: 1 }, 2_200)
+            }
+            let phases: Vec<vox.contracts.Phase> = [.Arming, .Recording, .Transcribing, .PostProcessing, .Injecting]
+            assert s.phase() == phases[stop]
+            s.control(.Cancel, 2_300)
+            assert s.phase() is .Idle
+            vox.fakes.AsrLinkCtl.reply(.Text { session_id: 1, text: "late" })
+            vox.fakes.NetCtl.post_reply(.Done { body: r#"{"choices":[{"message":{"content":"late"}}]}"# })
+            for i in 0u64..400 { let _ = s.tick(2_300 + i * 25) }
+            assert vox.fakes.InjectorCtl.sent().is_empty() && StoreCtl.rows().is_empty()
+            assert count(vox.fakes.MicCtl.calls(), "stop") == 1
+            // Polish and injection leave a worker that has done its job warm.
+            assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == (if stop < 3 { 1 } else { 0 })
+        }
+    }
+}
+
+test "a late cancel lets the paste and its restore finish once" {
+    provide { Desk } {
+        let s = session(false)?
+        vox.fakes.InjectorCtl.copy("mine")
+        vox.fakes.InjectorCtl.deliver_as(.Pasted)
+        dictate(mut s, 1_000)
+        answer(mut s, "words", 2_100)
+        assert s.phase() is .Injecting && vox.fakes.InjectorCtl.clipboard() == "Words"
+        s.control(.Cancel, 2_110)
+        assert s.phase() is .Injecting
+        let _ = s.tick(2_125)
+        assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == ["Words"]
+        assert vox.fakes.InjectorCtl.clipboard() == "mine" && StoreCtl.rows().len() == 1
+    }
+}
+
+test "text waits while a cancelled paste restores the clipboard" {
+    provide { Desk } {
+        let s = session(false)?
+        vox.fakes.InjectorCtl.copy("mine")
+        vox.fakes.InjectorCtl.deliver_as(.Pasted)
+        // Begin an operation, cancel it, and ask for the next one before its cleanup was polled.
+        vox.contracts.Injector.start(9, "old")?
+        assert vox.contracts.Injector.cancel(9)
+        s.cleanup_end = 9_000
+        s.engine.phase = .Injecting
+        s.final = "next"
+        assert s.inject(2_000) is .None && s.queued
+        let _ = s.tick(2_015)
+        assert !s.queued && vox.fakes.InjectorCtl.clipboard() == "next"
+        let _ = s.tick(2_030)
+        let _ = s.tick(2_045)
+        assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == ["next"]
+        assert vox.fakes.InjectorCtl.clipboard() == "mine"
+    }
+}
+
+test "polish replaces the text and every failure injects the raw transcript" {
+    let good = r#"{"choices":[{"message":{"content":"Clean text."}}]}"#
+    let replies: Vec<Option<vox.contracts.PostEnd>> = [.Some(.Done { body: good }), .Some(.Failed { code: 500 }), .None]
+    let want: Vec<str> = ["Clean text.", "Um text", "Um text"]
+    for i in 0..replies.len() {
+        provide { Desk } {
+            let s = polishing()?
+            dictate(mut s, 1_000)
+            answer(mut s, "um text", 2_100)
+            assert s.phase() is .PostProcessing && vox.fakes.NetCtl.posts().len() == 1
+            if replies[i] is .Some(reply) { vox.fakes.NetCtl.post_reply(reply) }
+            let _ = s.tick(6_099)
+            assert (s.phase() is .PostProcessing) == replies[i].is_none()
+            let _ = s.tick(6_100)
+            assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == [want[i].clone()]
+            assert StoreCtl.rows()[0].raw == "um text"
+        }
+    }
+}
+
+test "polish stays off without its switch, its key or V0.2" {
+    for off in 0u64..3 {
+        provide { Desk } {
+            let s = if off == 0 { session(false)? } else { session(true)? }
+            s.polish = vox.polish.Settings { enabled: off != 1, endpoint: "https://example.org/v1", model: "m" }
+            dictate(mut s, 1_000)
+            answer(mut s, "raw", 2_100)
+            assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == ["Raw"]
+            assert vox.fakes.NetCtl.calls().is_empty()
+        }
+    }
+}
+
+test "silence returns to idle without paste, history or polish" {
+    provide { Desk } {
+        let s = polishing()?
+        dictate(mut s, 1_000)
+        answer(mut s, "", 2_100)
+        assert s.phase() is .Idle && s.worker == .Some(1)
+        assert vox.fakes.InjectorCtl.calls().is_empty() && vox.fakes.NetCtl.calls().is_empty()
+        assert StoreCtl.rows().is_empty() && vox.fakes.NotifyCtl.messages().is_empty()
+        assert s.pill.take() == .Some(vox.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0 })
+    }
+}

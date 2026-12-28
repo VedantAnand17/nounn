@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8",
+      "name": "Parakeet v3",
+      "backend": "parakeet",
+      "license": "CC-BY-4.0",
+      "languages": "25 European languages",
+      "installed_bytes": 671648101,
+      "archive_root": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "files": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+        "encoder.int8.weights"
+      ],
+      "download": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        "bytes": 488140948,
+        "format": "tar.bz2",
+        "sha256": "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d"
+      }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2-int8",
+      "name": "Parakeet v2",
+      "backend": "parakeet",
+      "license": "CC-BY-4.0",
+      "languages": "English",
+      "installed_bytes": 661329202,
+      "archive_root": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+      "files": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+        "encoder.int8.weights"
+      ],
+      "download": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        "bytes": 482423982,
+        "format": "tar.bz2",
+        "sha256": "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"
+      }
+    },
+    {
+      "id": "moonshine-tiny-en",
+      "name": "Moonshine Tiny",
+      "backend": "moonshine",
+      "license": "MIT",
+      "languages": "English",
+      "installed_bytes": 44243206,
+      "archive_root": "sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27",
+      "files": [
+        "encoder_model.ort",
+        "decoder_model_merged.ort",
+        "tokens.txt"
+      ],
+      "download": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
+        "bytes": 29858559,
+        "format": "tar.bz2",
+        "sha256": "9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d"
+      }
+    },
+    {
+      "id": "whisper-base-en-q5_1",
+      "name": "Whisper base",
+      "backend": "whisper",
+      "license": "MIT",
+      "languages": "English",
+      "installed_bytes": 59721011,
+      "archive_root": "",
+      "files": [
+        "ggml-base.en-q5_1.bin"
+      ],
+      "download": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin",
+        "bytes": 59721011,
+        "format": "bin",
+        "sha256": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"
+      }
+    },
+    {
+      "id": "whisper-small-en-q5_1",
+      "name": "Whisper small",
+      "backend": "whisper",
+      "license": "MIT",
+      "languages": "English",
+      "installed_bytes": 190098681,
+      "archive_root": "",
+      "files": [
+        "ggml-small.en-q5_1.bin"
+      ],
+      "download": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin",
+        "bytes": 190098681,
+        "format": "bin",
+        "sha256": "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30"
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo-q5_0",
+      "name": "Whisper large turbo",
+      "backend": "whisper",
+      "license": "MIT",
+      "languages": "Multilingual",
+      "installed_bytes": 574041195,
+      "archive_root": "",
+      "files": [
+        "ggml-large-v3-turbo-q5_0.bin"
+      ],
+      "download": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+        "bytes": 574041195,
+        "format": "bin",
+        "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+      }
+    }
+  ]
+}

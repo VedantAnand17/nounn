@@ -1,0 +1,184 @@
+namespace vox.models
+
+priv const BIN: str = "whisper-test"
+priv const SHA_ABC: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+priv fn tiny() -> Inventory fails { StoreError } {
+    let file = Model { id: BIN, backend: "whisper", languages: "en", license: "MIT", name: "Tiny",
+        files: ["one.bin"], archive_root: "", installed_bytes: 3, download: Download {
+            url: "https://host/file", format: "bin", bytes: 3, sha256: SHA_ABC } }
+    inventory(std.json.encode(Catalog { schema_version: 1, models: [file] }),
+        r#"{"schema_version":1,"archives":[]}"#, true)?
+}
+
+test "single binary publishes only verified bytes and deletion respects residency and locks" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let inv = tiny()?
+        let t = inv.prepare(BIN)?
+        defer Transfer.close(move t)
+        let base = "${root}/${BIN}"
+        std.sys.write_text("${base}.part", "abc")?
+        std.sys.Fs.create_dir("${base}.tmp")?
+        t.run(root)?
+        assert t.progress().state is .Installed
+        assert std.sys.Fs.read_text("${base}/one.bin")? == "abc"
+        assert !std.sys.Fs.exists("${base}.part")? && !std.sys.Fs.exists("${base}.tmp")?
+        assert vox.fakes.NetCtl.calls().is_empty() && vox.fakes.ArchiveCtl.calls().is_empty()
+        inv.recover(root)?
+        inv.select(.Some(BIN))?
+        assert try { inv.delete(root, BIN)?; false } catch { StoreError.Denied => true, _ => ? }
+        inv.select(.None)?
+        let busy = {
+            let lock = std.sys.Fs.lock_path(base)?
+            defer std.sys.Fs.Lock.release(move lock)
+            try { inv.delete(root, BIN)?; false } catch { StoreError.Busy => true, _ => ? }
+        }
+        assert busy
+        std.sys.write_text("${root}/keep", "kept")?
+        std.sys.Fs.symlink("${root}/keep", "${base}/link")?
+        inv.delete(root, BIN)?
+        assert !std.sys.Fs.exists(base)? && !std.sys.Fs.exists("${base}.deleted")?
+        assert std.sys.Fs.read_text("${root}/keep")? == "kept"
+    }
+}
+
+test "bad SHA and oversize remove partials without publishing" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let base = "${root}/${BIN}"
+        let inv = tiny()?
+        let t = inv.prepare(BIN)?
+        defer Transfer.close(move t)
+        std.sys.write_text("${base}.part", "abd")?
+        assert try { t.run(root)?; false } catch { StoreError.BadHash => true, _ => ? }
+        assert !std.sys.Fs.exists("${base}.part")? && !std.sys.Fs.exists(base)?
+        std.sys.write_text("${base}.part", "abcd")?
+        assert try { t.run(root)?; false } catch { StoreError.BadSize => true, _ => ? }
+        assert !std.sys.Fs.exists("${base}.part")? && !std.sys.Fs.exists(base)?
+    }
+}
+
+test "crash recovery removes staging preserves a resumable partial and retries tombstones" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let base = "${root}/${BIN}"
+        let inv = tiny()?
+        std.sys.write_text("${base}.part", "ab")?
+        std.sys.Fs.create_dir("${base}.tmp")?
+        inv.recover(root)?
+        assert !std.sys.Fs.exists("${base}.tmp")? && inv.rows()[0].state is .Partial
+        let t = inv.prepare(BIN)?
+        defer Transfer.close(move t)
+        t.cancel()
+        assert try { t.run(root)?; false } catch { StoreError.Cancelled => true, _ => ? }
+        assert t.progress().state is .Partial && t.progress().progress == .Some(.{ received: 2, total: 3 })
+        assert std.sys.Fs.read_text("${base}.part")? == "ab"
+        std.sys.Fs.create_dir("${base}.deleted")?
+        inv.recover(root)?
+        assert !std.sys.Fs.exists("${base}.deleted")? && !std.sys.Fs.exists("${base}.part")?
+    }
+}
+
+test "bundled Silero is verified in place and release filtering precedes disk access" {
+    provide { std.sys.SystemFs } {
+        verify_silero("fixtures")?
+        let inv = trusted()?
+        assert try { inv.delete("fixtures", "silero_vad.onnx")?; false } catch { StoreError.Denied => true, _ => ? }
+        assert try {
+            let t = inv.prepare("whisper-base-en-q5_1")?
+            Transfer.close(move t)
+            false
+        } catch { StoreError.Denied => true, _ => ? }
+    }
+}
+
+priv layer ScriptNet: vox.contracts.Net needs { vox.contracts.Net, vox.fakes.NetCtl, std.sys.Fs } {
+    fn download_poll() -> Option<vox.contracts.DownloadEnd> fails { vox.contracts.HostError } {
+        let result = vox.contracts.Net.download_poll()?
+        if result is .None {
+            let downloads = vox.fakes.NetCtl.downloads()
+            let part = downloads[0].1.clone()
+            assert (std.sys.Fs.read_text(part) ?? "") == "a"
+            std.sys.write_text(part, "abc") ?? fail .DeviceLost
+            vox.fakes.NetCtl.download_reply(.Done)
+        }
+        result
+    }
+    ..
+}
+
+priv layer ScriptArchive: vox.contracts.Archive needs { vox.contracts.Archive, vox.fakes.ArchiveCtl, std.sys.Fs } {
+    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } {
+        let result = vox.contracts.Archive.poll()?
+        if result is .None {
+            let jobs = vox.fakes.ArchiveCtl.jobs()
+            let job = jobs[0]
+            assert job.root == "root" && job.required[0].name == "model"
+            assert !(std.sys.Fs.exists(job.dest.replace(".tmp", "")) ?? true)
+            std.sys.write_text("${job.dest}/model", "abc") ?? fail .DeviceLost
+            vox.fakes.ArchiveCtl.reply(.Done)
+        }
+        result
+    }
+    ..
+}
+
+test "a partial download passes exact policy to Archive before a single directory publication" {
+    provide { std.sys.SystemFs, vox.fakes.FakeNet, vox.fakes.FakeArchive, ScriptNet, ScriptArchive, std.sys.Clock.Test } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "archive")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let model = Model { id: "tiny", backend: "moonshine", languages: "en", license: "MIT", name: "Tiny",
+            files: ["model"], archive_root: "root", installed_bytes: 3, download: Download {
+                url: "https://host/file", format: "tar.bz2", bytes: 3, sha256: SHA_ABC } }
+        let manifest = r#"{"schema_version":1,"archives":[{"id":"tiny","archive_root":"root","bytes":3,
+            "installed_bytes":3,"required_files":{"model":3},"skip_files":{},"skip_directories":[],
+            "max_entries":2,"max_expanded_bytes":3,"sha256":"HASH"}]}"#
+        let inv = inventory(std.json.encode(Catalog { schema_version: 1, models: [model] }), manifest.replace("HASH", SHA_ABC))?
+        let t = inv.prepare("tiny")?
+        defer Transfer.close(move t)
+        std.sys.write_text("${root}/tiny.part", "a")?
+        t.run(root)?
+        assert std.sys.Fs.read_text("${root}/tiny/model")? == "abc"
+        assert !std.sys.Fs.exists("${root}/tiny.tmp")? && !std.sys.Fs.exists("${root}/tiny.part")?
+        assert vox.fakes.ArchiveCtl.calls() == ["start", "poll", "poll"]
+    }
+}
+
+test "a worker can observe cancellation from the owner before download starts" {
+    provide { std.sys.SystemFs, std.tasks.Tasks.Deterministic } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "worker")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let inv = tiny()?
+        let transfer = inv.prepare(BIN)?
+        defer Transfer.close(move transfer)
+        transfer.cancel()
+        scope {
+            let worker = fork {
+                provide { vox.fakes.FakeNet, vox.fakes.FakeArchive, std.sys.Clock.Test } {
+                    try { transfer.run(root)?; false } catch {
+                        StoreError.Cancelled => true
+                        StoreError.Busy => false
+                        StoreError.Denied => false
+                        StoreError.Invalid => false
+                        StoreError.BadHash => false
+                        StoreError.BadSize => false
+                        StoreError.Transfer => false
+                        StoreError.Extraction => false
+                        std.sys.IoError { .. } => false
+                    }
+                }
+            }
+            assert std.tasks.Task.join_ok(move worker)
+        }
+        assert !std.sys.Fs.exists("${root}/${BIN}")?
+    }
+}

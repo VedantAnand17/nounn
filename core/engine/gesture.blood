@@ -1,2 +1,62 @@
-/// Hotkey edges to engine events. F2 prepares the signatures, C2 implements them.
+/// Hotkey edges to engine events. Pure: the caller supplies monotonic milliseconds.
 namespace vox.engine
+
+/// A press shorter than this is a tap, never a dictation.
+pub const TAP_MS: u64 = 150
+/// Longest gap from the end of a tap to the press that latches, inclusive.
+pub const DOUBLE_TAP_MS: u64 = 300
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Hold, Toggle, Lock }
+
+/// `Inert` is a held key whose release means nothing.
+@derive(Copy, Eq, Show)
+priv enum Press { Released, Hold { since_ms: u64 }, Inert }
+
+@derive(Copy, Eq, Show)
+pub struct Gesture {
+    priv mode: Mode
+    priv press: Press = .Released
+    /// Recording continues without the key.
+    priv latched: bool = false
+    /// When the last tap ended. Only `Lock` sets it.
+    priv tap_ms: Option<u64> = .None
+}
+
+pub fn Gesture.new(mode: Mode) -> Gesture { Gesture { mode } }
+
+/// Repeated Downs and unmatched Ups return `.None`.
+/// Do not `reset` for a returned `Cancel`: `Lock` still needs the tap behind it.
+pub fn Gesture.step(mut g: Gesture, edge: vox.contracts.HotkeyEdge, now_ms: u64) -> Option<Event> {
+    match edge {
+        .Down => {
+            if !(g.press is .Released) { return .None }
+            .Some(g.down(now_ms))
+        }
+        .Up => g.up(now_ms)
+    }
+}
+
+/// Call on Escape, focus loss of the capture session, or a session that ended elsewhere.
+pub fn Gesture.reset(mut g: Gesture) { g = Gesture.new(g.mode) }
+
+priv fn Gesture.down(mut g: Gesture, now_ms: u64) -> Event {
+    let double = g.tap_ms.take() is .Some(tap) && std.u64.saturating_sub(now_ms, tap) <= DOUBLE_TAP_MS
+    if g.latched {
+        g.latched = false
+        g.press = .Inert
+        return .KeyUp
+    }
+    g.latched = double || g.mode is .Toggle
+    g.press = if g.latched { .Inert } else { .Hold { since_ms: now_ms } }
+    .KeyDown
+}
+
+priv fn Gesture.up(mut g: Gesture, now_ms: u64) -> Option<Event> {
+    let press = g.press
+    g.press = .Released
+    let .Hold { since_ms } = press else { return .None }
+    if std.u64.saturating_sub(now_ms, since_ms) >= TAP_MS { return .Some(.KeyUp) }
+    if g.mode is .Lock { g.tap_ms = .Some(now_ms) }
+    .Some(.Cancel)
+}

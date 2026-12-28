@@ -1,0 +1,132 @@
+namespace vox.models
+
+priv fn trusted(v02: bool = false) -> Inventory needs { std.sys.Fs } fails { StoreError, std.sys.IoError, std.Malformed } {
+    inventory(std.sys.Fs.read_text("core/models/models.json")?,
+              std.sys.Fs.read_text("core/models/archive-policy.json")?, v02)?
+}
+
+test "pins agree with F0 and Whisper is unavailable to every V0.1 lookup" {
+    provide { std.sys.SystemFs } {
+        let inv = trusted()?
+        assert inv.rows().len() == 3 && trusted(true)?.rows().len() == 6
+        for i in 0..2 { assert inv.entries[i].model.files.contains("encoder.int8.weights") }
+        let id = "whisper-base-en-q5_1"
+        assert try { inv.select(.Some(id.clone()))?; false } catch { StoreError.Denied => true, _ => ? }
+        assert try { let _ = inv.load("dir", id)?; false } catch { StoreError.Denied => true, _ => ? }
+        assert !inv.can_delete(id) && !inv.can_delete("silero_vad.onnx")
+    }
+}
+
+test "only unique safe IDs and schema one are accepted" {
+    provide { std.sys.SystemFs } {
+        let catalog = parse_catalog(std.sys.Fs.read_text("core/models/models.json")?)?
+        for id in ["", "..", "/bad", "../a", "a/b", "bad.tmp", "silero", "moonshine-tiny-en"] {
+            catalog.models[0].id = id.clone()
+            assert try { let _ = parse_catalog(std.json.encode(catalog))?; false } catch { StoreError.Invalid => true, _ => ? }
+        }
+        catalog.models[0].id = "valid"
+        catalog.schema_version = 2
+        assert try { let _ = parse_catalog(std.json.encode(catalog))?; false } catch { StoreError.Invalid => true, _ => ? }
+    }
+}
+
+test "inventory tracks progress selection residency and deletion" {
+    provide { std.sys.SystemFs } {
+        let inv = trusted()?
+        let id = "moonshine-tiny-en"
+        inv.update(id, .Downloading, 3)?
+        assert inv.rows()[2].progress == .Some(.{ received: 3, total: 29858559 })
+        assert !inv.can_delete(id)
+        inv.update(id, .Installed)?
+        inv.select(.Some(id.clone()))?
+        assert inv.active() == .Some(id.clone()) && !inv.can_delete(id)
+        let model = inv.load("dir", id)?
+        assert model.backend is .Moonshine
+        inv.select(.None)?
+        assert !inv.can_delete(id)
+        inv.unload()
+        inv.forget(id)?
+        assert inv.rows()[2].state is .Absent
+    }
+}
+
+priv fn pair() -> Inventory fails { StoreError } {
+    let models: Vec<Model> = []
+    for id in ["whisper-first", "whisper-second"] {
+        models.push(Model { id: id.clone(), backend: "whisper", languages: "en", license: "MIT", name: id.clone(),
+            files: ["one.bin"], archive_root: "", installed_bytes: 3, download: Download {
+                url: "https://host/${id}", format: "bin", bytes: 3, sha256: SHA_ABC } })
+    }
+    inventory(std.json.encode(Catalog { schema_version: 1, models }), r#"{"schema_version":1,"archives":[]}"#, true)?
+}
+
+test "a damaged model does not hide later models and downloads again" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
+        for damage in ["short", "missing", "renamed", "extra", "link"] {
+            let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "damaged")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let root = tmp.path()
+            let base = "${root}/whisper-first"
+            let healthy = "${root}/whisper-second"
+            std.sys.Fs.create_dir(healthy)?
+            std.sys.write_text("${healthy}/one.bin", "abc")?
+            if damage == "link" {
+                std.sys.Fs.symlink(healthy, base)?
+            } else {
+                std.sys.Fs.create_dir(base)?
+                if damage != "missing" {
+                    std.sys.write_text("${base}/${if damage == "renamed" { "two.bin" } else { "one.bin" }}",
+                        if damage == "short" { "ab" } else { "abc" })?
+                }
+                if damage == "extra" { std.sys.write_text("${base}/two.bin", "abc")? }
+            }
+            let inv = pair()?
+            inv.recover(root)?
+            assert inv.rows()[0].state is .Absent && inv.rows()[1].state is .Installed
+            assert !std.sys.Fs.exists(base)? && !std.sys.Fs.exists("${base}.deleted")?
+            assert std.sys.Fs.read_text("${healthy}/one.bin")? == "abc"
+
+            let t = inv.prepare("whisper-first")?
+            defer Transfer.close(move t)
+            std.sys.write_text("${base}.part", "abc")?
+            t.run(root)?
+            assert t.progress().state is .Installed
+            inv.recover(root)?
+            assert inv.rows()[0].state is .Installed && inv.rows()[1].state is .Installed
+        }
+    }
+}
+
+test "an unusable partial is dropped without hiding later models" {
+    provide { std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "unusable")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let part = "${root}/whisper-first.part"
+        std.sys.Fs.create_dir("${root}/whisper-second")?
+        std.sys.write_text("${root}/whisper-second/one.bin", "abc")?
+        std.sys.write_text("${root}/keep", "ab")?
+        for kind in ["oversize", "link"] {
+            if kind == "link" { std.sys.Fs.symlink("${root}/keep", part)? } else { std.sys.write_text(part, "too long")? }
+            let inv = pair()?
+            inv.recover(root)?
+            assert inv.rows()[0].state is .Absent && inv.rows()[1].state is .Installed
+            assert !std.sys.Fs.exists(part)? && std.sys.Fs.read_text("${root}/keep")? == "ab"
+        }
+    }
+}
+
+test "a disk refusal is reported after the other models are checked" {
+    provide { std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "refused")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        // A folder in place of the lock file makes the lock fail, even for root.
+        std.sys.Fs.create_dir("${root}/.whisper-first.lock")?
+        std.sys.Fs.create_dir("${root}/whisper-second")?
+        std.sys.write_text("${root}/whisper-second/one.bin", "abc")?
+        let inv = pair()?
+        assert try { inv.recover(root)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert inv.rows()[1].state is .Installed
+    }
+}

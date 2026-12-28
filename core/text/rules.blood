@@ -1,4 +1,4 @@
-/// Replacement rules and tidying. F2 prepares the signatures, C3 implements them.
+/// Dictionary replacements and optional transcript cleanup.
 namespace vox.text
 
 pub struct Rule {
@@ -8,8 +8,77 @@ pub struct Rule {
 }
 
 pub fn apply(text: str, rules: Vec<Rule>) -> str {
-    let _ = rules
-    text.clone()
+    let sources: Vec<(u64, u64)> = []
+    for i in 0..rules.len() {
+        if rules[i].enabled && !rules[i].from.is_empty() {
+            sources.push((i, rules[i].from.char_count()))
+        }
+    }
+    if sources.is_empty() { return text.clone() }
+
+    // Scalar positions map to UTF-8 boundaries even when folding changes byte length.
+    let offsets: Vec<u64> = []
+    let word: Vec<bool> = []
+    for pair in text.char_indices() {
+        let (offset, c) = pair
+        offsets.push(offset)
+        word.push(c == '_' || std.text.is_alphanumeric(c))
+    }
+    offsets.push(text.len())
+    word.push(false)
+
+    let out = std.text.with_capacity(text.len())
+    let start: u64 = 0
+    let copied: u64 = 0
+    while start < word.len() - 1 {
+        if start > 0 && word[start - 1] {
+            start += 1
+            continue
+        }
+        let best_end = start
+        let best_rule: u64 = 0
+        for source in sources {
+            let (index, count) = source
+            let end = start + count
+            if end <= best_end || end >= word.len() || word[end] { continue }
+            let candidate: view str = text[offsets[start]..offsets[end]]
+            if std.text.eq_fold(candidate, rules[index].from) {
+                best_end = end
+                best_rule = index
+            }
+        }
+        if best_end == start {
+            start += 1
+            continue
+        }
+        out.push(text[copied..offsets[start]])
+        out.push(rules[best_rule].to)
+        start = best_end
+        copied = offsets[start]
+    }
+    out.push(text[copied..])
+    out
 }
 
-pub fn tidy(text: str) -> str { text.clone() }
+pub fn tidy(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let pending_space = false
+    let capitalize = true
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            pending_space = !out.is_empty()
+            continue
+        }
+        if pending_space {
+            out.push(" ")
+            pending_space = false
+        }
+        if capitalize && std.text.is_alphabetic(c) {
+            out.push_char(std.text.upper_char(c))
+            capitalize = false
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}

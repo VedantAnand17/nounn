@@ -1,2 +1,108 @@
-/// The pinned model catalog. F2 prepares the signatures, C5 implements them.
 namespace vox.models
+
+@derive(std.Json, Eq, Show) @std.Json(deny_unknown_fields)
+pub struct Download { pub url: str, pub bytes: u64, pub sha256: str, pub format: str }
+@derive(std.Json, Eq, Show) @std.Json(deny_unknown_fields)
+pub struct Model {
+    pub id: str
+    pub name: str
+    pub backend: str
+    pub license: str
+    pub languages: str
+    pub archive_root: str
+    pub files: Vec<str>
+    pub installed_bytes: u64
+    pub download: Download
+}
+@derive(std.Json, Eq, Show) @std.Json(deny_unknown_fields)
+pub struct Catalog { pub schema_version: u64, pub models: Vec<Model> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Policy {
+    id: str
+    archive_root: str
+    sha256: str
+    bytes: u64
+    installed_bytes: u64
+    max_entries: u64
+    max_expanded_bytes: u64
+    required_files: Map<str, u64>
+    skip_directories: Vec<str>
+    skip_files: Map<str, u64>
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Manifest { schema_version: u64, archives: Vec<Policy> }
+
+@derive(Copy, Eq, Show)
+pub enum StoreError { Invalid, Busy, Denied, BadHash, BadSize, Cancelled, Transfer, Extraction }
+
+priv fn basename(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 || !std.text.is_ascii_alnum(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 46 && b != 95 { return false }
+    }
+    !name.ends_with(".") && !name.contains("..")
+}
+
+priv fn backend(model: Model) -> vox.contracts.Backend fails { StoreError } {
+    match model.backend {
+        "parakeet" => .Parakeet
+        "moonshine" => .Moonshine
+        "whisper" => .Whisper
+        _ => fail .Invalid
+    }
+}
+
+pub fn parse_catalog(json: str) -> Catalog fails { StoreError } {
+    let catalog = std.json.decode<Catalog>(json) ?? fail .Invalid
+    if catalog.schema_version != 1 || catalog.models.is_empty() { fail .Invalid }
+    let ids: Vec<str> = []
+    for model in catalog.models {
+        let d = model.download
+        if !basename(model.id) || ids.contains(model.id) || model.id.starts_with("silero") ||
+           model.id.ends_with(".part") || model.id.ends_with(".tmp") || model.id.ends_with(".lock") ||
+           model.id.ends_with(".deleted") || !d.url.starts_with("https://") || d.bytes == 0 ||
+           d.sha256.len() != 64 || model.files.is_empty() || model.installed_bytes == 0 { fail .Invalid }
+        ids.push(model.id.clone())
+        for i in 0..64 { if !std.text.is_ascii_hexdigit(d.sha256.byte(i)) { fail .Invalid } }
+        let names: Vec<str> = []
+        for name in model.files {
+            if !basename(name) || names.contains(name) { fail .Invalid }
+            names.push(name.clone())
+        }
+        if backend(model)? is .Whisper {
+            if d.format != "bin" || !model.archive_root.is_empty() || model.files.len() != 1 ||
+               !model.files[0].ends_with(".bin") || model.installed_bytes != d.bytes { fail .Invalid }
+        } else {
+            if d.format != "tar.bz2" || !basename(model.archive_root) ||
+               (model.backend == "parakeet" && !names.contains("encoder.int8.weights")) { fail .Invalid }
+        }
+    }
+    catalog
+}
+
+priv fn archive_job(model: Model, manifest: Manifest) -> vox.contracts.ArchiveJob fails { StoreError } {
+    for p in manifest.archives {
+        if p.id != model.id { continue }
+        if p.bytes != model.download.bytes || p.sha256 != model.download.sha256 ||
+           p.archive_root != model.archive_root || p.installed_bytes != model.installed_bytes ||
+           p.required_files.len() != model.files.len() || p.max_expanded_bytes < p.installed_bytes ||
+           p.max_entries < model.files.len() { fail .Invalid }
+        let remaining = p.installed_bytes
+        let required: Vec<vox.contracts.ArchiveFile> = []
+        let skip: Vec<vox.contracts.ArchiveFile> = []
+        for name in model.files {
+            let bytes = p.required_files.get(name) ?? fail .Invalid
+            if bytes == 0 || bytes > remaining { fail .Invalid }
+            remaining -= bytes
+            required.push(.{ name: name.clone(), bytes })
+        }
+        if remaining != 0 { fail .Invalid }
+        for entry in p.skip_files.entries() { skip.push(.{ name: entry.0.clone(), bytes: entry.1 }) }
+        return .{ archive: "", dest: "", root: p.archive_root.clone(), required,
+            skip_directories: p.skip_directories.clone(), skip_files: skip,
+            max_entries: p.max_entries, max_expanded_bytes: p.max_expanded_bytes }
+    }
+    fail .Invalid
+}
