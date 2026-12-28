@@ -1,13 +1,139 @@
-/// The resident `vox` program on Linux. A1 wires the layers here.
+/// The resident `vox` program on Linux, and the commands that talk to it.
 namespace vox.app.linux
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { vox.mic.VxMic } {
-        if !vox.mic.abi_matches() {
-            std.sys.Stdio.eprintln("vox: voice_bridge ABI mismatch")
-            return 1
+const VERSION: str = "0.1.0"
+/// Name of the installed desktop file, by which the portal knows this app.
+const APP_ID: str = "vox"
+const DATABASE: str = "vox: cannot open the database"
+const USAGE: str = "usage: vox [--version | --toggle | --start | --stop | --cancel]\n\nWithout a flag, vox starts, or opens Settings if it is already running."
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        if std.sys.Env.arg(0) is .Some(flag) {
+            return if std.sys.Env.arg(1) is .Some(_) { complain(USAGE, 2) } else { command(flag) }
         }
-        std.sys.Stdio.eprintln("vox: stub, ABI ${vox.mic.ABI_VERSION} ok")
-        0
+        let .Some(places) = places() else { return complain("vox: HOME is not set", 1) }
+        let .Some(desk) = desktop() else { return complain("vox: no graphical session", 1) }
+        // Before any thread starts, because threads inherit the signal mask.
+        let opened = try { open_doors(places)? } catch {
+            std.sys.IoError { path, kind } => return complain("vox: $path: $kind", 1)
+        }
+        let .Some(doors) = move opened else { return report(tell(places.socket, .Open)) }
+        defer Doors.close(move doors)
+        try {
+            // C services can be provided nowhere but here.
+            provide {
+                vox.mic.VxMic, vox.mic.MiniaudioMic, vox.net.VxArchive, vox.net.CurlNet, vox.net.LibArchive
+                vox.linux.tray.VxTray, vox.linux.tray.DbusTray(desk.bus), vox.linux.tray.DbusNotify(desk.bus)
+                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper, NoSecrets
+            } {
+                if !vox.mic.abi_matches() { return complain("vox: voice_bridge ABI mismatch", 1) }
+                let .Some(shelf) = open_shelf(places) else { return 1 }
+                defer std.sync.Shared.release_mutex(move shelf)
+                if !hears_speech() { say("The speech detector is missing or damaged. Install vox again.") }
+                provide { AppStore(shelf), vox.asr_client.WorkerAsr(std.sys.command(places.program("vox-asr"))) } {
+                    let .Some(app) = App.new(desk, places.program("vox-ui")) else { return complain(DATABASE, 1) }
+                    defer App.close(move app)
+                    match desk.display {
+                        .X11 => {
+                            // Empty means `$DISPLAY`.
+                            provide { vox.linux.x11.VxX11, vox.linux.x11.X11Injector(""), vox.linux.x11.X11Hotkeys(""), X11Desk } {
+                                let _ = app.run(mut doors, shelf)
+                            }
+                        }
+                        .Wayland => {
+                            provide { vox.linux.inject.DesktopInjector, vox.linux.portal.VxPortal, vox.linux.evdev.VxEvdev } {
+                                loop {
+                                    let outcome = if app.listener is .Some(.Evdev) {
+                                        provide { vox.linux.evdev.EvdevHotkeys(vox.linux.evdev.INPUT_DIR), EvdevDesk(desk.name) } {
+                                            app.run(mut doors, shelf)
+                                        }
+                                    } else {
+                                        provide { vox.linux.portal.PortalHotkeys(desk.bus, APP_ID), PortalDesk(desk.name) } {
+                                            app.run(mut doors, shelf)
+                                        }
+                                    }
+                                    if outcome is .Quit { break }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            0
+        } catch {
+            std.sys.IoError { path, kind } => complain("vox: $path: $kind", 1)
+        }
     }
+}
+
+fn print(line: str) -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("$line\n")?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+fn complain(line: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    code
+}
+
+fn command(flag: str) -> u8 needs { Machine, std.sys.Env } {
+    let request: Request = match flag {
+        "--version" => return print("vox $VERSION")
+        "--help" => return print(USAGE)
+        "--toggle" => .Toggle
+        "--start" => .Start
+        "--stop" => .Stop
+        "--cancel" => .Cancel
+        _ => return complain(USAGE, 2)
+    }
+    let .Some(places) = places() else { return complain("vox: HOME is not set", 1) }
+    report(tell(places.socket, request))
+}
+
+fn report(answer: Answer) -> u8 needs { std.sys.Stdio } {
+    match answer {
+        .Done => 0
+        .NotRunning => complain("vox: not running", 1)
+        .Failed => complain("vox: the running vox did not answer", 1)
+    }
+}
+
+/// `.None` if another `vox` is running.
+fn open_doors(places: Places) -> Option<Doors> needs { Machine } fails { std.sys.IoError } {
+    places.prepare()?
+    let .Some(control) = Control.open(places.socket)? else { return .None }
+    errdefer Control.close(move control)
+    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
+    .Some(Doors { control: move control, signals: move signals })
+}
+
+/// The catalog, what is installed of it, and the settings. `.None` once it has said what is wrong.
+fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, std.sys.Env } {
+    let .Some(dir) = places.catalog() else {
+        std.sys.Stdio.eprintln("vox: models.json is not installed")
+        return .None
+    }
+    // An unreadable file is an empty one, which is damaged too.
+    let json = std.sys.Fs.read_text("$dir/models.json") ?? ""
+    let policy = std.sys.Fs.read_text("$dir/archive-policy.json") ?? ""
+    let inventory = vox.models.inventory(json, policy, V02) ?? {
+        std.sys.Stdio.eprintln("vox: the model catalog in $dir is damaged")
+        return .None
+    }
+    let root = "${places.data}/models"
+    inventory.recover(root) ?? std.sys.Stdio.eprintln("vox: could not check every model in $root")
+    let library = Library.open(move inventory, root, Records { path: "${places.data}/vox.db" }) ?? {
+        std.sys.Stdio.eprintln(DATABASE)
+        return .None
+    }
+    .Some(std.sync.Shared.new_mutex(move library))
+}
+
+/// `vox-asr` looks in these two places and in no other.
+fn hears_speech() -> bool needs { std.sys.Fs } {
+    for dir in ["/usr/share/vox", "fixtures"] {
+        vox.models.verify_silero(dir) ?? continue
+        return true
+    }
+    false
 }

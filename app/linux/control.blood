@@ -1,0 +1,126 @@
+/// `vox --toggle` and its siblings, over a per-user socket. Whoever holds its lock is the daemon.
+namespace vox.app.linux
+
+@derive(Copy, Eq, Show)
+enum Request { Start, Stop, Toggle, Cancel, Open }
+
+/// What another `vox` gets to hear.
+@derive(Copy, Eq, Show)
+enum Answer { Done, NotRunning, Failed }
+
+const CLIENTS: u64 = 8
+const LONGEST: u64 = 16
+const CLIENT_MS: u64 = 1_000
+const REPLY_NS: u64 = 2_000_000_000
+
+fn word(r: Request) -> str {
+    match r { .Start => "start", .Stop => "stop", .Toggle => "toggle", .Cancel => "cancel", .Open => "open" }
+}
+
+fn request_of(line: str) -> Option<Request> {
+    for r in [Request.Start, Request.Stop, Request.Toggle, Request.Cancel, Request.Open] {
+        if word(r) == line { return .Some(r) }
+    }
+    .None
+}
+
+struct Client { fd: std.os.Fd, since: u64, line: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+struct Control { path: str, lock: std.sys.Fs.Lock, listener: std.os.Fd, clients: Vec<Client> }
+
+/// `.None` if another `vox` is running.
+fn Control.open(path: str) -> Option<Control> needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let .Some(lock) = std.sys.Fs.try_lock_path(path)? else { return .None }
+    errdefer std.sys.Fs.Lock.release(move lock)
+    // Only a daemon that died can have left a socket behind.
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    let listener = std.sys.Unix.listen_with_mode(path, CLIENTS.to_i32(), 0o600)?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    .Some(Control { path: path.clone(), lock: move lock, listener: move listener, clients: Vec.new_linear<Client>() })
+}
+
+fn Control.close(move c: Control) needs { std.sys.Fs, std.sys.Net } {
+    let Control { path, lock, listener, clients } = move c
+    Vec.drain_with(move clients, { move client => hang_up(move client) })
+    std.sys.Net.close_quiet(move listener)
+    std.sys.Fs.remove(path) ?? ()
+    std.sys.Fs.Lock.release(move lock)
+}
+
+fn hang_up(move client: Client) needs { std.sys.Net } {
+    let Client { fd, .. } = move client
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn Control.fds(c: Control) -> Vec<i32> {
+    let fds: Vec<i32> = [c.listener.borrow().raw_fd()]
+    for client in c.clients { fds.push(client.fd.borrow().raw_fd()) }
+    fds
+}
+
+/// A client is still talking, and may have to be cut off.
+fn Control.waiting(c: Control) -> bool { !c.clients.is_empty() }
+
+/// Everything asked for since the last call. Never waits.
+fn Control.receive(mut c: Control, now: u64) -> Vec<Request> needs { std.sys.Unix, std.sys.Net } {
+    while c.clients.len() < CLIENTS {
+        let fd = try { std.sys.Unix.accept(c.listener)? } catch { std.sys.IoError { .. } => break }
+        std.sys.Net.set_nonblocking(fd, true) ?? ()
+        c.clients.push_linear(Client { fd: move fd, since: now })
+    }
+    let got: Vec<Request> = []
+    for i in 0..c.clients.len() {
+        let .Some(client) = c.clients.try_remove(0) else { break }
+        match client.listen(now) {
+            .None => c.clients.push_linear(move client)
+            .Some(line) => {
+                let request = request_of(line)
+                std.sys.Net.send(client.fd, if request is .Some(_) { "ok\n" } else { "unknown\n" }) ?? ()
+                hang_up(move client)
+                if request is .Some(r) { got.push(r) }
+            }
+        }
+    }
+    got
+}
+
+/// The finished line, `.None` while more may come. A client that never finishes sends an empty one.
+fn Client.listen(mut client: Client, now: u64) -> Option<str> needs { std.sys.Net } {
+    let n = try { std.sys.Net.recv_upto(client.fd, mut client.line, LONGEST)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => {
+            return if now >= client.since + CLIENT_MS { .Some("") } else { .None }
+        }
+        std.sys.IoError { .. } => 0u64
+    }
+    let text = client.line.to_str() ?? ""
+    if text.ends_with("\n") { return .Some(text.trim()) }
+    if n == 0 || client.line.len() >= LONGEST { .Some("") } else { .None }
+}
+
+/// Passes one request to the running `vox`.
+fn tell(path: str, r: Request) -> Answer needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return .NotRunning }
+    defer std.sys.Net.close_quiet(move fd)
+    try {
+        std.sys.Net.send(fd, "${word(r)}\n")?
+        wait([fd.borrow().raw_fd()], .Some(REPLY_NS))?
+        std.sys.Net.set_nonblocking(fd, true)?
+        let reply = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(fd, mut reply, LONGEST)?
+        if (reply.to_str() ?? "") == "ok\n" { .Done } else { .Failed }
+    } catch { std.sys.IoError { .. } => .Failed }
+}
+
+/// Sleeps until one of `fds` is readable. A new queue each time, because services close and reopen
+/// their descriptors, and the kernel then forgets them without saying so.
+fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut p) ?? ()
+    for fd in fds {
+        // One that just closed has nothing to say. The next turn asks its service again.
+        std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) ?? ()
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut p, mut events, timeout_ns)?
+}

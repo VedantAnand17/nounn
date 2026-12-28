@@ -1,0 +1,145 @@
+/// The link to the `vox-ui` child, against a small program that keeps what it hears.
+namespace vox.app.linux
+
+/// Copies stdin to `<me>.got`, and `<me>.say` to stdout. Leaves when `<me>.die` appears.
+const PEER: str = r#"#!/usr/bin/env python3
+import os, select, sys
+me = sys.argv[0]
+got = open(me + ".got", "ab", buffering=0)
+while not os.path.exists(me + ".die"):
+    if select.select([0], [], [], .005)[0]:
+        part = os.read(0, 65536)
+        if not part:
+            break
+        got.write(part)
+    if os.path.exists(me + ".say"):
+        os.write(1, open(me + ".say", "rb").read())
+        os.remove(me + ".say")
+"#
+
+fn put_peer(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/vox-ui"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o700)?
+    std.sys.Fs.close_quiet(move fd)
+    std.sys.write_text(path, PEER)?
+    path
+}
+
+fn say_to_vox(program: str, requests: Vec<vox.contracts.UiRequest>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    for r in requests { vox.contracts.put_ui_request(mut out, r)? }
+    std.sys.Fs.write("$program.new", std.bytes.Bytes.into_vec(move out))?
+    std.sys.Fs.rename("$program.new", "$program.say")?
+}
+
+/// Everything the peers have heard so far.
+fn got(program: str) -> Vec<vox.contracts.UiMessage> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("$program.got") ?? return []
+    let messages: Vec<vox.contracts.UiMessage> = []
+    try {
+        while vox.contracts.take_frame(mut bytes)? is .Some(frame) { messages.push(vox.contracts.read_ui_message(frame)?) }
+        messages
+    } catch { std.Malformed { .. } => [] }
+}
+
+fn kind(m: vox.contracts.UiMessage) -> str {
+    match m { .Pill(_) => "pill", .OpenMain(_) => "open", .Snapshot(_) => "snapshot", .Reply(_) => "reply" }
+}
+
+fn kinds(program: str) -> Vec<str> needs { std.sys.Fs } { got(program).map({ m => kind(m) }) }
+
+/// Turns the link at a standing clock until `done`, or for two seconds.
+fn Ui.until(mut u: Ui, now: u64, done: (Ui, [vox.contracts.UiRequest]) -> bool)
+    -> Vec<vox.contracts.UiRequest> needs { std.sys.Process, std.sys.Clock, vox.asr_client.Reaper } fails { std.Malformed } {
+    let asked: Vec<vox.contracts.UiRequest> = []
+    for _ in 0..400 {
+        asked.append_move(u.turn(now))
+        if done(u, asked.view_of()) { return asked }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    fail std.Malformed { at: 0 }
+}
+
+test "a new window hears its tab, a snapshot, the answers and the newest pill, in that order" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        provide { vox.asr_client.BackgroundReaper } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let program = put_peer(tmp.path())?
+            let u = Ui.new(program)
+            defer Ui.close(move u)
+            u.show_window(.Models, 0)
+            assert u.alive() && u.fresh
+            assert u.show_pill(vox.contracts.Pill { session_id: 1, face: .Listening, level: 0.1 }, 0)
+            assert u.show_pill(vox.contracts.Pill { session_id: 1, face: .Listening, level: 0.9 }, 0)
+            u.reply(7, .None)
+            // Longer than any pipe, so it leaves in pieces.
+            u.snapshot = .Some(fit(wide(10, "y".repeat(30_000))).bytes)
+            let _ = u.until(0, { _, _ => got(program).len() == 4 })?
+            assert kinds(program) == ["open", "snapshot", "reply", "pill"]
+            assert got(program)[3] == .Pill(vox.contracts.Pill { session_id: 1, face: .Listening, level: 0.9 })
+            let copy = vox.contracts.Command { command_id: 1, action: .CopyHistory { id: 3 } }
+            let list = vox.contracts.Command { command_id: 2, action: .ListHistory { before: .None, limit: 5 } }
+            // A repeated ID is not carried out twice.
+            say_to_vox(program, [.Command(copy.clone()), .Command(copy.clone()), .Cancel { session_id: 1 }, .Command(list.clone())])?
+            let asked = u.until(0, { _, asked => asked.len() >= 3 })?
+            assert asked == [.Command(copy), .Cancel { session_id: 1 }, .Command(list)]
+        }
+    }
+}
+
+test "a window that crashes is not started again, and one that was leaving is" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        provide { vox.asr_client.BackgroundReaper } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let program = put_peer(tmp.path())?
+            let u = Ui.new(program)
+            defer Ui.close(move u)
+            u.show_window(.Settings, 0)
+            let _ = u.until(0, { _, _ => got(program).len() == 1 })?
+            std.sys.write_text("$program.die", "")?
+            let _ = u.until(500, { u, _ => !u.alive() })?
+            assert u.refused
+            u.refused = false
+            // The same end after the grace period, with a message that may have been lost.
+            std.sys.Fs.remove("$program.die")?
+            u.show_window(.History, 1_000)
+            let _ = u.until(1_000, { _, _ => got(program).len() == 2 })?
+            u.show_window(.Models, 1_000 + UI_GRACE_MS)
+            let _ = u.until(1_000 + UI_GRACE_MS, { _, _ => got(program).len() == 3 })?
+            u.fresh = false
+            std.sys.write_text("$program.die", "")?
+            let _ = u.until(1_100 + UI_GRACE_MS, { u, _ => u.fresh })?
+            std.sys.Fs.remove("$program.die")?
+            assert u.alive() && !u.refused && u.window is .Some(w) && w.since == 1_100 + UI_GRACE_MS
+        }
+    }
+}
+
+test "a pill tries to start vox-ui once per session, and a babbling child is dropped" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        provide { vox.asr_client.BackgroundReaper } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let program = "${tmp.path()}/vox-ui"
+            let u = Ui.new(program)
+            defer Ui.close(move u)
+            let pill = vox.contracts.Pill { session_id: 1, face: .Listening, level: 0.0 }
+            assert !u.show_pill(pill, 0)
+            let _ = put_peer(tmp.path())?
+            assert !u.show_pill(pill, 1)
+            pill.session_id = 2
+            pill.face = .Hidden
+            assert !u.show_pill(pill, 2)
+            pill.face = .Working
+            assert u.show_pill(pill, 3)
+            let _ = u.until(3, { _, _ => got(program).len() == 1 })?
+            std.sys.write_text("$program.say", "this is not a frame")?
+            assert u.until(4, { u, _ => !u.alive() })?.is_empty()
+            assert !u.show_pill(pill, 5)
+            u.show_window(.Settings, 6)
+            assert u.alive()
+        }
+    }
+}

@@ -1,0 +1,88 @@
+/// Downloads and deletions, one at a time on their own thread. The main loop only looks.
+namespace vox.app.linux
+
+struct Install {
+    transfer: std.sync.Shared<vox.models.Transfer>
+    relay: std.sync.Shared<std.sync.Mutex<Relay>>
+    root: str
+}
+
+struct Removal { inventory: vox.models.Inventory, root: str, id: str }
+
+struct Download { transfer: std.sync.Shared<vox.models.Transfer>, relay: std.sync.Shared<std.sync.Mutex<Relay>> }
+
+/// `download` is `.None` for a deletion. The thread returns what went wrong, or nothing.
+struct Work { id: str, download: Option<Download>, thread: std.sys.Thread<str> }
+
+fn install(move job: Install) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let Install { transfer, relay, root } = move job
+    defer std.sync.Shared.release_with(move transfer, vox.models.Transfer.close)
+    defer std.sync.Shared.release_mutex(move relay)
+    provide { RelayNet(relay), RelayArchive(relay) } {
+        transfer.with { t => try { t.run(root)?; "" } catch {
+            std.sys.IoError { path, kind } => "$path: $kind"
+            e => "$e"
+        } }
+    }
+}
+
+fn erase(move job: Removal) -> str needs { std.sys.Fs } {
+    let Removal { inventory, root, id } = move job
+    try { inventory.delete(root, id)?; "" } catch {
+        std.sys.IoError { path, kind } => "$path: $kind"
+        e => "$e"
+    }
+}
+
+fn Work.install(id: str, root: str, move t: vox.models.Transfer) -> Option<Work>
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Clock } {
+    let d = Download { transfer: std.sync.Shared.new(move t), relay: std.sync.Shared.new_mutex(Relay {}) }
+    let job = Install { transfer: d.transfer.share(), relay: d.relay.share(), root: root.clone() }
+    match std.sys.Thread.spawn(move job, std.sys.Thread.Options {}, install) {
+        .Ok(thread) => .Some(Work { id: id.clone(), download: .Some(move d), thread: move thread })
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move e
+            let Install { transfer, relay, root: _ } = move arg
+            Download.close(Download { transfer: move transfer, relay: move relay })
+            Download.close(move d)
+            .None
+        }
+    }
+}
+
+fn Download.close(move d: Download) {
+    let Download { transfer, relay } = move d
+    std.sync.Shared.release_with(move transfer, vox.models.Transfer.close)
+    std.sync.Shared.release_mutex(move relay)
+}
+
+/// Works on a copy of the inventory. The owner calls `forget` once this has succeeded.
+fn Work.erase(id: str, root: str, inventory: vox.models.Inventory) -> Option<Work> needs { std.sys.Threads, std.sys.Fs } {
+    let job = Removal { inventory: inventory.clone(), root: root.clone(), id: id.clone() }
+    match std.sys.Thread.spawn(move job, std.sys.Thread.Options {}, erase) {
+        .Ok(thread) => .Some(Work { id: id.clone(), download: .None, thread: move thread })
+        .Err(_) => .None
+    }
+}
+
+/// Call it on every tick. True once the thread is through and `join` will not wait.
+fn Work.turn(w: Work) -> bool needs { vox.contracts.Net, vox.contracts.Archive } {
+    let done = w.thread.is_finished()
+    // After the look, so that the last orders of a finished thread are carried out as well.
+    if w.download is .Some(d) { d.relay.with_mutex { mut r => r.serve() } }
+    done
+}
+
+fn Work.cancel(w: Work) { if w.download is .Some(d) { d.transfer.with { t => t.cancel() } } }
+
+/// The model row of a download as it is now.
+fn Work.progress(w: Work) -> Option<vox.contracts.ModelState> {
+    if w.download is .Some(d) { .Some(d.transfer.with { t => t.progress() }) } else { .None }
+}
+
+fn Work.join(move w: Work) -> str {
+    let Work { download, thread, .. } = move w
+    let wrong = std.sys.Thread.join(move thread)
+    if move download is .Some(d) { Download.close(move d) }
+    wrong
+}

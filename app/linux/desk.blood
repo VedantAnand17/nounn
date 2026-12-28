@@ -1,0 +1,80 @@
+/// What each desktop backend offers beyond the frozen contracts, under one name.
+namespace vox.app.linux
+
+/// Which package listens for the shortcut.
+@derive(Copy, Eq, Show)
+enum Listener { X11, Portal, Evdev }
+
+@derive(Copy, Eq, Show)
+enum KeyState { Waiting, Ready, Denied, Unavailable }
+
+service Desk {
+    /// Settings that the next delivery uses.
+    fn configure(paste: vox.contracts.PasteChord)
+    /// The clipboard of X11, which this process has to serve.
+    fn clipboard_fd() -> Option<i32>
+    /// How the last accepted `bind` turned out.
+    fn keys() -> KeyState
+}
+
+layer X11Desk: Desk needs { vox.linux.x11.X11Clipboard } {
+    fn configure(paste: vox.contracts.PasteChord) {
+        vox.linux.x11.X11Clipboard.configure(vox.linux.x11.Options { paste })
+    }
+    fn clipboard_fd() -> Option<i32> { vox.linux.x11.X11Clipboard.wake_fd() }
+    fn keys() -> KeyState { .Ready }
+}
+
+fn wayland_options(name: str, paste: vox.contracts.PasteChord) -> vox.linux.inject.Options {
+    // No restore: that needs a delay measured on real apps. No focus: Wayland does not tell it.
+    vox.linux.inject.Options { wlroots: vox.linux.inject.is_wlroots(name), paste }
+}
+
+/// `name` is `XDG_CURRENT_DESKTOP`, here and below.
+layer PortalDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.linux.portal.PortalStatus } {
+    fn configure(paste: vox.contracts.PasteChord) {
+        vox.linux.inject.InjectorOptions.configure(wayland_options(name, paste))
+    }
+    fn clipboard_fd() -> Option<i32> { .None }
+    fn keys() -> KeyState {
+        match vox.linux.portal.PortalStatus.status() {
+            .Unbound | .Connecting | .Asking => .Waiting
+            .Ready => .Ready
+            .Denied => .Denied
+            .Unavailable => .Unavailable
+        }
+    }
+}
+
+layer EvdevDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions } {
+    fn configure(paste: vox.contracts.PasteChord) {
+        vox.linux.inject.InjectorOptions.configure(wayland_options(name, paste))
+    }
+    fn clipboard_fd() -> Option<i32> { .None }
+    fn keys() -> KeyState { .Ready }
+}
+
+/// Wayland leaves keys to the portal. A key it cannot take, such as a bare Right Alt, is the only
+/// thing that makes `vox` read `/dev/input`, so choosing one is the opt-in. `.None` fits neither.
+fn listener(display: Display, chord: str) -> Option<Listener> {
+    if display is .X11 { return .Some(.X11) }
+    if vox.linux.portal.trigger_of(chord) is .Some(_) { return .Some(.Portal) }
+    if vox.linux.evdev.key_code(chord) is .Some(_) { .Some(.Evdev) } else { .None }
+}
+
+/// True if this user may open at least one input device. Reads nothing from it.
+fn may_read_keys(dir: str) -> bool needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if !entry.name.starts_with("event") { continue }
+        let fd = std.sys.Fs.open("$dir/${entry.name}", .ReadNonBlock) ?? continue
+        std.sys.Fs.close_quiet(move fd)
+        return true
+    }
+    false
+}
+
+/// The API key store of V0.2. Polish stays off without it.
+layer NoSecrets: vox.contracts.Secrets {
+    fn get(_name: str) -> Option<str> fails { vox.contracts.HostError } { fail .Unsupported }
+    fn set(_name: str, _value: str) fails { vox.contracts.HostError } { fail .Unsupported }
+}

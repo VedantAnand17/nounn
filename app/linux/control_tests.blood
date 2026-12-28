@@ -1,0 +1,179 @@
+/// The command socket, and where `vox` looks for its files.
+namespace vox.app.linux
+
+/// Files of one test. Inside the package, so that a crash leaves nothing elsewhere.
+fn scratch() -> std.r#test.TempDir needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.new_in(std.sys.Fs.resolve("app/linux")?, "vox-app")?
+}
+
+fn send(path: str, text: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, text)?
+    move fd
+}
+
+fn heard(move fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(fd, mut bytes, 64)?
+    bytes.to_str() ?? "<not UTF-8>"
+}
+
+test "the socket is private, passes every request and allows one vox" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/vox.sock"
+        assert tell(path, .Toggle) is .NotRunning
+        // A daemon that was killed leaves its socket behind.
+        std.sys.write_text(path, "")?
+        let .Some(c) = Control.open(path)? else { assert false; return }
+        defer Control.close(move c)
+        assert std.sys.Fs.lstat(path)?.mode & 0o777 == 0o600
+        let second = Control.open(path)?
+        assert second is .None
+        if move second is .Some(other) { Control.close(move other) }
+        for r in [Request.Start, Request.Stop, Request.Toggle, Request.Cancel, Request.Open] {
+            let fd = send(path, "${word(r)}\n")?
+            let got = c.receive(0)
+            assert got == [r]
+            assert heard(move fd)? == "ok\n"
+        }
+        assert c.receive(0).is_empty() && !c.waiting()
+    }
+}
+
+/// A daemon that gives each client the next answer.
+const DAEMON: str = r#"
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen()
+print("ready", flush=True)
+for answer in (b"ok\n", b"unknown\n", b""):
+    c = s.accept()[0]
+    assert c.recv(16) == b"toggle\n"
+    c.sendall(answer)
+    c.close()
+"#
+
+test "tell waits for the answer" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/vox.sock"
+        let cmd = std.sys.command("python3")
+        cmd.args = ["-c", DAEMON, path.clone()]
+        let daemon = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        defer std.sys.IoChild.abort(move daemon)
+        let ready = std.bytes.Bytes.new()
+        assert daemon.read_stdout_within(mut ready, 5_000_000_000)? > 0
+        assert tell(path, .Toggle) is .Done && tell(path, .Toggle) is .Failed && tell(path, .Toggle) is .Failed
+    }
+}
+
+test "a client that dawdles, babbles or leaves is hung up on" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/vox.sock"
+        let .Some(c) = Control.open(path)? else { assert false; return }
+        defer Control.close(move c)
+        let slow = send(path, "tog")?
+        assert c.receive(1_000).is_empty() && c.waiting() && c.fds().len() == 2
+        assert c.receive(1_000 + CLIENT_MS - 1).is_empty() && c.waiting()
+        assert c.receive(1_000 + CLIENT_MS).is_empty() && !c.waiting()
+        assert heard(move slow)? == "unknown\n"
+        for text in ["reboot\n", "togglestartstopcancel", "Toggle\n"] {
+            let fd = send(path, text)?
+            assert c.receive(0).is_empty() && !c.waiting()
+            assert heard(move fd)? == "unknown\n"
+        }
+        let gone = send(path, "")?
+        std.sys.Net.close_quiet(move gone)
+        assert c.receive(0).is_empty() && !c.waiting()
+        // The queue is full, and still the ninth gets its turn.
+        let fds = Vec.new_linear<std.os.Fd>()
+        defer Vec.drain_with(move fds, { move fd => std.sys.Net.close_quiet(move fd) })
+        for _ in 0..CLIENTS { fds.push_linear(send(path, "s")?) }
+        assert c.receive(0).is_empty()
+        fds.push_linear(send(path, "stop\n")?)
+        assert c.receive(CLIENT_MS).is_empty()
+        assert c.receive(CLIENT_MS) == [Request.Stop]
+    }
+}
+
+test "folders follow the XDG variables, and relative ones are ignored" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            assert places() is .None && desktop() is .None
+            std.sim.EnvCtrl.set("HOME", "/home/me")
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", "data")
+            let .Some(p) = places() else { assert false; return }
+            assert p.data == "/home/me/.local/share/vox" && p.socket == "/home/me/.local/share/vox/vox.sock"
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", "/data")
+            std.sim.EnvCtrl.set("XDG_RUNTIME_DIR", "/run/me")
+            let .Some(q) = places() else { assert false; return }
+            assert q.data == "/data/vox" && q.socket == "/run/me/vox.sock"
+            std.sim.EnvCtrl.set("DISPLAY", ":7")
+            let .Some(x) = desktop() else { assert false; return }
+            assert x.display is .X11 && x.bus == "unix:path=/run/me/bus" && x.floats_pills()
+            std.sim.EnvCtrl.set("WAYLAND_DISPLAY", "wayland-0")
+            std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+            std.sim.EnvCtrl.set("DBUS_SESSION_BUS_ADDRESS", "unix:path=/x")
+            let .Some(w) = desktop() else { assert false; return }
+            assert w.display is .Wayland && w.bus == "unix:path=/x" && !w.floats_pills()
+            assert Desktop { display: .X11, name: "GNOME", bus: "" }.floats_pills()
+            assert Desktop { display: .Wayland, name: "KDE", bus: "" }.floats_pills()
+        }
+    }
+}
+
+fn put_catalog(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/models.json", "{}")?
+    std.sys.write_text("$dir/archive-policy.json", "{}")?
+}
+
+test "an installed catalog wins over the working folder, and the data folder is private" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let root = tmp.path()
+            let p = Places { programs: "$root/usr/bin", data: "$root/share/vox", socket: "" }
+            std.sys.Fs.make_dir_all(p.programs)?
+            // Not beside the program: whatever this machine offers, which in a checkout is the source.
+            assert p.catalog() is .Some(_)
+            put_catalog("$root/usr/share/vox")?
+            assert p.catalog() == .Some("$root/usr/bin/../share/vox")
+            put_catalog("$root/mine")?
+            std.sim.EnvCtrl.set("VOX_DATA_DIR", "$root/mine")
+            assert p.catalog() == .Some("$root/mine")
+            std.sys.Fs.remove("$root/mine/archive-policy.json")?
+            assert p.catalog() == .Some("$root/usr/bin/../share/vox")
+            assert p.program("vox-ui") == "vox-ui"
+            std.sys.write_text("$root/usr/bin/vox-ui", "")?
+            assert p.program("vox-ui") == "$root/usr/bin/vox-ui"
+            p.prepare()?
+            p.prepare()?
+            assert std.sys.Fs.lstat(p.data)?.mode & 0o777 == 0o700
+        }
+    }
+}
+
+test "only a key the portal cannot take leads to the evdev reader" {
+    assert listener(.X11, "Alt_R") == .Some(.X11) && listener(.Wayland, "F8") == .Some(.Portal)
+    assert listener(.Wayland, "Ctrl+Alt+D") == .Some(.Portal) && listener(.Wayland, "Alt_R") == .Some(.Evdev)
+    assert listener(.Wayland, "nonsense") is .None
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert !may_read_keys(tmp.path()) && !may_read_keys("/nonexistent")
+        std.sys.write_text("${tmp.path()}/mouse0", "")?
+        assert !may_read_keys(tmp.path())
+        std.sys.write_text("${tmp.path()}/event0", "")?
+        assert may_read_keys(tmp.path())
+    }
+}

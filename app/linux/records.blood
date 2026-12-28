@@ -1,0 +1,45 @@
+/// The database, open only while something uses it. That is a few times a minute at most, and an
+/// idle `vox` then keeps no page cache.
+namespace vox.app.linux
+
+struct Records { path: str }
+
+struct Shown { page: vox.store.Page, rules: Vec<vox.store.Rule> }
+
+const NO_DATABASE: vox.contracts.HostError = .Failed { code: -1 }
+
+fn Records.prepare(r: Records) needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { vox.store.migrate()? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.settings(r: Records) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { vox.store.get_setting(SETTINGS_KEY)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.save_settings(r: Records, json: str) needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { vox.store.set_setting(SETTINGS_KEY, json)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.show(r: Records, limit: u32, before: Option<vox.store.Cursor>) -> Shown
+    needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try {
+        provide { sql.sqlite.Open(r.path, .{}) } { Shown { page: vox.store.list_history(limit, before)?, rules: vox.store.list_rules()? } }
+    } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.add(r: Records, row: vox.store.NewHistory) needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { let _ = vox.store.add_history(row)? } } catch { _ => fail NO_DATABASE }
+}
+
+/// False if there is no such row, here and below.
+fn Records.delete_history(r: Records, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { vox.store.delete_history(id)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.delete_rule(r: Records, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { vox.store.delete_rule(id)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.save_rule(r: Records, rule: vox.store.Rule) needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { let _ = vox.store.save_rule(rule)? } } catch { _ => fail NO_DATABASE }
+}

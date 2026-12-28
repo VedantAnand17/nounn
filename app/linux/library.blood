@@ -1,0 +1,94 @@
+/// Settings, history, rules and the model inventory: what `vox.session` calls its store.
+namespace vox.app.linux
+
+/// Portable F-keys pass GNOME's portal, X11 and evdev alike.
+const FIRST_CHORD: str = "F8"
+const UNLOAD_MS: u64 = 60_000
+const PAGE: u32 = 50
+const SETTINGS_KEY: str = "settings"
+
+struct Library {
+    inventory: vox.models.Inventory
+    /// Folder of the installed models.
+    root: str
+    records: Records
+    settings: vox.contracts.Settings
+    devices: Vec<vox.contracts.Device> = []
+    permissions: Vec<vox.contracts.PermissionRow> = []
+    /// The history page on screen.
+    before: Option<vox.contracts.Cursor> = .None
+    limit: u32 = PAGE
+    revision: u64 = 0
+}
+
+fn first_settings() -> vox.contracts.Settings {
+    vox.contracts.Settings { chord: FIRST_CHORD, mode: .Hold, device_id: "", unload_ms: .Some(UNLOAD_MS)
+        polish: false, paste: .CtrlV, active_model: .None }
+}
+
+/// Settings that no longer decode are replaced, not fatal. So is a model that has gone missing.
+fn Library.open(move inventory: vox.models.Inventory, root: str, move records: Records) -> Library
+    needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    records.prepare()?
+    let settings = first_settings()
+    if records.settings()? is .Some(text) {
+        settings = std.json.decode<vox.contracts.Settings>(text) ?? first_settings()
+    }
+    inventory.select(settings.active_model) ?? { settings.active_model = .None }
+    Library { inventory: move inventory, root: root.clone(), records: move records, settings }
+}
+
+/// Selects the model first, so that an uninstalled one changes nothing.
+fn Library.save(mut l: Library, next: vox.contracts.Settings) needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    let old = l.settings.active_model.clone()
+    l.inventory.select(next.active_model) ?? fail .PermissionDenied
+    try { l.records.save_settings(std.json.encode(next))? } catch {
+        e => {
+            l.inventory.select(old) ?? ()
+            fail e
+        }
+    }
+    l.settings = next.clone()
+}
+
+fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    let before: Option<vox.store.Cursor> = .None
+    if l.before is .Some(c) { before = .Some(vox.store.Cursor { at_ms: c.at_ms, id: c.id }) }
+    l.records.show(l.limit, before)?
+}
+
+fn Library.snapshot(mut l: Library) -> vox.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
+    let Shown { page, rules } = l.shown()?
+    l.revision += 1
+    let next: Option<vox.contracts.Cursor> = .None
+    if page.next is .Some(c) { next = .Some(vox.contracts.Cursor { at_ms: c.at_ms, id: c.id }) }
+    vox.contracts.Snapshot {
+        revision: l.revision, settings: l.settings.clone(), devices: l.devices.clone(), permissions: l.permissions.clone()
+        models: l.inventory.rows(), next
+        history: page.rows.map({ r => vox.contracts.HistoryRow { id: r.id, at_ms: r.at_ms, raw: r.raw.clone()
+            final: r.final.clone(), app: r.app.clone(), model: r.model.clone(), ms: r.ms } })
+        rules: rules.map({ r => vox.contracts.Rule { id: r.id, from_text: r.from_text.clone()
+            to_text: r.to_text.clone(), enabled: r.enabled } })
+    }
+}
+
+/// Never call these while holding the lock.
+layer AppStore(shelf: std.sync.Shared<std.sync.Mutex<Library>>): vox.session.Store needs { std.sys.Fs, std.sys.Clock } {
+    fn resolve(id: str) -> Option<vox.contracts.ModelRef> {
+        shelf.with_mutex { mut l =>
+            let model = l.inventory.load(l.root, id) ?? return .None
+            .Some(model)
+        }
+    }
+
+    fn record(raw: str, final: str, model: str, ms: u64) fails { vox.contracts.HostError } {
+        // No desktop tells an ordinary program which app has the focus.
+        let row = vox.store.NewHistory { at_ms: std.sys.Clock.wall().ns / 1_000_000, raw: raw.clone(), final: final.clone()
+            app: "", model: model.clone(), ms: ms.to_i64() }
+        shelf.with_mutex { mut l => l.records.add(row)? }
+    }
+
+    fn snapshot() -> vox.contracts.Snapshot fails { vox.contracts.HostError } {
+        shelf.with_mutex { mut l => l.snapshot()? }
+    }
+}

@@ -1,0 +1,81 @@
+/// Lets the installer thread use the network and the archive reader, which are C services and
+/// so belong to the main loop. The thread leaves orders, the loop carries them out.
+namespace vox.app.linux
+
+enum Order {
+    Download { url: str, part: str, bytes: u64 }
+    StopDownload
+    Extract { job: vox.contracts.ArchiveJob }
+    StopExtract
+}
+
+struct Relay {
+    orders: Vec<Order> = []
+    downloading: bool = false
+    extracting: bool = false
+    download: Option<vox.contracts.DownloadEnd> = .None
+    archive: Option<vox.contracts.ArchiveEnd> = .None
+}
+
+/// The thread's end. It never sees a refusal at once: that arrives as a failed result.
+layer RelayNet(relay: std.sync.Shared<std.sync.Mutex<Relay>>): vox.contracts.Net {
+    fn download(url: str, part: str, bytes: u64) fails { vox.contracts.HostError } {
+        relay.with_mutex { mut r => r.orders.push(.Download { url: url.clone(), part: part.clone(), bytes }) }
+    }
+    fn download_poll() -> Option<vox.contracts.DownloadEnd> fails { vox.contracts.HostError } {
+        relay.with_mutex { mut r => r.download.take() }
+    }
+    fn download_cancel() { relay.with_mutex { mut r => r.orders.push(.StopDownload) } }
+    fn post(_url: str, _key: str, _body: str, _timeout_ms: u64) fails { vox.contracts.HostError } { fail .Unsupported }
+    fn post_cancel() {}
+    fn post_poll() -> Option<vox.contracts.PostEnd> fails { vox.contracts.HostError } { .None }
+}
+
+layer RelayArchive(relay: std.sync.Shared<std.sync.Mutex<Relay>>): vox.contracts.Archive {
+    fn start(job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+        relay.with_mutex { mut r => r.orders.push(.Extract { job: job.clone() }) }
+    }
+    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } {
+        relay.with_mutex { mut r => r.archive.take() }
+    }
+    fn cancel() { relay.with_mutex { mut r => r.orders.push(.StopExtract) } }
+}
+
+/// The loop's end. Never waits.
+fn Relay.serve(mut r: Relay) needs { vox.contracts.Net, vox.contracts.Archive } {
+    for order in std.mem.replace(mut r.orders, []) {
+        match order {
+            .Download { url, part, bytes } => {
+                r.downloading = true
+                vox.contracts.Net.download(url, part, bytes) ?? { r.end_download(.Failed { code: -1 }) }
+            }
+            .StopDownload => {
+                r.downloading = false
+                vox.contracts.Net.download_cancel()
+            }
+            .Extract { job } => {
+                r.extracting = true
+                vox.contracts.Archive.start(job) ?? { r.end_extract(.Failed { code: -1 }) }
+            }
+            .StopExtract => if r.extracting { vox.contracts.Archive.cancel() }
+        }
+    }
+    if r.downloading {
+        let result = vox.contracts.Net.download_poll() ?? Option.Some(vox.contracts.DownloadEnd.Failed { code: -1 })
+        if result is .Some(end) { r.end_download(end) }
+    }
+    if r.extracting {
+        let result = vox.contracts.Archive.poll() ?? Option.Some(vox.contracts.ArchiveEnd.Failed { code: -1 })
+        if result is .Some(end) { r.end_extract(end) }
+    }
+}
+
+fn Relay.end_download(mut r: Relay, end: vox.contracts.DownloadEnd) {
+    r.downloading = false
+    r.download = .Some(end)
+}
+
+fn Relay.end_extract(mut r: Relay, end: vox.contracts.ArchiveEnd) {
+    r.extracting = false
+    r.archive = .Some(end)
+}
