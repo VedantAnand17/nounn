@@ -1,0 +1,39 @@
+namespace vox.asr
+
+test "failed Warm reports its session and permits another load without stdout logs" {
+    provide { VxAsr, std.sys.Stdio.Capture } {
+        let input = std.bytes.Bytes.new()
+        for session_id in 1u64..=2 {
+            let w = vox.contracts.Warm { session_id, backend: .Moonshine, dir: "/missing/model", threads: 4 }
+            vox.contracts.put_asr_command(mut input, .Warm(w))?
+        }
+        std.sys.Stdio.Capture.feed(input.view_of())
+        serve()?
+        let buf = std.sys.Stdio.Capture.stdout_bytes()
+        for session_id in 1u64..=2 {
+            let .Some(frame) = vox.contracts.take_frame(mut buf)? else { assert false; return }
+            assert vox.contracts.read_asr_event(frame)? == vox.contracts.AsrEvent.Failed { session_id, code: -2 }
+        }
+        assert buf.len() == 0
+    }
+}
+
+test "a truncated body or oversized header is rejected without any output" {
+    provide { VxAsr, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed([8, 0, 0, 0, 3, 1])
+        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        std.sys.Stdio.Capture.feed([1, 0, 16, 0, 2])
+        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+    }
+}
+
+test "empty recognizer output leaves a blank transcript and no extra separators" {
+    let u = Utterance.new()
+    append_text(mut u, "")?
+    assert u.text == ""
+    append_text(mut u, "  Hello  ")?
+    append_text(mut u, " ")?
+    append_text(mut u, "world")?
+    assert u.text == "Hello world"
+}

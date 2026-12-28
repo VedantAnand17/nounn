@@ -1,4 +1,4 @@
-/// Blood side of the mic half of `voice_bridge.h`. N1 replaces the capture stub.
+/// Native microphone capture and polling.
 namespace vox.mic
 
 pub const ABI_VERSION: u32 = 1
@@ -14,3 +14,80 @@ extern service VxMic {
 }
 
 pub fn abi_matches() -> bool needs { VxMic } { VxMic.abi_version() == ABI_VERSION }
+
+priv fn host_error(code: i32) -> vox.contracts.HostError {
+    match code {
+        -1 => .PermissionDenied
+        -2 => .Unsupported
+        -3 => .DeviceLost
+        _ => .Failed { code }
+    }
+}
+
+/// Owned capture stream. The only sink for a handle is close.
+pub linear struct NativeMic { priv handle: u64 }
+
+pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { vox.contracts.HostError } {
+    if !abi_matches() { fail .Unsupported }
+    let handle: u64 = 0
+    let rc = VxMic.open(device, mut handle)
+    if rc != 0 { fail host_error(rc) }
+    NativeMic { handle }
+}
+
+pub fn NativeMic.read(m: NativeMic, mut out: [f32]) -> u64 needs { VxMic } fails { vox.contracts.HostError } {
+    read_samples(m.handle, mut out)?
+}
+
+priv fn read_samples(handle: u64, mut out: [f32]) -> u64 needs { VxMic } fails { vox.contracts.HostError } {
+    let n = VxMic.read(handle, mut out)
+    if n < 0 { fail host_error(n.to_i32()) }
+    n.to_u64()
+}
+
+pub fn NativeMic.dropped(m: NativeMic) -> u64 needs { VxMic } {
+    VxMic.dropped(m.handle)
+}
+
+pub fn NativeMic.close(move m: NativeMic) needs { VxMic } {
+    let NativeMic { handle } = move m
+    VxMic.close(handle)
+}
+
+priv fn release_mic(move state: Mutex<Option<NativeMic>>) needs { VxMic } {
+    if Mutex.into_inner(move state) is .Some(m) { NativeMic.close(move m) }
+}
+
+pub layer MiniaudioMic: vox.contracts.Mic needs { VxMic } {
+    let state: Mutex<Option<NativeMic>> = Mutex.new(.None)
+    defer release_mic(move state)
+
+    fn start(device: str) fails { vox.contracts.HostError } {
+        state.with { mut slot =>
+            if slot.is_some() { fail vox.contracts.HostError.Failed { code: -5 } }
+            let m = NativeMic.open(device)?
+            let previous = std.mem.replace(mut slot, .Some(move m))
+            if move previous is .Some(old) { NativeMic.close(move old) }
+        }
+    }
+
+    fn read(mut out: [f32]) -> u64 fails { vox.contracts.HostError } {
+        // Mic is non-shareable. No other operation can close the stream during a read.
+        let handle = state.with { mut slot =>
+            if slot is .Some(m) { m.handle } else { fail vox.contracts.HostError.DeviceLost }
+        }
+        read_samples(handle, mut out)?
+    }
+
+    fn dropped() -> u64 {
+        state.with { mut slot =>
+            if slot is .Some(m) { m.dropped() } else { 0u64 }
+        }
+    }
+
+    fn stop() {
+        state.with { mut slot =>
+            if slot.take() is .Some(m) { NativeMic.close(move m) }
+        }
+    }
+}

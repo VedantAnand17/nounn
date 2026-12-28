@@ -1,5 +1,90 @@
-/// The `vox-asr` program. Stdout carries frames only, so the stub reports on stderr.
+/// The worker owns the blocking side of both pipes. Only encoded events go to stdout.
 namespace vox.asr
+
+fn send(e: vox.contracts.AsrEvent) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    vox.contracts.put_asr_event(mut out, e)?
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+fn receive(mut buf: Vec<u8>) -> Option<vox.contracts.AsrCommand> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    loop {
+        if vox.contracts.take_frame(mut buf)? is .Some(frame) {
+            return .Some(vox.contracts.read_asr_command(frame)?)
+        }
+        let chunk = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut chunk)? == 0 {
+            if buf.len() != 0 { fail std.Malformed { at: buf.len() } }
+            return .None
+        }
+        buf.push_bytes(chunk.view_of())
+    }
+}
+
+fn run_model(w: vox.contracts.Warm, mut buf: Vec<u8>) -> Option<vox.contracts.Warm>
+    needs { std.sys.Stdio, VxAsr } fails { std.sys.IoError, std.Malformed, NativeError } {
+    let r = Recognizer.open(w)?
+    defer Recognizer.close(move r)
+    let d = Detector.open()?
+    defer Detector.close(move d)
+    let current = w.session_id
+    let u = Utterance.new()
+    send(.Ready { session_id: current })?
+    while receive(mut buf)? is .Some(cmd) {
+        match cmd {
+            .Warm(next) => {
+                if next.backend != w.backend || next.dir != w.dir || next.threads != w.threads {
+                    return .Some(next.clone())
+                }
+                VxAsr.vad_reset(d.handle)
+                current = next.session_id
+                u = Utterance.new()
+                send(.Ready { session_id: current })?
+            }
+            .Pcm { session_id, samples } => {
+                if session_id != current { continue }
+                let was = u.speaking
+                try {
+                    accept(mut u, d, r, samples)?
+                    if u.speaking != was { send(.Speech { session_id, active: u.speaking })? }
+                } catch {
+                    NativeError { code } => { send(.Failed { session_id, code })?; current = 0 }
+                    _ => ?
+                }
+            }
+            .Finish { session_id } => {
+                if session_id != current { continue }
+                current = 0
+                try {
+                    finish(mut u, d, r)?
+                    send(.Text { session_id, text: u.text.clone() })?
+                } catch {
+                    NativeError { code } => send(.Failed { session_id, code })?
+                    _ => ?
+                }
+                u = Utterance.new()
+            }
+        }
+    }
+    .None
+}
+
+fn serve() needs { std.sys.Stdio, VxAsr } fails { std.sys.IoError, std.Malformed } {
+    let buf: Vec<u8> = []
+    while receive(mut buf)? is .Some(cmd) {
+        let .Warm(first) = cmd else { continue }
+        let w = first.clone()
+        loop {
+            try {
+                let .Some(next) = run_model(w, mut buf)? else { return }
+                w = move next
+            } catch {
+                NativeError { code } => { send(.Failed { session_id: w.session_id, code })?; break }
+                _ => ?
+            }
+        }
+    }
+}
 
 pub fn main() -> u8 needs { std.sys.Stdio } {
     provide { VxAsr } {
@@ -7,7 +92,9 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
             std.sys.Stdio.eprintln("vox-asr: voice_bridge ABI mismatch")
             return 1
         }
-        std.sys.Stdio.eprintln("vox-asr: stub, ABI ${ABI_VERSION} ok")
-        0
+        try { serve()?; 0 } catch {
+            std.Malformed { .. } => 1
+            std.sys.IoError { .. } => 1
+        }
     }
 }

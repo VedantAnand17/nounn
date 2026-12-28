@@ -1,0 +1,116 @@
+namespace vox.mic
+
+test "reads preserve order, respect capacity and drain once" {
+    provide { VxMic } {
+        let m = NativeMic.open("test")?
+        defer NativeMic.close(move m)
+        let out: Vec<f32> = Vec.filled(2, 0.0)
+        assert m.read(mut out)? == 0
+        assert VxMic.test_push(m.handle, [0.1, -0.2, 0.3]) == 3
+        assert m.read(mut out)? == 2
+        assert out[0] == 0.1 && out[1] == -0.2
+        assert m.read(mut out)? == 1
+        assert out[0] == 0.3 && out[1] == -0.2
+        assert m.read(mut out)? == 0
+        assert m.dropped() == 0
+    }
+}
+
+test "independent handles and empty reads leave queued samples intact" {
+    provide { VxMic } {
+        let a = NativeMic.open("test")?
+        defer NativeMic.close(move a)
+        let b = NativeMic.open("test")?
+        defer NativeMic.close(move b)
+        let empty: Vec<f32> = []
+        let out: Vec<f32> = Vec.filled(1, 0.0)
+        assert VxMic.test_push(a.handle, [0.25]) == 1
+        assert a.read(mut empty)? == 0
+        assert b.read(mut out)? == 0
+        assert a.read(mut out)? == 1 && out[0] == 0.25
+    }
+}
+
+test "overflow rejects the newest samples and counts every rejection" {
+    provide { VxMic } {
+        let m = NativeMic.open("test")?
+        defer NativeMic.close(move m)
+        let pcm: Vec<f32> = Vec.filled(140_000, 0.5)
+        pcm[0] = 0.25
+        pcm[131_071] = 0.75
+        assert VxMic.test_push(m.handle, pcm) == 131_072
+        assert m.dropped() == 8_928
+        assert VxMic.test_push(m.handle, [1.0, 1.0]) == 0
+        assert m.dropped() == 8_930
+        let out: Vec<f32> = Vec.filled(140_000, 0.0)
+        assert m.read(mut out)? == 131_072
+        assert out[0] == 0.25 && out[131_071] == 0.75
+        assert out[131_072] == 0.0
+        assert m.read(mut out)? == 0
+        assert m.dropped() == 8_930
+    }
+}
+
+test "both copies wrap across slot 131071 with an unread sample" {
+    provide { VxMic } {
+        let m = NativeMic.open("test")?
+        defer NativeMic.close(move m)
+        let pcm: Vec<f32> = Vec.filled(131_070, -1.0)
+        assert VxMic.test_push(m.handle, pcm) == 131_070
+        let drain: Vec<f32> = Vec.filled(131_069, 0.0)
+        assert m.read(mut drain)? == 131_069
+        assert VxMic.test_push(m.handle, [0.1, 0.2, 0.3, 0.4]) == 4
+        let out: Vec<f32> = Vec.filled(5, 0.0)
+        assert m.read(mut out)? == 5
+        assert out[0] == -1.0 && out[1] == 0.1 && out[2] == 0.2
+        assert out[3] == 0.3 && out[4] == 0.4
+        assert m.read(mut out)? == 0
+        assert m.dropped() == 0
+    }
+}
+
+test "the mic service handles open failure, duplicate start, stop and scope exit" {
+    provide { VxMic, MiniaudioMic } {
+        let out: Vec<f32> = Vec.filled(8, 0.0)
+        assert try { vox.contracts.Mic.start("invalid")?; false } catch {
+            vox.contracts.HostError.Unsupported => true, _ => ?
+        }
+        assert try { vox.contracts.Mic.start("00:ab")?; false } catch {
+            vox.contracts.HostError.DeviceLost => true, _ => ?
+        }
+        vox.contracts.Mic.start("test")?
+        assert try { vox.contracts.Mic.start("test")?; false } catch {
+            vox.contracts.HostError.Failed { code } => code == -5, _ => ?
+        }
+        assert vox.contracts.Mic.read(mut out)? == 0
+        assert vox.contracts.Mic.dropped() == 0
+        vox.contracts.Mic.stop()
+        vox.contracts.Mic.stop()
+        assert try { let _ = vox.contracts.Mic.read(mut out)?; false } catch {
+            vox.contracts.HostError.DeviceLost => true, _ => ?
+        }
+        vox.contracts.Mic.start("null")?
+        let timer = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move timer)
+        assert !timer.wait_timeout(100_000_000)
+        assert vox.contracts.Mic.read(mut out)? == out.len()
+        // Scope exit must also close a running stream without an explicit stop.
+    }
+}
+
+test "null capture delivers about 4000 mono frames in 250 ms and rejects injection" {
+    provide { VxMic } {
+        let out: Vec<f32> = Vec.filled(8_000, 1.0)
+        let m = NativeMic.open("null")?
+        defer NativeMic.close(move m)
+        assert VxMic.test_push(m.handle, [1.0]) == 0
+        let timer = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move timer)
+        assert !timer.wait_timeout(250_000_000)
+        let n = m.read(mut out)?
+        assert n >= 3_200 && n <= 4_800
+        for i in 0..n { assert out[i] == 0.0 }
+        assert out[n] == 1.0
+        assert m.dropped() == 0
+    }
+}

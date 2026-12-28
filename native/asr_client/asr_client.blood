@@ -1,11 +1,99 @@
-/// Spawns `vox-asr` and speaks its pipe protocol. N2 replaces the stub.
+/// Provide WorkerAsr(std.sys.command("vox-asr")) for the lifetime of the capture loop.
 namespace vox.asr_client
 
-pub layer WorkerAsr: vox.contracts.AsrLink {
-    fn warm(_session_id: u64, _model: vox.contracts.ModelRef) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn feed(_session_id: u64, _pcm: [f32]) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn finish(_session_id: u64) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn poll() -> Option<vox.contracts.AsrEvent> { .None }
-    fn kill() {}
+struct Client {
+    child: Option<std.sys.IoChild> = .None
+    session: Session
+}
+
+fn retire(mut c: Client) needs { Reaper } {
+    if c.child.take() is .Some(child) { Reaper.retire(move child, c.session.id == 0) }
+    c.session = idle()
+}
+
+/// Drop an idle worker that has exited, so the next session starts a fresh one.
+fn retire_dead(mut c: Client) needs { Reaper } {
+    let .Some(child) = c.child.take() else { return }
+    let exit = child.try_wait() ?? Option.Some(std.sys.Exit.Unknown)
+    if exit.is_some() {
+        Reaper.retire(move child, false)
+        return
+    }
+    if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { Reaper.retire(move old, false) }
+}
+
+fn close(move state: Mutex<Client>) needs { Reaper } {
+    let Client { child, session } = Mutex.into_inner(move state)
+    if move child is .Some(worker) { Reaper.retire(move worker, session.id == 0) }
+}
+
+fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, Reaper } {
+    let now = std.sys.Clock.now()
+    let elapsed = (now - c.session.since) / 1_000_000
+    let session_id = c.session.id
+    if session_id == 0 {
+        if c.child.is_some() && elapsed >= 60_000 { retire(mut c) }
+        return .None
+    }
+    if !c.session.ready && elapsed >= vox.contracts.LOAD_TIMEOUT_MS {
+        retire(mut c)
+        return .Some(.Failed { session_id, code: -5 })
+    }
+    let .Some(child) = c.child.take() else { return .None }
+    let event = try {
+        pump(mut c.session, mut child)?
+        receive(mut c.session, mut child)?
+    } catch {
+        std.sys.IoError { .. } => Option.Some(vox.contracts.AsrEvent.Exited)
+        std.Malformed { .. } => Option.Some(vox.contracts.AsrEvent.Failed { session_id, code: -4 })
+    }
+    if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { Reaper.retire(move old, false) }
+    if event is .Some(.Failed { .. }) | .Some(.Exited) {
+        retire(mut c)
+    } else if event is .Some(.Text { .. }) {
+        c.session = idle()
+        c.session.since = now
+    }
+    event
+}
+
+pub layer WorkerAsr(move command: std.sys.Command): vox.contracts.AsrLink needs { std.sys.Process, std.sys.Clock, Reaper } {
+    let state: Mutex<Client> = Mutex.new(Client { session: idle() })
+    defer close(move state)
+
+    fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
+        state.with { mut c =>
+            if c.session.id != 0 { retire(mut c) } else { retire_dead(mut c) }
+            let fresh = idle()
+            fresh.id = session_id
+            fresh.since = std.sys.Clock.now()
+            enqueue(mut fresh, .Warm(vox.contracts.Warm { session_id, backend: model.backend, dir: model.dir.clone(), threads: 4 }))?
+            if c.child.is_none() {
+                let child = try { std.sys.spawn_io(command, std.sys.SpawnOptions.piped())? } catch {
+                    std.sys.IoError { .. } => fail vox.contracts.HostError.DeviceLost
+                }
+                if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { Reaper.retire(move old, false) }
+            }
+            c.session = move fresh
+        }
+    }
+    fn feed(session_id: u64, pcm: [f32]) fails { vox.contracts.HostError } {
+        state.with { mut c =>
+            if session_id == 0 || c.session.id != session_id { return }
+            errdefer retire(mut c)
+            queue_pcm(mut c.session, pcm)?
+        }
+    }
+    fn finish(session_id: u64) fails { vox.contracts.HostError } {
+        state.with { mut c =>
+            if session_id == 0 || c.session.id != session_id || c.session.finishing { return }
+            enqueue(mut c.session, .Finish { session_id })?
+            c.session.finishing = true
+        }
+    }
+    fn poll() -> Option<vox.contracts.AsrEvent> {
+        state.with { mut c => tick(mut c) }
+    }
+    fn kill() { state.with { mut c => retire(mut c) } }
     fn wake_fd() -> Option<i32> { .None }
 }

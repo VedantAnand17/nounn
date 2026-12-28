@@ -1,0 +1,67 @@
+namespace vox.asr_client
+
+/// The app provides Threads.Live at its root. No worker can outlive this layer.
+pub service Reaper {
+    fn retire(move child: std.sys.IoChild, idle: bool)
+}
+
+struct Retired {
+    child: std.sys.IoChild
+    idle: bool
+}
+
+fn dispose(move item: Retired) needs { std.sys.Process } {
+    let Retired { child, idle } = move item
+    if idle {
+        child.close_stdin()
+        let _ = child.wait_within(1_000_000_000) ?? .None
+    }
+    std.sys.IoChild.abort(move child)
+}
+
+fn reap(move rx: std.sync.Receiver<Retired>) needs { std.sys.Process } {
+    defer std.sync.Receiver.release(move rx)
+    loop {
+        try { dispose(rx.recv()?) } catch { std.sync.ChannelClosed {} => return }
+    }
+}
+
+fn start_reaper(queue: std.sync.Channel<Retired>) -> std.sys.Thread<()>
+    needs { std.sys.Threads, std.sys.Process } fails { std.sys.IoError } {
+    let rx = queue.with_receiver { receiver => receiver.share() }
+    match std.sys.Thread.spawn(move rx, std.sys.Thread.Options {}, reap) {
+        .Ok(thread) => thread
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error } = move err
+            std.sync.Receiver.release(move arg)
+            fail error
+        }
+    }
+}
+
+fn drain(move queue: std.sync.Channel<Retired>) needs { std.sys.Process } {
+    std.sync.Channel.close_drain(move queue, dispose)
+}
+
+fn stop_reaper(queue: std.sync.Channel<Retired>, move thread: std.sys.Thread<()>) {
+    queue.close()
+    std.sys.Thread.join(move thread)
+}
+
+/// Start the reaper before accepting any work. Failure to create the thread
+/// prevents startup instead of making cancellation wait on the capture loop.
+pub layer BackgroundReaper: Reaper needs { std.sys.Process, std.sys.Threads } fails { std.sys.IoError } {
+    let queue: std.sync.Channel<Retired> = std.sync.Channel.unbounded()
+    defer drain(move queue)
+    let thread: std.sys.Thread<()> = start_reaper(queue)?
+    defer stop_reaper(queue, move thread)
+
+    fn retire(move child: std.sys.IoChild, idle: bool) {
+        // Unbounded, with a receiver that exits only after stop_reaper closes it.
+        match queue.try_send(Retired { child: move child, idle }) {
+            .Ok => {}
+            .Err(.Full(item)) => dispose(move item)
+            .Err(.Closed(item)) => dispose(move item)
+        }
+    }
+}

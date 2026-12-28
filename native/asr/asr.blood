@@ -1,4 +1,4 @@
-/// Blood side of the asr half of `voice_bridge.h`. N2 replaces the recognizer stub.
+/// Native bindings and owned model handles for the worker.
 namespace vox.asr
 
 pub const ABI_VERSION: u32 = 1
@@ -16,3 +16,50 @@ extern service VxAsr {
 }
 
 pub fn abi_matches() -> bool needs { VxAsr } { VxAsr.abi_version() == ABI_VERSION }
+
+@derive(Copy, Show) struct NativeError { code: i32 }
+
+linear struct Recognizer { handle: u64 }
+
+fn Recognizer.open(w: vox.contracts.Warm) -> Recognizer needs { VxAsr } fails { NativeError } {
+    let backend: i32 = match w.backend {
+        .Parakeet => 1
+        .Moonshine => 2
+        .Whisper => fail NativeError { code: -2 }
+    }
+    let handle: u64 = 0
+    let code = VxAsr.open(backend, w.dir, w.threads.to_i32(), mut handle)
+    if code != 0 { fail NativeError { code } }
+    Recognizer { handle }
+}
+
+fn Recognizer.close(move r: Recognizer) needs { VxAsr } {
+    let Recognizer { handle } = move r
+    VxAsr.close(handle)
+}
+
+fn Recognizer.decode(r: Recognizer, pcm: [f32], rate: i32) -> str needs { VxAsr } fails { NativeError } {
+    let code = VxAsr.decode(r.handle, pcm, rate, "", "")
+    if code != 0 { fail NativeError { code } }
+    let buf: Vec<u8> = []
+    let n = VxAsr.text(r.handle, mut buf)
+    if n < 0 || n.to_u64() > vox.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
+    buf = Vec.filled(n.to_u64(), 0)
+    if VxAsr.text(r.handle, mut buf) != n { fail NativeError { code: -7 } }
+    try { std.text.from_utf8(buf)? } catch { std.Malformed { .. } => fail NativeError { code: -7 } }
+}
+
+linear struct Detector { handle: u64 }
+
+fn Detector.open() -> Detector needs { VxAsr } fails { NativeError } {
+    let handle: u64 = 0
+    let code = VxAsr.vad_open("/usr/share/vox/silero_vad.onnx", mut handle)
+    if code == -2 { code = VxAsr.vad_open("fixtures/silero_vad.onnx", mut handle) }
+    if code != 0 { fail NativeError { code } }
+    Detector { handle }
+}
+
+fn Detector.close(move d: Detector) needs { VxAsr } {
+    let Detector { handle } = move d
+    VxAsr.vad_close(handle)
+}

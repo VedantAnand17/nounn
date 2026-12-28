@@ -1,0 +1,213 @@
+namespace vox.asr_client
+
+/// A deterministic reaper for tests. The client package cannot grant Scheduler.
+layer TestReaper: Reaper needs { std.sys.Process } {
+    fn retire(move child: std.sys.IoChild, idle: bool) { dispose(Retired { child: move child, idle }) }
+}
+
+/// The peer checks framing itself, including every sample on short writes.
+/// A one-page pipe forces the first PCM chunk to span multiple polls.
+fn peer() -> std.sys.Command {
+    let cmd = std.sys.command("python3")
+    cmd.args = ["-u", "-c", r#"
+import fcntl, json, os, select, struct, sys, time
+if hasattr(fcntl, 'F_SETPIPE_SZ'):
+    fcntl.fcntl(0, fcntl.F_SETPIPE_SZ, 4096)
+
+def read(n):
+    buf = bytearray()
+    while len(buf) < n:
+        part = os.read(0, n - len(buf))
+        if not part:
+            sys.exit()
+        buf.extend(part)
+    return buf
+
+def send(tag, sid, tail=b''):
+    os.write(1, struct.pack('<IBQ', 8 + len(tail), tag, sid) + tail)
+
+loads = 0
+while True:
+    n, tag = struct.unpack('<IB', read(5))
+    assert tag == 1
+    warm = json.loads(read(n))
+    sid, mode = warm['session_id'], warm['dir']
+    loads += 1
+    if mode == 'hang':
+        time.sleep(30)
+    if mode == 'exit':
+        sys.exit()
+    if mode == 'late':
+        send(16, sid - 1)
+        send(18, sid - 1, b'late')
+    if mode == 'fifo':
+        assert not select.select([0], [], [], .05)[0]
+        os.write(2, b'log' * 10000)
+    send(16, sid)
+    if mode == 'partial':
+        time.sleep(.25)
+    sizes = []
+    while True:
+        n, tag, owner = struct.unpack('<IBQ', read(13))
+        assert owner == sid
+        if tag == 3:
+            assert n == 8
+            break
+        assert tag == 2 and 8 < n <= 8 + 4096 * 4
+        data = read(n - 8)
+        if mode == 'fifo':
+            assert data == [struct.pack('<ff', .1, .2), struct.pack('<f', .3)][len(sizes)]
+        else:
+            assert data == struct.pack('<f', .5) * (len(data) // 4)
+        sizes.append(len(data) // 4)
+    if mode == 'decode':
+        send(17, sid, b'\x01')
+        time.sleep(30)
+    if mode == 'pid':
+        send(18, sid, str(os.getpid()).encode())
+        continue
+    send(18, sid, (str(loads) + '/' + ','.join(map(str, sizes))).encode())
+"#]
+    cmd
+}
+
+fn model(mode: str) -> vox.contracts.ModelRef {
+    vox.contracts.ModelRef { id: "test", backend: .Moonshine, dir: mode.clone() }
+}
+
+fn next_event() -> vox.contracts.AsrEvent needs { vox.contracts.AsrLink, std.sys.Clock } fails { vox.contracts.HostError } {
+    for _ in 0..3000 {
+        if vox.contracts.AsrLink.poll()? is .Some(e) { return e }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    fail vox.contracts.HostError.Failed { code: -5 }
+}
+
+test "slow Ready gates FIFO PCM and Finish while stderr drains" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        assert vox.contracts.AsrLink.wake_fd() is .None
+        vox.contracts.AsrLink.warm(1, model("fifo"))?
+        vox.contracts.AsrLink.feed(1, [0.1, 0.2])?
+        vox.contracts.AsrLink.feed(1, [0.3])?
+        vox.contracts.AsrLink.finish(1)?
+        assert vox.contracts.AsrLink.poll()? is .None
+        assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 1 }
+        assert next_event()? == vox.contracts.AsrEvent.Text { session_id: 1, text: "1/2,1" }
+    }
+}
+
+test "short writes resume at the suffix before the final sample and Finish" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        vox.contracts.AsrLink.warm(1, model("partial"))?
+        let pcm: Vec<f32> = Vec.filled(vox.contracts.PCM_CHUNK + 1, 0.5)
+        vox.contracts.AsrLink.feed(1, pcm)?
+        vox.contracts.AsrLink.finish(1)?
+        assert next_event()? is .Ready { .. }
+        assert next_event()? == vox.contracts.AsrEvent.Text { session_id: 1, text: "1/4096,1" }
+    }
+}
+
+test "overflow counts a partially written chunk and aborts the session" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        let full: Vec<f32> = Vec.filled(vox.contracts.PCM_QUEUE, 0.5)
+        for id in 1u64..=2 {
+            vox.contracts.AsrLink.warm(id, model("partial"))?
+            vox.contracts.AsrLink.feed(id, full)?
+            if id == 2 { assert next_event()? is .Ready { .. } }
+            assert try { vox.contracts.AsrLink.feed(id, [0.5])?; false } catch { vox.contracts.HostError.Failed { code: -5 } => true, _ => ? }
+            assert vox.contracts.AsrLink.poll()? is .None
+        }
+    }
+}
+
+test "kill during loading or decode discards the generation and late replies" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        vox.contracts.AsrLink.warm(1, model("hang"))?
+        vox.contracts.AsrLink.feed(1, [0.1])?
+        vox.contracts.AsrLink.finish(1)?
+        assert vox.contracts.AsrLink.poll()? is .None
+        vox.contracts.AsrLink.kill()
+        vox.contracts.AsrLink.warm(2, model("decode"))?
+        vox.contracts.AsrLink.finish(2)?
+        assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 2 }
+        assert next_event()? is .Speech { active: true, .. }
+        vox.contracts.AsrLink.kill()
+        vox.contracts.AsrLink.warm(3, model("late"))?
+        vox.contracts.AsrLink.feed(1, [0.9])?
+        vox.contracts.AsrLink.finish(2)?
+        vox.contracts.AsrLink.finish(3)?
+        assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 3 }
+        assert next_event()? == vox.contracts.AsrEvent.Text { session_id: 3, text: "1/" }
+    }
+}
+
+test "a dead worker reports exit and a new generation can start" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        vox.contracts.AsrLink.warm(1, model("exit"))?
+        assert next_event()? is .Exited
+        vox.contracts.AsrLink.warm(2, model("normal"))?
+        assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 2 }
+    }
+}
+
+/// Kill the idle worker and return once it is a zombie, so the next warm cannot race its exit.
+fn kill_idle(pid: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", "kill -9 $1 && until ps -o stat= -p $1 | grep -q Z; do sleep .01; done", "sh", pid.clone()]
+    cmd.timeout_ns = 5_000_000_000
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "a worker that dies while idle is replaced before the next session" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peer()) } {
+        vox.contracts.AsrLink.warm(1, model("pid"))?
+        vox.contracts.AsrLink.finish(1)?
+        assert next_event()? is .Ready { .. }
+        let .Text { text: pid, .. } = next_event()? else { assert false; return }
+        kill_idle(pid)?
+        vox.contracts.AsrLink.warm(2, model("normal"))?
+        vox.contracts.AsrLink.finish(2)?
+        assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 2 }
+        assert next_event()? == vox.contracts.AsrEvent.Text { session_id: 2, text: "1/" }
+    }
+}
+
+test "load deadline terminates a stalled worker" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peer()) } {
+        vox.contracts.AsrLink.warm(1, model("hang"))?
+        assert vox.contracts.AsrLink.poll()? is .None
+        std.sys.Clock.Test.advance(std.time.millis(30_000))
+        assert vox.contracts.AsrLink.poll()? is .Some(.Failed { session_id: 1, .. })
+        assert vox.contracts.AsrLink.poll()? is .None
+    }
+}
+
+test "reuse until the sixty second idle deadline then start a clean worker" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peer()) } {
+        for id in 1u64..=3 {
+            if id == 2 { std.sys.Clock.Test.advance(std.time.millis(59_999)) }
+            if id == 3 { std.sys.Clock.Test.advance(std.time.millis(60_000)) }
+            assert vox.contracts.AsrLink.poll()? is .None
+            vox.contracts.AsrLink.warm(id, model("normal"))?
+            vox.contracts.AsrLink.finish(id)?
+            // Only the link sees the virtual clock. Give the real peer CPU time.
+            provide { std.sys.Clock.Live } {
+                assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: id }
+                let count = if id == 2 { "2/" } else { "1/" }
+                assert next_event()? == vox.contracts.AsrEvent.Text { session_id: id, text: count }
+            }
+        }
+    }
+}
+
+test "an unavailable reaper thread fails before taking any child" {
+    provide { std.sys.SystemProcess, std.sys.Threads.Denied } {
+        let queue = std.sync.Channel.unbounded<Retired>()
+        defer drain(move queue)
+        assert try {
+            let thread = start_reaper(queue)?
+            stop_reaper(queue, move thread)
+            false
+        } catch { std.sys.IoError { kind: .Denied, .. } => true, _ => ? }
+    }
+}

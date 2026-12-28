@@ -1,0 +1,91 @@
+/// Silero consumes 32 ms windows, independent of the incoming frame sizes.
+namespace vox.asr
+
+const WINDOW: u64 = 512
+const SEGMENT: u64 = 320_000
+// Account for Silero's 150 ms onset and 400 ms release delays.
+const LOOKBACK: u64 = 3_200 + 2_400
+const TRIM: u64 = 6_400 - 2_400
+
+struct Utterance {
+    pending: Vec<f32> = []
+    history: audio.Ring
+    speaking: bool = false
+    segment: Vec<f32> = []
+    text: str = ""
+}
+
+fn Utterance.new() -> Utterance { Utterance { history: audio.Ring.new(LOOKBACK) } }
+
+fn append_text(mut u: Utterance, part: str) fails { NativeError } {
+    let words = part.trim()
+    if words.len() == 0 { return }
+    if u.text.len() + words.len() + 1 > vox.contracts.MAX_FRAME - 8 {
+        fail NativeError { code: -7 }
+    }
+    u.text = if u.text.len() == 0 { words.clone() } else { "${u.text} ${words}" }
+}
+
+fn transcribe(mut u: Utterance, r: Recognizer, n: u64) needs { VxAsr } fails { NativeError } {
+    if n == 0 { return }
+    let part = r.decode(u.segment.view_of()[0..n], vox.contracts.SAMPLE_RATE.to_i32())?
+    append_text(mut u, part)?
+    u.segment = u.segment.slice(n, u.segment.len())
+}
+
+fn window(mut u: Utterance, d: Detector, r: Recognizer, samples: [f32]) needs { VxAsr } fails { NativeError } {
+    let flag = VxAsr.vad_feed(d.handle, samples)
+    if flag < 0 { fail NativeError { code: flag } }
+    if !u.speaking {
+        if flag == 0 {
+            u.history.push_overwrite(samples)
+            return
+        }
+        let n = std.num.min(LOOKBACK, u.history.len())
+        u.segment = Vec.filled(n, 0.0)
+        let _ = u.history.snapshot_tail(n, mut u.segment)
+        u.history.clear()
+        u.speaking = true
+    }
+    for sample in samples { u.segment.push(sample) }
+    if flag == 0 {
+        let end = std.u64.saturating_sub(u.segment.len(), TRIM)
+        transcribe(mut u, r, end)?
+        u.history.push_overwrite(u.segment)
+        u.segment = []
+        u.speaking = false
+    } else if u.segment.len() >= SEGMENT {
+        transcribe(mut u, r, SEGMENT)?
+        // sherpa only encourages a split at 20 s. Bound its own ring too.
+        VxAsr.vad_reset(d.handle)
+        u.history.push_overwrite(u.segment)
+        u.segment = []
+        u.speaking = false
+    }
+}
+
+fn accept(mut u: Utterance, d: Detector, r: Recognizer, samples: Vec<f32>) needs { VxAsr } fails { NativeError } {
+    let buf = std.mem.replace(mut u.pending, [])
+    buf.append_copy(samples)
+    let at: u64 = 0
+    while at + WINDOW <= buf.len() {
+        window(mut u, d, r, buf.view_of()[at..at + WINDOW])?
+        at += WINDOW
+    }
+    u.pending = buf.slice(at, buf.len())
+}
+
+fn finish(mut u: Utterance, d: Detector, r: Recognizer) needs { VxAsr } fails { NativeError } {
+    if u.pending.len() > 0 {
+        let pad: Vec<f32> = Vec.filled(WINDOW - u.pending.len(), 0.0)
+        accept(mut u, d, r, pad)?
+    }
+    // Let the release delay elapse without adding a long tail to the decode.
+    let zeros: Vec<f32> = Vec.filled(WINDOW, 0.0)
+    for _ in 0..14 {
+        if !u.speaking { break }
+        window(mut u, d, r, zeros)?
+    }
+    let n = u.segment.len()
+    transcribe(mut u, r, n)?
+}

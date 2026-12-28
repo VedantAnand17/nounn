@@ -1,0 +1,101 @@
+/// Only Warm may cross the pipe before Ready. Finish always has its own slot.
+namespace vox.asr_client
+
+struct Frame {
+    bytes: Vec<u8>
+    samples: u64 = 0
+}
+
+struct Session {
+    id: u64 = 0
+    since: u64 = 0
+    sent_warm: bool = false
+    ready: bool = false
+    finishing: bool = false
+    pcm: u64 = 0
+    offset: u64 = 0
+    queue: std.VecDeque<Frame>
+    input: Vec<u8> = []
+}
+
+fn idle() -> Session { Session { queue: std.VecDeque.new() } }
+
+fn enqueue(mut s: Session, cmd: vox.contracts.AsrCommand) fails { vox.contracts.HostError } {
+    let bytes = std.bytes.Bytes.new()
+    try { vox.contracts.put_asr_command(mut bytes, cmd)? } catch {
+        std.Malformed { .. } => fail vox.contracts.HostError.Failed { code: -4 }
+    }
+    s.queue.push_back(Frame { bytes: std.bytes.Bytes.into_vec(move bytes) })
+}
+
+fn queue_pcm(mut s: Session, samples: [f32]) fails { vox.contracts.HostError } {
+    if samples.len() > vox.contracts.PCM_QUEUE - s.pcm || s.finishing {
+        fail vox.contracts.HostError.Failed { code: -5 }
+    }
+    let at: u64 = 0
+    while at < samples.len() {
+        let end = std.num.min(at + vox.contracts.PCM_CHUNK, samples.len())
+        let bytes = std.bytes.Bytes.new()
+        try { vox.contracts.put_pcm(mut bytes, s.id, samples[at..end])? } catch {
+            std.Malformed { .. } => fail vox.contracts.HostError.Failed { code: -4 }
+        }
+        s.queue.push_back(Frame { bytes: std.bytes.Bytes.into_vec(move bytes), samples: end - at })
+        s.pcm += end - at
+        at = end
+    }
+}
+
+fn pump(mut s: Session, mut child: std.sys.IoChild) fails { std.sys.IoError } {
+    // Bound each tick even when the reader can keep up with a large backlog.
+    for _ in 0..16 {
+        if s.sent_warm && !s.ready { return }
+        let .Some(f) = s.queue.front() else { return }
+        let n = try { child.write_some(f.bytes.view_of()[s.offset..f.bytes.len()])? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => return
+            _ => ?
+        }
+        s.offset += n
+        if s.offset < f.bytes.len() { return }
+        s.offset = 0
+        s.sent_warm = true
+        s.pcm -= f.samples
+        let _ = s.queue.pop_front()
+    }
+}
+
+fn receive(mut s: Session, mut child: std.sys.IoChild) -> Option<vox.contracts.AsrEvent>
+    fails { std.Malformed, std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    let _ = try { child.read_stderr_within(mut bytes, 0)? } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => 0u64
+        _ => ?
+    }
+    let read = false
+    loop {
+        while vox.contracts.take_frame(mut s.input)? is .Some(frame) {
+            let e = vox.contracts.read_asr_event(frame)?
+            if e.session() != Option.Some(s.id) { continue }
+            match e {
+                .Ready { .. } => {
+                    if !s.sent_warm || s.ready { continue }
+                    s.ready = true
+                    pump(mut s, mut child)?
+                }
+                .Speech { .. } => if !s.ready { continue }
+                .Text { .. } => if !s.ready || !s.finishing || s.queue.len() != 0 { continue }
+                .Failed { .. } => {}
+                .Exited => {}
+            }
+            return .Some(move e)
+        }
+        if read { return .None }
+        bytes.clear()
+        let n = try { child.read_stdout_within(mut bytes, 0)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return .None
+            _ => ?
+        }
+        if n == 0 { return .Some(.Exited) }
+        s.input.push_bytes(bytes.view_of())
+        read = true
+    }
+}
