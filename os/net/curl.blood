@@ -1,21 +1,114 @@
-/// HTTPS through the system `curl`, and archive extraction. C5S replaces the stubs.
+/// Asynchronous Linux system curl and libarchive adapters.
 namespace vox.net
 
-extern service VxArchive { fn start() -> i32 = "vx_archive_start" }
+extern service VxArchive {
+    fn archive(src: [u8], dest: [u8], policy: [u8], entries: u64, limit: u64) -> u64 = "vx_archive_start"
+    fn curl(program: [u8], url: [u8], data: [u8], key: [u8], limit: u64, post: i32) -> u64 = "vx_curl_start"
+    fn result(handle: u64) -> i32 = "vx_result"
+    fn response(handle: u64, mut data: [u8]) -> u64 = "vx_response"
+    fn cancel(handle: u64) = "vx_cancel"
+    fn release(handle: u64) = "vx_release"
+}
 
-pub layer CurlNet: vox.contracts.Net {
-    fn download(_url: str, _part: str, _bytes: u64) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn download_poll() -> Option<vox.contracts.DownloadEnd> { .None }
-    fn download_cancel() {}
-    fn post(_url: str, _key: str, _body: str, _timeout_ms: u64) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn post_cancel() {}
-    fn post_poll() -> Option<vox.contracts.PostEnd> { .None }
+priv fn clear(mut handle: u64) needs { VxArchive } {
+    VxArchive.release(handle)
+    handle = 0
+}
+
+priv fn dispose(move slot: Mutex<u64>) needs { VxArchive } {
+    VxArchive.release(Mutex.into_inner(move slot))
+}
+
+priv fn post_result(mut handle: u64) -> Option<vox.contracts.PostEnd> needs { VxArchive } {
+    let rc = VxArchive.result(handle)
+    if rc == 0 { return .None }
+    defer clear(mut handle)
+    if rc < 0 { return .Some(.Failed { code: rc }) }
+    let bytes: Vec<u8> = Vec.filled(1_048_576, 0)
+    let n = VxArchive.response(handle, mut bytes)
+    let body = std.text.from_utf8_slice(bytes[0..n]) ?? return .Some(.Failed { code: -1 })
+    .Some(.Done { body })
+}
+
+pub layer CurlNet: vox.contracts.Net needs { VxArchive } {
+    let asset: Mutex<u64> = Mutex.new(0u64)
+    let request: Mutex<u64> = Mutex.new(0u64)
+    defer dispose(move asset)
+    defer dispose(move request)
+
+    fn download(url: str, part: str, bytes: u64) fails { vox.contracts.HostError } {
+        asset.with { mut handle =>
+            if handle != 0 { fail vox.contracts.HostError.Failed { code: -5 } }
+            handle = VxArchive.curl("/usr/bin/curl", url, part, "", bytes, 0)
+            if handle == 0 { fail vox.contracts.HostError.PermissionDenied }
+        }
+    }
+
+    fn download_poll() -> Option<vox.contracts.DownloadEnd> {
+        asset.with { mut handle =>
+            let rc = VxArchive.result(handle)
+            if rc == 0 { return .None }
+            clear(mut handle)
+            if rc > 0 { .Some(.Done) } else { .Some(.Failed { code: rc }) }
+        }
+    }
+
+    fn download_cancel() { asset.with { mut handle => clear(mut handle) } }
+
+    fn post(url: str, key: str, body: str, timeout_ms: u64) fails { vox.contracts.HostError } {
+        request.with { mut handle =>
+            if handle != 0 { fail vox.contracts.HostError.Failed { code: -5 } }
+            handle = VxArchive.curl("/usr/bin/curl", url, body, key, timeout_ms, 1)
+            if handle == 0 { fail vox.contracts.HostError.PermissionDenied }
+        }
+    }
+
+    fn post_cancel() { request.with { mut handle => clear(mut handle) } }
+
+    fn post_poll() -> Option<vox.contracts.PostEnd> {
+        request.with { mut handle => post_result(mut handle) }
+    }
+}
+
+priv fn policy(job: vox.contracts.ArchiveJob) -> str fails { vox.contracts.HostError } {
+    if job.root.contains("\n") { fail .PermissionDenied }
+    let out = "${job.root}\n"
+    for f in job.required {
+        if f.name.contains("\n") { fail .PermissionDenied }
+        out.push("r ${f.bytes} ${f.name}\n")
+    }
+    for f in job.skip_files {
+        if f.name.contains("\n") { fail .PermissionDenied }
+        out.push("s ${f.bytes} ${f.name}\n")
+    }
+    for name in job.skip_directories {
+        if name.contains("\n") { fail .PermissionDenied }
+        out.push("d 0 ${name}\n")
+    }
+    out
 }
 
 pub layer LibArchive: vox.contracts.Archive needs { VxArchive } {
-    fn start(_job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
-        if VxArchive.start() != 0 { fail .Unsupported }
+    let active: Mutex<u64> = Mutex.new(0u64)
+    defer dispose(move active)
+
+    fn start(job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+        active.with { mut handle =>
+            if handle != 0 { fail vox.contracts.HostError.Failed { code: -5 } }
+            handle = VxArchive.archive(job.archive, job.dest, policy(job)?, job.max_entries, job.max_expanded_bytes)
+            if handle == 0 { fail vox.contracts.HostError.PermissionDenied }
+        }
     }
-    fn poll() -> Option<vox.contracts.ArchiveEnd> { .None }
-    fn cancel() {}
+
+    fn poll() -> Option<vox.contracts.ArchiveEnd> {
+        active.with { mut handle =>
+            let rc = VxArchive.result(handle)
+            if rc == 0 { return .None }
+            clear(mut handle)
+            if rc == -2 { return .Some(.Cancelled) }
+            if rc > 0 { .Some(.Done) } else { .Some(.Failed { code: rc }) }
+        }
+    }
+
+    fn cancel() { active.with { mut handle => VxArchive.cancel(handle) } }
 }

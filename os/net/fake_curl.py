@@ -1,0 +1,72 @@
+#!/usr/bin/python3
+"""Local curl stand-in. Never connects to a network."""
+
+import os
+import stat
+import sys
+import time
+from pathlib import Path
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    assert args[0] == "-q"
+    assert "--globoff" in args and "--fail" in args
+    assert args[args.index("--proto") + 1] == "=https"
+    assert args[-2] == "--url"
+    scenario = args[-1].rsplit("/", 1)[1]
+    if "--output" in args:
+        assert "--location" in args and "--silent" in args
+        assert args[args.index("--max-redirs") + 1] == "5"
+        assert args[args.index("--proto-redir") + 1] == "=https"
+        assert args[args.index("--continue-at") + 1] == "-"
+        assert args[args.index("--max-time") + 1] == "1800"
+        assert args[args.index("--max-filesize") + 1] == "3"
+        part = Path(args[args.index("--output") + 1])
+        if scenario == "overflow":
+            part.write_bytes(b"a" * 5000)
+            return 1
+        if scenario == "interrupt":
+            part.write_bytes(b"a")
+            return 18
+        if part.stat().st_size:
+            assert part.read_bytes() == b"a"
+            if scenario == "range416":
+                print("416:", end="")
+                return 22
+            if scenario == "restart":
+                return 33
+            with part.open("ab") as stream:
+                stream.write(b"bc" if scenario == "resume" else b"zz")
+            print(
+                "206:bytes 1-2/3" if scenario == "resume" else "206:bytes 0-1/3", end=""
+            )
+        else:
+            assert scenario in ("restart", "wrong", "range416")
+            part.write_bytes(b"abc")
+            print("200:", end="")
+        return 0
+    assert args[1:3] == ["--config", "-"]
+    assert "--location" not in args
+    assert args[args.index("--max-redirs") + 1] == "0"
+    assert args[args.index("--max-time") + 1] == "4"
+    assert args[args.index("--max-filesize") + 1] == "1048576"
+    assert args[args.index("--write-out") + 1] == "%{http_code}"
+    assert args[args.index("--header") + 1] == "Content-Type: application/json"
+    assert not any("private" in arg for arg in args)
+    assert sys.stdin.read() == 'header = "Authorization: Bearer private\\"a\\\\b"\n'
+    body = Path(args[args.index("--data-binary") + 1].removeprefix("@"))
+    assert stat.S_IMODE(body.stat().st_mode) == 0o600 and body.stat().st_nlink == 0
+    assert body.read_bytes() == b'{"private":"body"}'
+    if scenario == "timeout":
+        time.sleep(2)
+    if scenario == "stderr":
+        os.write(2, b"x" * 16385)
+    if scenario == "stdout":
+        os.write(1, b"x" * 1048577)
+    print('{"n":200}' + (scenario if len(scenario) == 3 else "200"), end="")
+    return 22 if scenario == "exit" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

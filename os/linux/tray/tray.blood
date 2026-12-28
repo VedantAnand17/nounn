@@ -1,16 +1,89 @@
-/// StatusNotifierItem tray and desktop notifications. L5 replaces the stubs.
+/// StatusNotifierItem tray and desktop notifications over the session bus.
 namespace vox.linux.tray
 
-extern service VxTray { fn show() -> i32 = "vx_tray_show" }
-
-pub layer DbusTray: vox.contracts.Tray needs { VxTray } {
-    fn show(_face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
-        if VxTray.show() != 0 { fail .Unsupported }
-    }
-    fn poll() -> Option<vox.contracts.TrayCommand> { .None }
-    fn wake_fd() -> Option<i32> { .None }
+extern service VxTray {
+    fn open(address: [u8]) -> u64 = "vx_tray_open"
+    fn show(tray: u64, face: i32) -> i32 = "vx_tray_show"
+    fn next(tray: u64) -> i32 = "vx_tray_next"
+    fn fd(tray: u64) -> i32 = "vx_tray_fd"
+    fn visible(tray: u64) -> bool = "vx_tray_visible"
+    fn close(tray: u64) = "vx_tray_close"
+    fn notify_open(address: [u8]) -> u64 = "vx_notify_open"
+    fn notify_send(notifier: u64, title: [u8], body: [u8]) -> i32 = "vx_notify_send"
+    fn notify_close(notifier: u64) = "vx_notify_close"
 }
 
-pub layer DbusNotify: vox.contracts.Notify {
-    fn send(_title: str, _body: str) fails { vox.contracts.HostError } { fail .Unsupported }
+/// `Failed` code: the bus did not take a notification in time.
+pub const E_TIMEOUT: i32 = -3
+
+/// What `Tray.show` cannot say, because panels come and go.
+pub service TrayStatus {
+    /// True while a panel shows the icon. Without one, a notification has to stand in for it.
+    fn visible() -> bool
+}
+
+priv fn check(code: i32) fails { vox.contracts.HostError } {
+    if code == -2 { fail .Unsupported }
+    if code != 0 { fail .Failed { code } }
+}
+
+priv fn close_tray(move state: Mutex<u64>) needs { VxTray } { VxTray.close(Mutex.into_inner(move state)) }
+
+priv fn close_notify(move state: Mutex<u64>) needs { VxTray } { VxTray.notify_close(Mutex.into_inner(move state)) }
+
+/// `address` is the session bus, normally `DBUS_SESSION_BUS_ADDRESS`.
+/// The first `show` connects and returns before the icon appears. Read `wake_fd` after it.
+/// Poll until `.None` on every wake: that also draws the icon and answers the menu.
+/// The item registers again whenever the watcher restarts.
+pub layer DbusTray(address: str): vox.contracts.Tray, TrayStatus needs { VxTray } {
+    // Zero until the first `show`.
+    let tray: Mutex<u64> = Mutex.new(0u64)
+    defer close_tray(move tray)
+
+    fn show(face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
+        let index: i32 = match face {
+            .Idle => 0
+            .Listening => 1
+            .Working => 2
+            .Error => 3
+        }
+        let rc = tray.with { mut t =>
+            if t == 0 { t = VxTray.open(address) }
+            VxTray.show(t, index)
+        }
+        check(rc)?
+    }
+
+    fn poll() -> Option<vox.contracts.TrayCommand> {
+        match tray.with({ mut t => VxTray.next(t) }) {
+            1 => .Some(.Toggle)
+            2 => .Some(.OpenSettings)
+            3 => .Some(.Quit)
+            _ => .None
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        let fd = tray.with { mut t => VxTray.fd(t) }
+        if fd < 0 { .None } else { .Some(fd) }
+    }
+
+    fn visible() -> bool { tray.with { mut t => VxTray.visible(t) } }
+}
+
+/// `address` as for `DbusTray`. Works with or without a tray.
+/// Success means that the bus has the message, not that a desktop showed it.
+pub layer DbusNotify(address: str): vox.contracts.Notify needs { VxTray } {
+    let notifier: Mutex<u64> = Mutex.new(0u64)
+    defer close_notify(move notifier)
+
+    fn send(title: str, body: str) fails { vox.contracts.HostError } {
+        // Desktops read the body as markup, and never the title.
+        let text = body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        let rc = notifier.with { mut n =>
+            if n == 0 { n = VxTray.notify_open(address) }
+            VxTray.notify_send(n, title, text)
+        }
+        check(rc)?
+    }
 }

@@ -1,0 +1,74 @@
+/// `HelperProcess` against `cat` and `sh`. No clipboard, typing or paste program runs here.
+namespace vox.linux.inject
+
+fn sh(script: str, capture: Capture) -> Helper {
+    Helper { program: "sh", args: ["-c", script.clone()], capture }
+}
+
+/// Polls like the main loop until the job ends.
+fn finish(job: u64) -> HelperEnd needs { Process, std.sys.Clock } {
+    for _ in 0..500 {
+        if Process.poll(job) is .Some(end) { return end }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    assert false
+    HelperEnd { ok: false, output: .None }
+}
+
+test "a large input and output cross the pipes piece by piece" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, HelperProcess } {
+        let text: str = ""
+        for _ in 0..50_000 { text.push("Zürich 😀 ") }
+        let job = Process.spawn(Helper { program: "cat", args: [], input: text.clone(), capture: .Output })?
+        assert finish(job) == HelperEnd { ok: true, output: .Some(move text) }
+        assert Process.poll(job) is .None
+    }
+}
+
+test "exit status, errors, unread input and oversized output are reported" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, HelperProcess } {
+        assert finish(Process.spawn(sh("echo out; echo err >&2; exit 3", .Errors))?) == HelperEnd { ok: false, output: .Some("out\nerr\n") }
+        assert finish(Process.spawn(sh("echo out; echo err >&2", .Output))?) == HelperEnd { ok: true, output: .Some("out\n") }
+        assert finish(Process.spawn(sh("echo out", .Nothing))?).ok
+        let big: str = ""
+        for _ in 0..100_000 { big.push("0123456789") }
+        assert !finish(Process.spawn(Helper { program: "true", args: [], input: move big })?).ok
+        assert finish(Process.spawn(sh("head -c 3000000 /dev/zero", .Output))?) == HelperEnd { ok: true, output: .None }
+        assert try { let _ = Process.spawn(Helper { program: "vox-no-such-helper", args: [] })?; false } catch {
+            vox.contracts.HostError.Unsupported => true, _ => ?
+        }
+    }
+}
+
+test "poll never waits, and kill and scope exit end what still runs" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let began = std.sys.Clock.now()
+        provide { HelperProcess } {
+            let a = Process.spawn(sh("sleep 30", .Output))?
+            let b = Process.spawn(sh("sleep 30", .Nothing))?
+            assert Process.poll(a) is .None && Process.poll(b) is .None
+            Process.kill(a)
+            assert Process.poll(a) is .None
+        }
+        assert std.sys.Clock.now() - began < 5_000_000_000
+    }
+}
+
+test "what a finished helper left in the background, and a released helper, live on" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let server: u64 = 0
+        provide { HelperProcess } {
+            // `wl-copy` serves the clipboard from such a process after it exits.
+            let end = finish(Process.spawn(sh("sleep 30 >/dev/null 2>&1 & echo $$!", .Output))?)
+            server = std.num.parse_u64((end.output ?? "").trim())?
+            Process.release(Process.spawn(sh("exec sleep 30.0417", .Nothing))?)
+            // Every spawn collects released helpers that have ended. This one has not.
+            assert finish(Process.spawn(sh("exit 0", .Nothing))?).ok
+        }
+        std.sys.Process.kill(server, 9)?
+        provide { HelperProcess } {
+            // Succeeds only if it finds the released helper still running.
+            assert finish(Process.spawn(sh("pkill -9 -f '^sleep 30[.]0417'", .Nothing))?).ok
+        }
+    }
+}

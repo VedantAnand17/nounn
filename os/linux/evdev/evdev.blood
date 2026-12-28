@@ -1,12 +1,110 @@
-/// Opt-in push-to-talk from `/dev/input`, for bare modifiers. L2 replaces the stub.
+/// Opt-in push-to-talk from `/dev/input`, for bare modifiers.
+/// Reading event nodes exposes every keystroke to this process, so A1 offers it only on request.
 namespace vox.linux.evdev
 
-extern service VxEvdev { fn bind() -> i32 = "vx_evdev_bind" }
+extern service VxEvdev {
+    fn open(dir: [u8], code: u16, mut out: u64) -> i32 = "vx_evdev_open"
+    fn next(listener: u64) -> i32 = "vx_evdev_next"
+    fn fd(listener: u64) -> i32 = "vx_evdev_fd"
+    fn close(listener: u64) = "vx_evdev_close"
+    fn test_open(mut path: [u8]) -> u64 = "vx_evdev_test_open"
+    fn test_add(rig: u64, device: u32, mode: u32) -> i32 = "vx_evdev_test_add"
+    fn test_chmod(rig: u64, device: u32, mode: u32) -> i32 = "vx_evdev_test_chmod"
+    fn test_send(rig: u64, device: u32, kind: u16, code: u16, value: i32) -> i32 = "vx_evdev_test_send"
+    fn test_remove(rig: u64, device: u32, hangup: bool, node: bool) -> i32 = "vx_evdev_test_remove"
+    fn test_ready(fd: i32) -> bool = "vx_evdev_test_ready"
+    fn test_fixture(name: [u8], mut out: [u8]) -> i64 = "vx_evdev_test_fixture"
+    fn test_close(rig: u64) = "vx_evdev_test_close"
+}
 
-pub layer EvdevHotkeys: vox.contracts.Hotkeys needs { VxEvdev } {
-    fn bind(_chord: str) fails { vox.contracts.HostError } {
-        if VxEvdev.bind() != 0 { fail .Unsupported }
+priv fn host_error(code: i32) -> vox.contracts.HostError {
+    match code {
+        -1 => .PermissionDenied
+        -2 => .Unsupported
+        _ => .Failed { code }
     }
-    fn poll() -> Option<vox.contracts.HotkeyEdge> { .None }
-    fn wake_fd() -> Option<i32> { .None }
+}
+
+/// Linux key code of a single-key chord, by X keysym or plain name in any case.
+/// `.None` for combinations: those belong to the portal.
+pub fn key_code(chord: str) -> Option<u16> {
+    let name = chord.trim().replace("_", "").replace(" ", "")
+    let codes: [(str, u16); 36] = [
+        ("altr", 100), ("rightalt", 100), ("isolevel3shift", 100), ("altl", 56), ("leftalt", 56)
+        ("controlr", 97), ("rightctrl", 97), ("controll", 29), ("leftctrl", 29)
+        ("shiftr", 54), ("rightshift", 54), ("shiftl", 42), ("leftshift", 42)
+        ("superr", 126), ("rightsuper", 126), ("superl", 125), ("leftsuper", 125)
+        ("capslock", 58), ("scrolllock", 70), ("pause", 119), ("menu", 127), ("insert", 110)
+        ("f1", 59), ("f2", 60), ("f3", 61), ("f4", 62), ("f5", 63), ("f6", 64), ("f7", 65)
+        ("f8", 66), ("f9", 67), ("f10", 68), ("f11", 87), ("f12", 88), ("f13", 183), ("f14", 184)
+    ]
+    for (known, code) in codes {
+        if std.text.eq_fold(name, known) { return .Some(code) }
+    }
+    .None
+}
+
+linear struct Listener { handle: u64 }
+
+fn Listener.open(dir: str, code: u16) -> Listener needs { VxEvdev } fails { vox.contracts.HostError } {
+    let handle: u64 = 0
+    let rc = VxEvdev.open(dir, code, mut handle)
+    if rc != 0 { fail host_error(rc) }
+    Listener { handle }
+}
+
+fn Listener.close(move l: Listener) needs { VxEvdev } {
+    let Listener { handle } = move l
+    VxEvdev.close(handle)
+}
+
+struct Keys {
+    listener: Option<Listener> = .None
+    down: bool = false
+    /// A rebind while held still owes the caller its `Up`.
+    release: bool = false
+}
+
+priv fn close_keys(move state: Mutex<Keys>) needs { VxEvdev } {
+    let Keys { listener, .. } = Mutex.into_inner(move state)
+    if move listener is .Some(l) { Listener.close(move l) }
+}
+
+pub const INPUT_DIR: str = "/dev/input"
+
+/// `dir` is `INPUT_DIR`, except in tests. `bind` again to change the key, then read `wake_fd` again.
+/// Poll until `.None` on every wake.
+pub layer EvdevHotkeys(dir: str): vox.contracts.Hotkeys needs { VxEvdev } {
+    let state: Mutex<Keys> = Mutex.new(Keys {})
+    defer close_keys(move state)
+
+    fn bind(chord: str) fails { vox.contracts.HostError } {
+        let .Some(code) = key_code(chord) else { fail .Unsupported }
+        state.with { mut st =>
+            let l = Listener.open(dir, code)?
+            let previous = std.mem.replace(mut st.listener, .Some(move l))
+            if move previous is .Some(old) { Listener.close(move old) }
+            st.release = st.release || st.down
+            st.down = false
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+        state.with { mut st =>
+            if st.release {
+                st.release = false
+                return .Some(.Up)
+            }
+            let edge = if st.listener is .Some(l) { VxEvdev.next(l.handle) } else { 0i32 }
+            if edge == 0 { return .None }
+            st.down = edge == 1
+            .Some(if st.down { .Down } else { .Up })
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        state.with { mut st =>
+            if st.listener is .Some(l) { .Some(VxEvdev.fd(l.handle)) } else { .None }
+        }
+    }
 }

@@ -1,0 +1,230 @@
+/// Every test reads named pipes in a private directory. None opens `/dev/input`.
+namespace vox.linux.evdev
+
+const EV_KEY: u16 = 1
+const RIGHT_ALT: u16 = 100
+
+@derive(std.Json)
+struct Record { at_ms: u64, device: u32, kind: str, code: u16 = 0, value: i32 = 0 }
+
+linear struct Rig { handle: u64, dir: str }
+
+fn Rig.open() -> Rig needs { VxEvdev } {
+    let path: Vec<u8> = Vec.filled(21, 0)
+    let handle = VxEvdev.test_open(mut path)
+    assert handle != 0
+    Rig { handle, dir: std.text.from_utf8(path) ?? "" }
+}
+
+fn Rig.close(move r: Rig) needs { VxEvdev } {
+    let Rig { handle, .. } = move r
+    VxEvdev.test_close(handle)
+}
+
+fn Rig.add(r: Rig, device: u32) needs { VxEvdev } { assert VxEvdev.test_add(r.handle, device, 0o600) == 0 }
+
+fn Rig.key(r: Rig, device: u32, code: u16, value: i32) needs { VxEvdev } {
+    assert VxEvdev.test_send(r.handle, device, EV_KEY, code, value) == 0
+    assert VxEvdev.test_send(r.handle, device, 0, 0, 0) == 0
+}
+
+fn drain() -> Vec<vox.contracts.HotkeyEdge> needs { vox.contracts.Hotkeys } {
+    let edges: Vec<vox.contracts.HotkeyEdge> = []
+    while true {
+        let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+        edges.push(edge)
+    }
+    edges
+}
+
+/// Replays a recording through pipes and collects the edges after every record.
+fn replay(file: str) -> Vec<vox.contracts.HotkeyEdge> needs { VxEvdev } fails { std.Malformed, std.json.Bad, vox.contracts.HostError } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let n = VxEvdev.test_fixture(file, mut buf)
+    assert n > 0
+    let text = std.text.from_utf8_slice(buf[0..n.to_u64()])?
+    let rig = Rig.open()
+    defer Rig.close(move rig)
+    let edges: Vec<vox.contracts.HotkeyEdge> = []
+    provide { EvdevHotkeys(rig.dir) } {
+        vox.contracts.Hotkeys.bind("Alt_R")?
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            let r = std.json.decode<Record>(line)?
+            if r.kind == "add" { rig.add(r.device) }
+            if r.kind == "key" { rig.key(r.device, r.code, r.value) }
+            if r.kind == "remove" { assert VxEvdev.test_remove(rig.handle, r.device, true, true) == 0 }
+            edges.append_move(drain())
+        }
+    }
+    edges
+}
+
+test "right alt down then up yields Down, Up from a recorded event file" {
+    provide { VxEvdev } { assert replay("right_alt.jsonl")? == [.Down, .Up] }
+}
+
+test "Unplugging while held yields Up" {
+    provide { VxEvdev } { assert replay("unplug.jsonl")? == [.Down, .Up] }
+}
+
+test "a held key repeats without a second Down, even after a caller has given up on it" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        rig.add(0)
+        provide { EvdevHotkeys(rig.dir) } {
+            vox.contracts.Hotkeys.bind("rightalt")?
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down]
+            for _ in 0..200 { rig.key(0, RIGHT_ALT, 2) }
+            rig.key(0, 1, 1)
+            rig.key(0, 1, 0)
+            for _ in 0..200 { rig.key(0, RIGHT_ALT, 2) }
+            assert drain().is_empty()
+            rig.key(0, RIGHT_ALT, 0)
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Up, .Down]
+        }
+    }
+}
+
+test "other keys, a stray release and a doubled press yield no extra edge" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        rig.add(0)
+        provide { EvdevHotkeys(rig.dir) } {
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            rig.key(0, 56, 1)
+            rig.key(0, RIGHT_ALT, 0)
+            rig.key(0, 56, 0)
+            assert drain().is_empty()
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down]
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain().is_empty()
+            rig.key(0, RIGHT_ALT, 0)
+            assert drain() == [.Up]
+        }
+    }
+}
+
+test "two keyboards share one press and only the last release or unplug yields Up" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        rig.add(0)
+        rig.add(1)
+        provide { EvdevHotkeys(rig.dir) } {
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down]
+            rig.key(1, RIGHT_ALT, 1)
+            rig.key(0, RIGHT_ALT, 0)
+            assert drain().is_empty()
+            // The writer hangs up while its node is still listed.
+            assert VxEvdev.test_remove(rig.handle, 1, true, false) == 0
+            assert drain() == [.Up]
+            assert drain().is_empty()
+            // The node disappears while its descriptor still works.
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down]
+            assert VxEvdev.test_remove(rig.handle, 0, false, true) == 0
+            assert drain() == [.Up]
+        }
+    }
+}
+
+test "one descriptor wakes for keys, hotplug and late permissions, and is quiet once drained" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        provide { EvdevHotkeys(rig.dir) } {
+            assert vox.contracts.Hotkeys.wake_fd() is .None
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            let .Some(fd) = vox.contracts.Hotkeys.wake_fd() else { assert false; return }
+            assert !VxEvdev.test_ready(fd)
+            // udev opens up a node only after creating it.
+            assert VxEvdev.test_add(rig.handle, 2, 0) == 0
+            assert VxEvdev.test_ready(fd)
+            assert drain().is_empty()
+            assert !VxEvdev.test_ready(fd)
+            rig.key(2, RIGHT_ALT, 1)
+            assert drain().is_empty()
+            assert VxEvdev.test_chmod(rig.handle, 2, 0o600) == 0
+            assert VxEvdev.test_ready(fd)
+            assert drain() == [.Down]
+            rig.key(2, RIGHT_ALT, 0)
+            assert VxEvdev.test_ready(fd)
+            assert drain() == [.Up]
+            assert !VxEvdev.test_ready(fd)
+            assert vox.contracts.Hotkeys.wake_fd() == .Some(fd)
+        }
+    }
+}
+
+test "lost kernel events release the key instead of leaving it stuck" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        rig.add(0)
+        provide { EvdevHotkeys(rig.dir) } {
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            rig.key(0, RIGHT_ALT, 1)
+            // SYN_DROPPED. A pipe has no key state to ask for, which reads as released.
+            assert VxEvdev.test_send(rig.handle, 0, 0, 3, 0) == 0
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down, .Up]
+        }
+    }
+}
+
+test "rebinding while held releases the old key first" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        rig.add(0)
+        provide { EvdevHotkeys(rig.dir) } {
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            rig.key(0, RIGHT_ALT, 1)
+            assert drain() == [.Down]
+            assert try { vox.contracts.Hotkeys.bind("super+v")?; false } catch {
+                vox.contracts.HostError.Unsupported => true, _ => ?
+            }
+            assert drain().is_empty()
+            vox.contracts.Hotkeys.bind("F8")?
+            rig.key(0, RIGHT_ALT, 0)
+            rig.key(0, 66, 1)
+            assert drain() == [.Up, .Down]
+        }
+    }
+}
+
+test "unreadable devices are a permission error and a missing directory is unsupported" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        assert VxEvdev.test_add(rig.handle, 0, 0) == 0
+        provide { EvdevHotkeys(rig.dir) } {
+            assert try { vox.contracts.Hotkeys.bind("Alt_R")?; false } catch {
+                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            }
+        }
+        provide { EvdevHotkeys("${rig.dir}/none") } {
+            assert try { vox.contracts.Hotkeys.bind("Alt_R")?; false } catch {
+                vox.contracts.HostError.Unsupported => true, _ => ?
+            }
+        }
+    }
+}
+
+test "chords name one key and never a combination" {
+    assert key_code("Alt_R") == .Some(100)
+    assert key_code("Right Alt") == .Some(100)
+    assert key_code("ISO_Level3_Shift") == .Some(100)
+    assert key_code("f12") == .Some(88)
+    assert key_code("ctrl+space") is .None
+    assert key_code("v") is .None
+    assert key_code("") is .None
+}

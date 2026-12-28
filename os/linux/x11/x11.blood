@@ -1,18 +1,138 @@
-/// X11 hotkeys and text delivery. L3 replaces the stub.
+/// Push-to-talk on X11 through passive key grabs. The app in front never sees the chord.
 namespace vox.linux.x11
 
-extern service VxX11 { fn bind() -> i32 = "vx_x11_bind" }
-
-pub layer X11Hotkeys: vox.contracts.Hotkeys needs { VxX11 } {
-    fn bind(_chord: str) fails { vox.contracts.HostError } {
-        if VxX11.bind() != 0 { fail .Unsupported }
-    }
-    fn poll() -> Option<vox.contracts.HotkeyEdge> { .None }
-    fn wake_fd() -> Option<i32> { .None }
+extern service VxX11 {
+    fn keys_open(display: [u8]) -> u64 = "vx_x11_keys_open"
+    fn keys_bind(keys: u64, key: [u8], mods: u32) -> i32 = "vx_x11_keys_bind"
+    fn keys_next(keys: u64) -> i32 = "vx_x11_keys_next"
+    fn keys_fd(keys: u64) -> i32 = "vx_x11_keys_fd"
+    fn keys_close(keys: u64) = "vx_x11_keys_close"
+    fn inject_open(display: [u8]) -> u64 = "vx_x11_inject_open"
+    fn inject_start(injector: u64, session: u64, text: [u8], chord: u32, restore_ms: i64) -> i32 = "vx_x11_inject_start"
+    fn inject_poll(injector: u64) -> i32 = "vx_x11_inject_poll"
+    fn inject_cancel(injector: u64, session: u64) -> bool = "vx_x11_inject_cancel"
+    fn inject_fd(injector: u64) -> i32 = "vx_x11_inject_fd"
+    fn inject_close(injector: u64) = "vx_x11_inject_close"
 }
 
-pub layer X11Injector: vox.contracts.Injector {
-    fn start(_session_id: u64, _text: str) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn poll() -> Option<vox.contracts.Delivery> { .None }
-    fn cancel(_session_id: u64) -> bool { false }
+/// `Failed` codes. `E_TAKEN`: another program holds the chord. `E_BUSY`: an injection is pending.
+/// `E_CLIPBOARD`: the text could not be delivered, and history still has it.
+pub const E_TAKEN: i32 = -21
+pub const E_BUSY: i32 = -5
+pub const E_CLIPBOARD: i32 = -20
+
+priv fn host_error(code: i32) -> vox.contracts.HostError {
+    match code {
+        -2 => .Unsupported
+        -3 => .DeviceLost
+        _ => .Failed { code }
+    }
+}
+
+const CTRL: u32 = 1
+const ALT: u32 = 2
+const SHIFT: u32 = 4
+const SUPER: u32 = 8
+
+/// `key` is a keysym name, or `<RALT>` for the key in that place on the keyboard.
+@derive(Eq, Show)
+struct Chord { key: str, mods: u32 = 0 }
+
+/// Reads `ctrl+space`, `Super+V`, `f9` or a lone modifier such as `Alt_R`, in any case.
+/// `.None` for bare typing keys: a grab would take them from every app.
+fn parse_chord(chord: str) -> Option<Chord> {
+    if place(chord.trim().replace("_", "").replace(" ", "")) is .Some(key) { return .Some(Chord { key }) }
+    let parts = chord.split("+")
+    let .Some((key, types)) = key_name(parts[parts.len() - 1].trim()) else { return .None }
+    let mods: u32 = 0
+    for part in parts[0..parts.len() - 1] {
+        let bit = modifier(part.trim())
+        if bit == 0 || mods & bit != 0 { return .None }
+        mods |= bit
+    }
+    if types && (mods == 0 || mods == SHIFT) { return .None }
+    .Some(Chord { key, mods })
+}
+
+priv fn modifier(name: str) -> u32 {
+    let known: [(str, u32); 8] = [
+        ("ctrl", CTRL), ("control", CTRL), ("alt", ALT), ("shift", SHIFT)
+        ("super", SUPER), ("meta", SUPER), ("win", SUPER), ("logo", SUPER)
+    ]
+    for (word, bit) in known {
+        if std.text.eq_fold(name, word) { return bit }
+    }
+    0
+}
+
+/// XKB name of a modifier key. The right Alt key is also AltGr.
+priv fn place(name: str) -> Option<str> {
+    let known: [(str, str); 17] = [
+        ("altr", "<RALT>"), ("rightalt", "<RALT>"), ("isolevel3shift", "<RALT>")
+        ("altl", "<LALT>"), ("leftalt", "<LALT>")
+        ("controlr", "<RCTL>"), ("rightctrl", "<RCTL>"), ("controll", "<LCTL>"), ("leftctrl", "<LCTL>")
+        ("shiftr", "<RTSH>"), ("rightshift", "<RTSH>"), ("shiftl", "<LFSH>"), ("leftshift", "<LFSH>")
+        ("superr", "<RWIN>"), ("rightsuper", "<RWIN>"), ("superl", "<LWIN>"), ("leftsuper", "<LWIN>")
+    ]
+    for (word, key) in known {
+        if std.text.eq_fold(name, word) { return .Some(key.clone()) }
+    }
+    .None
+}
+
+/// Keysym name of a key, and whether it types or edits when pressed alone.
+priv fn key_name(name: str) -> Option<(str, bool)> {
+    let lower = std.text.ascii_lower_str(name)
+    if lower.len() == 1 {
+        let c = lower.byte(0)
+        return if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) { .Some((move lower, true)) } else { .None }
+    }
+    if lower.starts_with("f") {
+        let n = std.num.parse_u64(lower[1..lower.len()]) ?? 0
+        return if n >= 1 && n <= 35 { .Some(("F$n", false)) } else { .None }
+    }
+    let known: [(str, bool); 15] = [
+        ("space", true), ("Tab", true), ("Return", true), ("Escape", true), ("BackSpace", true)
+        ("Delete", true), ("Home", true), ("End", true), ("Page_Up", true), ("Page_Down", true)
+        ("Insert", false), ("Pause", false), ("Print", false), ("Scroll_Lock", false), ("Menu", false)
+    ]
+    for (word, types) in known {
+        if std.text.eq_fold(name, word) { return .Some((word.clone(), types)) }
+    }
+    .None
+}
+
+priv fn close_keys(move state: Mutex<u64>) needs { VxX11 } { VxX11.keys_close(Mutex.into_inner(move state)) }
+
+/// `display` is normally empty, for `$DISPLAY`.
+/// `bind` again to change the chord. A refused chord leaves the old one working.
+/// Read `wake_fd` again and poll after every `bind`, and poll until `.None` on every wake.
+/// A held key is one `Down`, however often it repeats and whatever the caller does meanwhile.
+/// A lost display releases the key, and `wake_fd` turns `.None`.
+pub layer X11Hotkeys(display: str): vox.contracts.Hotkeys needs { VxX11 } {
+    // Zero until the first `bind`.
+    let keys: Mutex<u64> = Mutex.new(0u64)
+    defer close_keys(move keys)
+
+    fn bind(chord: str) fails { vox.contracts.HostError } {
+        let .Some(c) = parse_chord(chord) else { fail .Unsupported }
+        let rc = keys.with { mut k =>
+            if k == 0 { k = VxX11.keys_open(display) }
+            VxX11.keys_bind(k, c.key, c.mods)
+        }
+        if rc != 0 { fail host_error(rc) }
+    }
+
+    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+        match keys.with({ mut k => VxX11.keys_next(k) }) {
+            1 => .Some(.Down)
+            2 => .Some(.Up)
+            _ => .None
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        let fd = keys.with { mut k => VxX11.keys_fd(k) }
+        if fd < 0 { .None } else { .Some(fd) }
+    }
 }

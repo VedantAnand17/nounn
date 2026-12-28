@@ -1,0 +1,265 @@
+/// Every test needs the display of `xvfb-run`. The desk refuses any other, so none can press a
+/// key on a real desktop.
+namespace vox.linux.x11
+
+extern service VxDesk {
+    fn open() -> u64 = "vx_x11_desk_open"
+    fn focus(desk: u64, app: bool) = "vx_x11_desk_focus"
+    fn key(desk: u64, name: [u8], down: bool) -> i32 = "vx_x11_desk_key"
+    fn locks(desk: u64, on: bool) = "vx_x11_desk_locks"
+    fn map(desk: u64, name: [u8], offset: u32) = "vx_x11_desk_map"
+    fn take(desk: u64, name: [u8], mods: u32) = "vx_x11_desk_take"
+    fn copy(desk: u64, other: bool, text: [u8], hidden: bool) = "vx_x11_desk_copy"
+    fn paste(desk: u64, other: bool) = "vx_x11_desk_paste"
+    fn deaf(desk: u64, deaf: bool) = "vx_x11_desk_deaf"
+    fn reads(desk: u64, other: bool) -> u32 = "vx_x11_desk_reads"
+    fn pump(desk: u64) = "vx_x11_desk_pump"
+    fn got(desk: u64, other: bool, mut out: [u8]) -> i64 = "vx_x11_desk_got"
+    fn ready(fd: i32, timeout_ms: i32) -> bool = "vx_x11_desk_ready"
+    fn cut(fd: i32) = "vx_x11_desk_cut"
+    fn close(desk: u64) = "vx_x11_desk_close"
+}
+
+linear struct Desk { handle: u64 }
+
+fn Desk.open() -> Desk needs { VxDesk } {
+    let handle = VxDesk.open()
+    // Zero also means that this is not a display of `xvfb-run`.
+    assert handle != 0
+    Desk { handle }
+}
+
+fn Desk.close(move d: Desk) needs { VxDesk } {
+    let Desk { handle } = move d
+    VxDesk.close(handle)
+}
+
+fn Desk.press(d: Desk, key: str) needs { VxDesk } { assert VxDesk.key(d.handle, key, true) == 0 }
+
+fn Desk.release(d: Desk, key: str) needs { VxDesk } { assert VxDesk.key(d.handle, key, false) == 0 }
+
+fn drain() -> Vec<vox.contracts.HotkeyEdge> needs { vox.contracts.Hotkeys } {
+    let edges: Vec<vox.contracts.HotkeyEdge> = []
+    while true {
+        let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+        edges.push(edge)
+    }
+    edges
+}
+
+fn wakes(timeout_ms: i32) -> bool needs { VxDesk, vox.contracts.Hotkeys } {
+    let .Some(fd) = vox.contracts.Hotkeys.wake_fd() else { return false }
+    VxDesk.ready(fd, timeout_ms)
+}
+
+/// The failure of `bind`, or `.None`.
+fn refused(chord: str) -> Option<vox.contracts.HostError> needs { vox.contracts.Hotkeys } {
+    try { vox.contracts.Hotkeys.bind(chord)?; Option.None } catch { e => .Some(e) }
+}
+
+test "a chord yields Down then Up, and the app never sees it" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            assert vox.contracts.Hotkeys.wake_fd() is .None
+            vox.contracts.Hotkeys.bind("Ctrl+Space")?
+            assert drain().is_empty()
+            assert !wakes(0)
+            desk.press("Control_L")
+            desk.press("space")
+            assert wakes(1000)
+            assert drain() == [.Down]
+            // The modifier often goes first.
+            desk.release("Control_L")
+            assert drain().is_empty()
+            desk.release("space")
+            assert wakes(1000)
+            assert drain() == [.Up]
+            assert !wakes(0)
+            assert read_got(desk, false) == ""
+            // Without the modifier the key belongs to the app.
+            desk.press("space")
+            desk.release("space")
+            assert drain().is_empty()
+            assert read_got(desk, false) == " "
+        }
+    }
+}
+
+test "Num Lock and Caps Lock do not disable the chord" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        VxDesk.locks(desk.handle, true)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("super+v")?
+            desk.press("Super_L")
+            desk.press("v")
+            desk.release("v")
+            assert drain() == [.Down, .Up]
+        }
+    }
+}
+
+test "a lone right Alt works, and left Alt does not trigger it" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("Alt_R")?
+            desk.press("<LALT>")
+            desk.release("<LALT>")
+            assert drain().is_empty()
+            desk.press("<RALT>")
+            desk.release("<RALT>")
+            assert drain() == [.Down, .Up]
+        }
+    }
+}
+
+test "a held key repeats without a second Down, even after a caller has given up on it" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("F8")?
+            desk.press("F8")
+            assert drain() == [.Down]
+            // Escape resets the gesture here, which then takes any further Down for a new press.
+            desk.press("Escape")
+            desk.release("Escape")
+            desk.press("F8")
+            // The server really repeats: each wake below is another press that was swallowed.
+            for _ in 0..10 {
+                assert wakes(2000)
+                assert drain().is_empty()
+            }
+            desk.release("F8")
+            assert drain() == [.Up]
+            desk.press("F8")
+            assert drain() == [.Down]
+        }
+    }
+}
+
+test "a chord that another program holds is refused and the old one keeps working" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        VxDesk.take(desk.handle, "F9", 0)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("F8")?
+            assert refused("F9") == .Some(.Failed { code: E_TAKEN })
+            assert refused("F35") == .Some(.Unsupported)
+            assert refused("v") == .Some(.Unsupported)
+            desk.press("F8")
+            desk.release("F8")
+            assert drain() == [.Down, .Up]
+        }
+    }
+}
+
+test "rebinding while held releases the old key first" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("F8")?
+            desk.press("F8")
+            assert drain() == [.Down]
+            // The same chord changes nothing.
+            vox.contracts.Hotkeys.bind("f8")?
+            assert drain().is_empty()
+            vox.contracts.Hotkeys.bind("F9")?
+            assert drain() == [.Up]
+            desk.release("F8")
+            desk.press("F8")
+            desk.release("F8")
+            assert drain().is_empty()
+            desk.press("F9")
+            desk.release("F9")
+            assert drain() == [.Down, .Up]
+        }
+    }
+}
+
+test "a key still down from being picked starts nothing until it is pressed again" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            desk.press("F8")
+            vox.contracts.Hotkeys.bind("F8")?
+            for _ in 0..5 {
+                assert wakes(2000)
+                assert drain().is_empty()
+            }
+            desk.release("F8")
+            assert drain().is_empty()
+            desk.press("F8")
+            assert drain() == [.Down]
+        }
+    }
+}
+
+test "the grab follows a key that the keymap moves" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        defer VxDesk.map(desk.handle, "", 0)
+        VxDesk.map(desk.handle, "", 0)
+        VxDesk.map(desk.handle, "F35", 1)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("F35")?
+            desk.press("spare")
+            assert drain().is_empty()
+            desk.release("spare")
+            VxDesk.map(desk.handle, "", 1)
+            VxDesk.map(desk.handle, "F35", 0)
+            assert wakes(1000)
+            assert drain().is_empty()
+            desk.press("spare")
+            assert drain() == [.Down]
+            desk.release("spare")
+            assert drain() == [.Up]
+        }
+    }
+}
+
+test "a lost display releases the key, goes quiet and can be bound again" {
+    provide { VxX11, VxDesk } {
+        let desk = Desk.open()
+        defer Desk.close(move desk)
+        provide { X11Hotkeys("") } {
+            vox.contracts.Hotkeys.bind("F8")?
+            desk.press("F8")
+            assert drain() == [.Down]
+            let .Some(fd) = vox.contracts.Hotkeys.wake_fd() else { assert false; return }
+            VxDesk.cut(fd)
+            assert drain() == [.Up]
+            assert vox.contracts.Hotkeys.wake_fd() is .None
+            desk.release("F8")
+            vox.contracts.Hotkeys.bind("F8")?
+            desk.press("F8")
+            assert drain() == [.Down]
+        }
+        provide { X11Hotkeys(":no-such-display") } {
+            assert refused("F8") == .Some(.Unsupported)
+            assert vox.contracts.Hotkeys.poll() is .None
+        }
+    }
+}
+
+test "chords name a key that is safe to take from every app" {
+    assert parse_chord("ctrl + Space") == .Some(Chord { key: "space", mods: CTRL })
+    assert parse_chord("Super+Shift+V") == .Some(Chord { key: "v", mods: SUPER | SHIFT })
+    assert parse_chord("f12") == .Some(Chord { key: "F12" })
+    assert parse_chord("alt+page_up") == .Some(Chord { key: "Page_Up", mods: ALT })
+    assert parse_chord("Right Alt") == .Some(Chord { key: "<RALT>" })
+    assert parse_chord("ISO_Level3_Shift") == .Some(Chord { key: "<RALT>" })
+    assert parse_chord("Pause") == .Some(Chord { key: "Pause" })
+    for bad in ["", "v", "shift+v", "space", "F36", "ctrl+", "ctrl", "ctrl+ctrl+v", "hyper+v", "ctrl+Alt_R", "ü"] {
+        assert parse_chord(bad) is .None
+    }
+}

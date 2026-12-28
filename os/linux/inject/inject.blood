@@ -1,8 +1,336 @@
-/// Wayland text delivery through installed helpers. L4 replaces the stub.
+/// Wayland text delivery through installed helpers.
+/// wlroots types with `wtype`. Everywhere else, and when typing is refused, the text goes on the
+/// clipboard and `ydotool` presses the paste keys. If that fails, the text stays on the clipboard.
 namespace vox.linux.inject
 
-pub layer DesktopInjector: vox.contracts.Injector {
-    fn start(_session_id: u64, _text: str) fails { vox.contracts.HostError } { fail .Unsupported }
-    fn poll() -> Option<vox.contracts.Delivery> { .None }
-    fn cancel(_session_id: u64) -> bool { false }
+const HELPER_NS: u64 = 2_000_000_000
+/// `wtype` waits for the compositor after every key.
+const TYPING_NS_PER_BYTE: u64 = 20_000_000
+
+/// `Failed` codes. History still has the text in both cases.
+pub const E_BUSY: i32 = -5
+pub const E_CLIPBOARD: i32 = -20
+
+/// Read once by each `start`.
+@derive(Eq, Show)
+pub struct Options {
+    /// From `is_wlroots`. Allows direct typing and clipboard restore.
+    pub wlroots: bool = false
+    pub paste: vox.contracts.PasteChord = .CtrlV
+    /// App ID of the focused window, if the desktop tells. Turns Ctrl+V into Ctrl+Shift+V in terminals.
+    pub focused: Option<str> = .None
+    /// How long the app gets to read a paste before the old clipboard returns. `.None` keeps the
+    /// text there: no delay is known to suit every app, so set this only from measurements.
+    pub restore_after_ns: Option<u64> = .None
+}
+
+/// Settings that the frozen `Injector` contract has no room for.
+pub service InjectorOptions {
+    fn configure(move options: Options)
+}
+
+/// True if `XDG_CURRENT_DESKTOP` names a compositor with virtual-keyboard and data-control.
+pub fn is_wlroots(current_desktop: str) -> bool {
+    for name in current_desktop.split(":") {
+        for known in ["hyprland", "sway", "wlroots"] {
+            if std.text.eq_fold(name, known) { return true }
+        }
+    }
+    false
+}
+
+pub fn is_terminal(app_id: str) -> bool {
+    let known: [str; 15] = [
+        "org.gnome.terminal", "org.gnome.console", "org.gnome.ptyxis", "com.mitchellh.ghostty"
+        "org.kde.konsole", "org.wezfurlong.wezterm", "com.gexperts.tilix", "kitty", "alacritty"
+        "foot", "footclient", "xfce4-terminal", "terminator", "ghostty", "xterm"
+    ]
+    for id in known {
+        if std.text.eq_fold(app_id, id) { return true }
+    }
+    false
+}
+
+fn chord(o: Options) -> vox.contracts.PasteChord {
+    let terminal = if o.focused is .Some(id) { is_terminal(id) } else { false }
+    if terminal && o.paste is .CtrlV { .CtrlShiftV } else { o.paste }
+}
+
+/// ydotool 1.0 syntax, by Linux key code: 29 Ctrl, 42 Shift, 47 V, 110 Insert.
+fn keys(chord: vox.contracts.PasteChord) -> Vec<str> {
+    match chord {
+        .CtrlV => ["key", "29:1", "47:1", "47:0", "29:0"]
+        .CtrlShiftV => ["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
+        .ShiftInsert => ["key", "42:1", "110:1", "110:0", "42:0"]
+    }
+}
+
+/// `Offers` and `Saving` read the old clipboard. `Claiming` proves that ours is in place.
+@derive(Copy)
+enum Step { Queued, Typing, Offers, Saving, Claiming, Copying, Primary, Pasting, Settling, Restoring }
+
+/// `Again` when the next step can start at once.
+@derive(Copy)
+enum Progress { Wait, Again, Done { delivery: Option<vox.contracts.Delivery> } }
+
+enum JobState { Running, Ended { end: HelperEnd } }
+
+struct Operation {
+    session_id: u64
+    text: str
+    options: Options
+    step: Step = .Queued
+    /// Helper of the current step, and when to give up on it. Also ends `Settling`.
+    job: Option<u64> = .None
+    deadline: u64 = 0
+    /// A `wl-copy --foreground` that serves our text. The compositor ends it as soon as anyone
+    /// else copies, even the same bytes. While it runs, both ownership and generation are ours.
+    owner: Option<u64> = .None
+    saved: str = ""
+    /// Something may have reached the app. From here on nothing is cancelled or sent again.
+    dispatched: bool = false
+    cancelled: bool = false
+}
+
+fn copy(text: str, option: Option<str>) -> Helper {
+    let args: Vec<str> = ["--type", "text/plain"]
+    if option is .Some(o) { args.push(o.clone()) }
+    Helper { program: "wl-copy", args: move args, input: text.clone() }
+}
+
+fn read_clipboard() -> Helper {
+    Helper { program: "wl-paste", args: ["--no-newline", "--type", "text"], capture: .Output }
+}
+
+/// Only text can be saved, and never what a password manager marked.
+fn worth_saving(types: str) -> bool {
+    let text = false
+    for t in types.lines() {
+        if t == "x-kde-passwordManagerHint" { return false }
+        if t.starts_with("text/plain") || t == "UTF8_STRING" { text = true }
+    }
+    text
+}
+
+fn Operation.run(mut op: Operation, step: Step, move helper: Helper) needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    op.job = .Some(Process.spawn(move helper)?)
+    op.step = step
+    op.deadline = std.sys.Clock.now() + HELPER_NS
+}
+
+/// For steps with a fallback, which does not depend on why the helper could not start.
+fn Operation.try_run(mut op: Operation, step: Step, move helper: Helper) -> bool needs { Process, std.sys.Clock } {
+    try { op.run(step, move helper)?; true } catch {
+        vox.contracts.HostError.PermissionDenied | vox.contracts.HostError.Unsupported => false
+        vox.contracts.HostError.DeviceLost | vox.contracts.HostError.Failed { .. } => false
+    }
+}
+
+/// A helper that runs out of time is killed and counts as failed.
+fn Operation.job_state(mut op: Operation) -> JobState needs { Process, std.sys.Clock } {
+    let failed = HelperEnd { ok: false, output: .None }
+    let .Some(job) = op.job else { return .Ended { end: move failed } }
+    if Process.poll(job) is .Some(end) {
+        op.job = .None
+        return .Ended { end }
+    }
+    if std.sys.Clock.now() < op.deadline { return .Running }
+    op.stop_job()
+    .Ended { end: move failed }
+}
+
+fn Operation.stop_job(mut op: Operation) needs { Process } {
+    if op.job.take() is .Some(job) { Process.kill(job) }
+}
+
+/// Still ours, if it was ever claimed.
+fn Operation.owns(mut op: Operation) -> bool needs { Process } {
+    let .Some(owner) = op.owner else { return false }
+    if Process.poll(owner) is .None { return true }
+    op.owner = .None
+    false
+}
+
+fn Operation.finish(mut op: Operation, delivery: vox.contracts.Delivery) -> Progress needs { Process } {
+    if op.owner.take() is .Some(owner) { Process.release(owner) }
+    .Done { delivery: if op.cancelled { .None } else { .Some(delivery) } }
+}
+
+fn Operation.advance(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    match op.step {
+        .Queued => {
+            if !op.options.wlroots { return op.copy_plain()? }
+            let typed = Helper { program: "wtype", args: ["-"], input: op.text.clone(), capture: .Errors }
+            if !op.try_run(.Typing, move typed) { return op.save_first()? }
+            op.dispatched = true
+            op.deadline += op.text.len() * TYPING_NS_PER_BYTE
+            .Again
+        }
+        .Typing => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if end.ok { return op.finish(.Typed) }
+            // `wtype` says this before its first key. After any other failure, part of the text may
+            // be in the app, so pasting would repeat it.
+            let errors = end.output ?? ""
+            if errors.contains("does not support the virtual keyboard") || errors.contains("Wayland connection failed") {
+                op.dispatched = false
+                return op.save_first()?
+            }
+            op.copy_plain()?
+        }
+        .Offers => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if !end.ok || !worth_saving(end.output ?? "") { return op.copy_plain()? }
+            if op.try_run(.Saving, read_clipboard()) { .Again } else { op.copy_plain()? }
+        }
+        .Saving => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            op.saved = end.output ?? ""
+            if !end.ok || op.saved.is_empty() { return op.copy_plain()? }
+            op.owner = .Some(Process.spawn(copy(op.text, .Some("--foreground")))?)
+            op.run(.Claiming, read_clipboard())?
+            .Again
+        }
+        .Claiming => {
+            // The owner says when it loses the clipboard but not when it gets it, so read it back.
+            let claiming = op.deadline
+            if !op.owns() { fail .Failed { code: E_CLIPBOARD } }
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if end.ok && end.output == .Some(op.text.clone()) {
+                return if op.cancelled { op.restore() } else { op.primary_or_paste()? }
+            }
+            if std.sys.Clock.now() >= claiming { fail .Failed { code: E_CLIPBOARD } }
+            op.run(.Claiming, read_clipboard())?
+            op.deadline = claiming
+            .Wait
+        }
+        .Copying => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if !end.ok { fail .Failed { code: E_CLIPBOARD } }
+            if op.dispatched { op.finish(.ClipboardOnly) } else { op.primary_or_paste()? }
+        }
+        .Primary => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if end.ok { op.paste()? } else { op.finish(.ClipboardOnly) }
+        }
+        .Pasting => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if !end.ok { return op.finish(.ClipboardOnly) }
+            if op.owner is .None { return op.finish(.Pasted) }
+            op.step = .Settling
+            op.deadline = std.sys.Clock.now() + (op.options.restore_after_ns ?? 0)
+            .Again
+        }
+        .Settling => {
+            if !op.owns() { return op.finish(.Pasted) }
+            if std.sys.Clock.now() < op.deadline { .Wait } else { op.restore() }
+        }
+        .Restoring => {
+            let .Ended { end } = op.job_state() else { return .Wait }
+            if end.ok && op.owner.take() is .Some(owner) { Process.kill(owner) }
+            op.finish(.Pasted)
+        }
+    }
+}
+
+/// Reads the old clipboard first if it is to come back.
+fn Operation.save_first(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    if op.options.restore_after_ns is .None { return op.copy_plain()? }
+    let offers = Helper { program: "wl-paste", args: ["--list-types"], capture: .Output }
+    if op.try_run(.Offers, move offers) { .Again } else { op.copy_plain()? }
+}
+
+/// `wl-copy` exits once the clipboard is set and serves it from the background. That proves
+/// nothing about later owners, so this way never restores.
+fn Operation.copy_plain(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    op.run(.Copying, copy(op.text, .None))?
+    .Again
+}
+
+/// Terminals take Shift+Insert from the primary selection, other apps from the clipboard.
+fn Operation.primary_or_paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    if !(chord(op.options) is .ShiftInsert) { return op.paste()? }
+    if op.try_run(.Primary, copy(op.text, .Some("--primary"))) { .Again } else { op.finish(.ClipboardOnly) }
+}
+
+fn Operation.paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+    // A copy made since `Claiming` must be neither pasted nor replaced.
+    if op.owner is .Some(_) && !op.owns() { fail .Failed { code: E_CLIPBOARD } }
+    let press = Helper { program: "ydotool", args: keys(chord(op.options)) }
+    if !op.try_run(.Pasting, move press) { return op.finish(.ClipboardOnly) }
+    op.dispatched = true
+    .Again
+}
+
+/// Callers check `owns` in the same poll.
+fn Operation.restore(mut op: Operation) -> Progress needs { Process, std.sys.Clock } {
+    if op.try_run(.Restoring, copy(op.saved, .None)) { .Again } else { op.finish(.Pasted) }
+}
+
+struct State { options: Options = Options {}, op: Option<Operation> = .None }
+
+/// Call `configure` before the first `start` and after every settings or focus change.
+pub layer DesktopInjector: vox.contracts.Injector, InjectorOptions needs { Process, std.sys.Clock } {
+    let state: Mutex<State> = Mutex.new(State {})
+
+    fn configure(move options: Options) {
+        state.with { mut st => st.options = move options }
+    }
+
+    /// Only queues. The first `poll` starts the first helper.
+    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+        state.with { mut st =>
+            if st.op is .Some(_) { fail vox.contracts.HostError.Failed { code: E_BUSY } }
+            st.op = .Some(Operation { session_id, text: text.clone(), options: st.options.clone() })
+        }
+    }
+
+    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+        state.with { mut st =>
+            let .Some(op) = st.op.take() else { return .None }
+            while true {
+                let progress = try { op.advance()? } catch {
+                    e => {
+                        op.stop_job()
+                        if op.owner.take() is .Some(owner) { Process.kill(owner) }
+                        if op.cancelled { return .None }
+                        fail e
+                    }
+                }
+                match progress {
+                    .Again => {}
+                    .Wait => {
+                        st.op = .Some(move op)
+                        return .None
+                    }
+                    .Done { delivery } => return delivery
+                }
+            }
+            .None
+        }
+    }
+
+    fn cancel(session_id: u64) -> bool {
+        state.with { mut st =>
+            let .Some(op) = st.op.take() else { return false }
+            let accepted = op.session_id == session_id && !op.dispatched && !op.cancelled
+            if !accepted {
+                st.op = .Some(move op)
+                return false
+            }
+            op.cancelled = true
+            if op.owner is .Some(_) {
+                // Finish the claim first, so that the restore cannot race it.
+                if !(op.step is .Claiming) {
+                    op.stop_job()
+                    op.step = .Settling
+                    op.deadline = 0
+                }
+                st.op = .Some(move op)
+            } else {
+                op.stop_job()
+            }
+            true
+        }
+    }
 }

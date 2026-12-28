@@ -1,0 +1,175 @@
+/// Installed helper programs, run as children of the main loop. Nothing here waits.
+namespace vox.linux.inject
+
+/// Larger clipboards are not worth saving.
+const MAX_OUTPUT: u64 = 1_048_576
+
+@derive(Copy, Eq, Show)
+pub enum Capture { Nothing, Output, Errors }
+
+/// `input` reaches the program on stdin only. Everyone on the machine can read `args`.
+pub struct Helper {
+    pub program: str
+    pub args: Vec<str>
+    pub input: str = ""
+    pub capture: Capture = .Nothing
+}
+
+/// `ok` needs exit status 0 and all input taken. `output` is what `capture` asked for, or `.None`
+/// if it was too long or not UTF-8.
+@derive(Eq, Show)
+pub struct HelperEnd { pub ok: bool, pub output: Option<str> }
+
+pub service Process {
+    /// Fails `.Unsupported` if the program is not installed.
+    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError }
+    /// `.Some` once, and then the job is forgotten.
+    fn poll(job: u64) -> Option<HelperEnd>
+    fn kill(job: u64)
+    /// Lets the program run on by itself, even after this layer is gone.
+    fn release(job: u64)
+}
+
+struct Child {
+    job: u64
+    io: std.sys.IoChild
+    input: Vec<u8>
+    sent: u64 = 0
+    refused: bool = false
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    flooded: bool = false
+    released: bool = false
+}
+
+/// Moves whatever the pipes will take now. `.Some` once the child has exited and closed them.
+fn Child.advance(mut c: Child) -> Option<bool> needs { std.sys.Process } {
+    while !c.refused && c.sent < c.input.len() {
+        try { c.sent += c.io.write_some(c.input[c.sent..c.input.len()])? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock { break }
+                c.refused = true
+            }
+        }
+    }
+    if c.refused || c.sent == c.input.len() { c.io.close_stdin() }
+    let open = true
+    while open {
+        // Zero polls once: nothing there is `TimedOut`, and end of file reads 0 bytes.
+        let n = try { c.io.read_stdout_within(mut c.output, 0)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { break }
+                0u64
+            }
+        }
+        open = n > 0
+        if c.output.len() > MAX_OUTPUT {
+            c.flooded = true
+            c.output.clear()
+        }
+    }
+    if open { return .None }
+    let exit = c.io.try_wait() ?? Option.Some(std.sys.Exit.Unknown)
+    let .Some(status) = exit else { return .None }
+    .Some(status == std.sys.Exit.Code { code: 0 } && !c.refused)
+}
+
+/// Collects an exited child. `wait` leaves alone what the program itself left in the background.
+fn Child.reap(move c: Child) -> Option<str> needs { std.sys.Process } {
+    let Child { io, output, flooded, .. } = move c
+    // The exit is already known. Only the handle is left to give back.
+    let closed = try { let _ = std.sys.IoChild.wait(move io)?; true } catch { std.sys.IoError { .. } => false }
+    if flooded || !closed { return .None }
+    try { .Some(output.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+struct Pool { next: u64 = 1, children: Vec<Child> = Vec.new_linear<Child>() }
+
+fn Pool.take(mut p: Pool, job: u64) -> Option<Child> {
+    let .Some(i) = p.children.find_index({ c => c.job == job }) else { return .None }
+    p.children.try_remove(i)
+}
+
+/// Collects released programs that have finished since.
+fn Pool.sweep(mut p: Pool) needs { std.sys.Process } {
+    let jobs: Vec<u64> = []
+    for c in p.children { if c.released { jobs.push(c.job) } }
+    for job in jobs {
+        let .Some(c) = p.take(job) else { continue }
+        if c.advance() is .Some(_) { let _ = Child.reap(move c) } else { p.children.push_linear(move c) }
+    }
+}
+
+priv fn close_pool(move state: Mutex<Pool>) needs { std.sys.Process } {
+    let Pool { children, .. } = Mutex.into_inner(move state)
+    Vec.drain_with(move children, { move c =>
+        let Child { io, released, .. } = move c
+        if released {
+            match std.sys.IoChild.detach(move io) {
+                .Ok(_) => {}
+                .Err(e) => {
+                    let std.sys.IoDetachError { child, .. } = move e
+                    std.sys.IoChild.abort(move child)
+                }
+            }
+        } else {
+            std.sys.IoChild.abort(move io)
+        }
+    })
+}
+
+pub layer HelperProcess: Process needs { std.sys.Process } {
+    let state: Mutex<Pool> = Mutex.new(Pool {})
+    defer close_pool(move state)
+
+    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError } {
+        let Helper { program, args, input, capture } = move helper
+        let cmd = std.sys.command(program)
+        cmd.args = move args
+        let options = std.sys.SpawnOptions.piped()
+        options.stdout = if capture is .Nothing { std.sys.Stream.Null } else { std.sys.Stream.Capture }
+        options.stderr = if capture is .Errors { std.sys.Stream.MergeStdout } else { std.sys.Stream.Null }
+        let io = try { std.sys.spawn_io(cmd, options)? } catch {
+            std.sys.IoError { kind, .. } => match kind {
+                .NotFound => fail vox.contracts.HostError.Unsupported
+                .Denied | .NotPermitted => fail vox.contracts.HostError.PermissionDenied
+                _ => fail vox.contracts.HostError.Failed { code: -1 }
+            }
+        }
+        state.with { mut st =>
+            st.sweep()
+            let c = Child { job: st.next, io: move io, input: std.bytes.of_str(input) }
+            let _ = c.advance()
+            st.next += 1
+            let job = c.job
+            st.children.push_linear(move c)
+            job
+        }
+    }
+
+    fn poll(job: u64) -> Option<HelperEnd> {
+        state.with { mut st =>
+            let .Some(c) = st.take(job) else { return .None }
+            if c.advance() is .Some(ok) { return .Some(HelperEnd { ok, output: Child.reap(move c) }) }
+            st.children.push_linear(move c)
+            .None
+        }
+    }
+
+    fn kill(job: u64) {
+        state.with { mut st =>
+            if st.take(job) is .Some(c) {
+                let Child { io, .. } = move c
+                std.sys.IoChild.abort(move io)
+            }
+        }
+    }
+
+    fn release(job: u64) {
+        state.with { mut st =>
+            if st.take(job) is .Some(c) {
+                c.released = true
+                st.children.push_linear(move c)
+            }
+        }
+    }
+}

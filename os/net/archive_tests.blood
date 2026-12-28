@@ -1,0 +1,70 @@
+namespace vox.net
+
+priv fn archive_result() -> vox.contracts.ArchiveEnd needs { std.sys.Clock, vox.contracts.Archive }
+        fails { vox.contracts.HostError } {
+    let timer = std.time.Timer.start()
+    while timer.elapsed_ms() < 5000 {
+        if vox.contracts.Archive.poll()? is .Some(result) { return result }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    fail .DeviceLost
+}
+
+test "tar bzip2 flattens only required files under the exact root and bounds skipped bytes" {
+    provide { VxArchive, LibArchive, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "archive")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let cases = ["good", "plain", "duplicate", "hard", "symlink", "device", "pax", "traversal",
+                     "absolute", "backslash", "unknown", "drive", "dot", "empty"]
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["os/net/archive_fixtures.py", root.clone()]
+        for name in cases { cmd.args.push(name.clone()) }
+        let _ = std.sys.Process.run(cmd)?
+        let stage = temp.join("stage")?
+        let job = vox.contracts.ArchiveJob {
+            root: "root", archive: "", dest: stage.clone(),
+            required: [.{ name: "model", bytes: 3 }], skip_directories: ["extra"],
+            skip_files: [.{ name: "extra/readme", bytes: 3 }], max_entries: 8, max_expanded_bytes: 30
+        }
+        for name in cases {
+            job.archive = temp.join(name)?
+            std.sys.Fs.create_dir_mode(stage, 0o700)?
+            vox.contracts.Archive.start(job)?
+            let result = archive_result()?
+            if name == "good" {
+                assert result is .Done
+                assert std.sys.Fs.list(stage)?.len() == 1
+                assert std.sys.Fs.read_text("${stage}/model")? == "abc"
+                assert std.sys.Fs.stat("${stage}/model")?.mode & 0o777 == 0o600
+            } else {
+                assert result is .Failed { .. }
+            }
+            assert !std.sys.Fs.exists("${root}/outside")?
+            std.sys.Fs.remove_tree(stage)?
+        }
+        job.archive = temp.join("good")?
+        for scenario in ["bytes", "count", "root", "size", "missing", "nofollow", "cancel"] {
+            std.sys.Fs.create_dir_mode(stage, 0o700)?
+            let bad = job.clone()
+            if scenario == "bytes" { bad.max_expanded_bytes = 5 }
+            if scenario == "count" { bad.max_entries = 3 }
+            if scenario == "root" { bad.root = "wrong" }
+            if scenario == "size" { bad.required[0].bytes = 4 }
+            if scenario == "missing" { bad.required.push(.{ name: "missing", bytes: 1 }) }
+            if scenario == "nofollow" { std.sys.Fs.symlink("${root}/outside", "${stage}/model")? }
+            vox.contracts.Archive.start(bad)?
+            if scenario == "cancel" {
+                vox.contracts.Archive.cancel()
+                assert try { vox.contracts.Archive.start(bad)?; false } catch {
+                    vox.contracts.HostError.Failed { .. } => true, _ => ?
+                }
+                assert archive_result()? is .Cancelled
+            } else {
+                assert archive_result()? is .Failed { .. }
+            }
+            assert !std.sys.Fs.exists("${root}/outside")?
+            std.sys.Fs.remove_tree(stage)?
+        }
+    }
+}

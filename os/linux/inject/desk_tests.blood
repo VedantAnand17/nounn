@@ -1,0 +1,139 @@
+/// The simulated desktop behind `inject_tests.blood`: helpers, both selections and their owner.
+namespace vox.linux.inject
+
+/// Labels name a program and the option that sets its role, such as `wl-copy --primary`.
+struct DeskState {
+    next: u64 = 1
+    log: Vec<str> = []
+    missing: Vec<str> = []
+    broken: Vec<str> = []
+    held: Vec<str> = []
+    waiting: Vec<(u64, str, str)> = []
+    ends: Vec<(u64, HelperEnd)> = []
+    types: str = "text/plain;charset=utf-8\ntext/plain\nUTF8_STRING\n"
+    errors: str = ""
+    clipboard: str = "old"
+    primary: str = ""
+    owner: Option<u64> = .None
+    delivered: Vec<str> = []
+}
+
+service Desk {
+    fn lacks(label: str)
+    fn breaks(label: str, errors: str)
+    /// Keeps the program running until `resume`.
+    fn holds(label: str)
+    fn resume(label: str)
+    fn offers(types: str)
+    /// The user copies something, which ends a foreground owner.
+    fn copy(text: str)
+    fn log() -> Vec<str>
+    fn clipboard() -> str
+    /// What the focused app received, as `typed:` or `pasted:`.
+    fn delivered() -> Vec<str>
+    fn running() -> u64
+}
+
+fn DeskState.own(mut d: DeskState, text: str, owner: Option<u64>) {
+    if std.mem.replace(mut d.owner, owner) is .Some(old) {
+        d.ends.push((old, HelperEnd { ok: true, output: .None }))
+    }
+    d.clipboard = text.clone()
+}
+
+fn DeskState.act(mut d: DeskState, job: u64, label: str, input: str) {
+    let end = HelperEnd { ok: true, output: .None }
+    if d.broken.contains(label) {
+        end = HelperEnd { ok: false, output: .Some(d.errors.clone()) }
+    } else if label == "wl-copy --foreground" {
+        d.own(input, .Some(job))
+        return
+    } else if label == "wl-copy" {
+        d.own(input, .None)
+    } else if label == "wl-copy --primary" {
+        d.primary = input.clone()
+    } else if label == "wl-paste --list-types" {
+        end.output = .Some(d.types.clone())
+    } else if label == "wl-paste" {
+        end.output = .Some(d.clipboard.clone())
+    } else if label == "wtype" {
+        d.delivered.push("typed:$input")
+    } else {
+        d.delivered.push(if label.contains(" 110:1") { "pasted:${d.primary}" } else { "pasted:${d.clipboard}" })
+    }
+    d.ends.push((job, move end))
+}
+
+fn label_of(h: Helper) -> str {
+    if h.program == "ydotool" { return "ydotool ${std.text.join(h.args, " ")}" }
+    for role in ["--foreground", "--primary", "--list-types"] {
+        if h.args.contains(role) { return "${h.program} $role" }
+    }
+    h.program.clone()
+}
+
+layer FakeProcess: Process, Desk {
+    let state: Shared<Mutex<DeskState>> = Shared.new_mutex(DeskState {})
+
+    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError } {
+        state.with_mutex { mut d =>
+            // Everyone on the machine can read argv.
+            for a in helper.args { assert !a.contains("hello") && !a.contains("old") }
+            if d.missing.contains(helper.program) { fail vox.contracts.HostError.Unsupported }
+            let label = label_of(helper)
+            let job = d.next
+            d.next += 1
+            d.log.push(label.clone())
+            if d.held.contains(label) {
+                d.waiting.push((job, move label, helper.input.clone()))
+            } else {
+                d.act(job, label, helper.input)
+            }
+            job
+        }
+    }
+
+    fn poll(job: u64) -> Option<HelperEnd> {
+        state.with_mutex { mut d =>
+            let .Some(i) = d.ends.find_index({ e => e.0 == job }) else { return .None }
+            let .Some(end) = d.ends.try_remove(i) else { return .None }
+            .Some(move end.1)
+        }
+    }
+
+    fn kill(job: u64) {
+        state.with_mutex { mut d =>
+            d.waiting.retain({ w => w.0 != job })
+            if d.owner == .Some(job) {
+                d.owner = .None
+                d.clipboard = ""
+            }
+        }
+    }
+
+    fn release(_job: u64) {}
+
+    fn lacks(label: str) { state.with_mutex { mut d => d.missing.push(label.clone()) } }
+    fn breaks(label: str, errors: str) {
+        state.with_mutex { mut d =>
+            d.broken.push(label.clone())
+            d.errors = errors.clone()
+        }
+    }
+    fn holds(label: str) { state.with_mutex { mut d => d.held.push(label.clone()) } }
+    fn resume(label: str) {
+        state.with_mutex { mut d =>
+            d.held.retain({ h => h != label })
+            let waiting = std.mem.replace(mut d.waiting, [])
+            for (job, name, input) in move waiting {
+                if name == label { d.act(job, name, input) } else { d.waiting.push((job, name, input)) }
+            }
+        }
+    }
+    fn offers(types: str) { state.with_mutex { mut d => d.types = types.clone() } }
+    fn copy(text: str) { state.with_mutex { mut d => d.own(text, .None) } }
+    fn log() -> Vec<str> { state.with_mutex { mut d => d.log.clone() } }
+    fn clipboard() -> str { state.with_mutex { mut d => d.clipboard.clone() } }
+    fn delivered() -> Vec<str> { state.with_mutex { mut d => d.delivered.clone() } }
+    fn running() -> u64 { state.with_mutex { mut d => d.waiting.len() } }
+}

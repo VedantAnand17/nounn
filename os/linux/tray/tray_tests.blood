@@ -1,0 +1,260 @@
+/// Every test plays the desktop on the private bus of `dbus-run-session`. The host refuses a
+/// login session's bus, so none can put an icon or a notification on a real desktop.
+namespace vox.linux.tray
+
+extern service VxHost {
+    fn address(mut out: [u8]) -> i64 = "vx_tray_host_address"
+    fn open() -> u64 = "vx_tray_host_open"
+    fn watch(host: u64, on: bool) = "vx_tray_host_watch"
+    fn panel(host: u64, on: bool) = "vx_tray_host_panel"
+    fn pump(host: u64) = "vx_tray_host_pump"
+    fn call(host: u64, path: [u8], interface: [u8], member: [u8], args: [u8]) = "vx_tray_host_call"
+    fn log(host: u64, mut out: [u8]) -> i64 = "vx_tray_host_log"
+    fn reply(host: u64, mut out: [u8]) -> i64 = "vx_tray_host_reply"
+    fn ready(fd: i32) -> bool = "vx_tray_host_ready"
+    fn cut(tray: u64) = "vx_tray_host_cut"
+    fn close(host: u64) = "vx_tray_host_close"
+}
+
+const ITEM: str = "org.kde.StatusNotifierItem"
+const MENU: str = "com.canonical.dbusmenu"
+const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+
+linear struct Host { handle: u64, address: str }
+
+fn Host.open() -> Host needs { VxHost } {
+    let handle = VxHost.open()
+    // Zero also means that this is not a private bus.
+    assert handle != 0
+    let buf: Vec<u8> = Vec.filled(256, 0)
+    let n = VxHost.address(mut buf)
+    Host { handle, address: text(buf, n) }
+}
+
+fn Host.close(move h: Host) needs { VxHost } {
+    let Host { handle, .. } = move h
+    VxHost.close(handle)
+}
+
+fn text(buf: Vec<u8>, n: i64) -> str { std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "<not UTF-8>" }
+
+fn Host.log(h: Host) -> str needs { VxHost } {
+    let buf: Vec<u8> = Vec.filled(2048, 0)
+    let n = VxHost.log(h.handle, mut buf)
+    text(buf, n)
+}
+
+/// Runs both ends until neither has more to say, and returns the commands. Like the main loop, it
+/// polls only when the wake descriptor is ready, and that must fall silent in the end.
+fn settle(h: Host) -> Vec<vox.contracts.TrayCommand> needs { VxHost, vox.contracts.Tray } {
+    let commands: Vec<vox.contracts.TrayCommand> = []
+    let quiet = 0u64
+    let .Some(fd) = vox.contracts.Tray.wake_fd() else { assert false; return commands }
+    while quiet < 10 {
+        VxHost.pump(h.handle)
+        quiet += 1
+        if !VxHost.ready(fd) { continue }
+        quiet = 0
+        while true {
+            let .Some(command) = vox.contracts.Tray.poll() else { break }
+            commands.push(command)
+        }
+    }
+    commands
+}
+
+/// The tray's answer to a call that yields no command.
+fn ask(h: Host, path: str, interface: str, member: str, args: str) -> str needs { VxHost, vox.contracts.Tray } {
+    VxHost.call(h.handle, path, interface, member, args)
+    assert settle(h).is_empty()
+    let buf: Vec<u8> = Vec.filled(16384, 0)
+    let n = VxHost.reply(h.handle, mut buf)
+    text(buf, n)
+}
+
+fn property(h: Host, name: str) -> str needs { VxHost, vox.contracts.Tray } {
+    ask(h, "/StatusNotifierItem", PROPERTIES, "Get", "$ITEM $name")
+}
+
+fn menu(h: Host, member: str, args: str) -> str needs { VxHost, vox.contracts.Tray } {
+    ask(h, "/MenuBar", MENU, member, args)
+}
+
+test "the item is listed and says what a panel needs" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        VxHost.watch(host.handle, true)
+        VxHost.panel(host.handle, true)
+        provide { DbusTray(host.address) } {
+            assert vox.contracts.Tray.wake_fd() is .None
+            assert vox.contracts.Tray.poll() is .None
+            vox.contracts.Tray.show(.Idle)?
+            assert !TrayStatus.visible()
+            assert settle(host).is_empty()
+            assert host.log() == "Register"
+            assert TrayStatus.visible()
+            assert property(host, "Category") == "ok:ApplicationStatus"
+            assert property(host, "Id") == "ok:vox"
+            assert property(host, "Title") == "ok:Vox"
+            assert property(host, "Status") == "ok:Active"
+            assert property(host, "Menu") == "ok:/MenuBar"
+            assert property(host, "ItemIsMenu") == "ok:1"
+            assert property(host, "ToolTip") == "ok:(,[],Vox,Ready)"
+            assert property(host, "Nonsense").starts_with("error:")
+            let all = ask(host, "/StatusNotifierItem", PROPERTIES, "GetAll", ITEM)
+            for name in ["(Category,ApplicationStatus)", "(IconPixmap,[(22,22,<1936:", "(64,64,<16384:", "(WindowId,0)"] {
+                assert all.contains(name)
+            }
+            let xml = ask(host, "/StatusNotifierItem", "org.freedesktop.DBus.Introspectable", "Introspect", "")
+            assert xml.contains("<interface name='$ITEM'>") && xml.ends_with("</node>")
+            assert ask(host, "/Other", ITEM, "Activate", "0 0").starts_with("error:")
+        }
+    }
+}
+
+test "each face changes the icon and tells the panel" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        VxHost.watch(host.handle, true)
+        provide { DbusTray(host.address) } {
+            vox.contracts.Tray.show(.Idle)?
+            let _ = settle(host)
+            let seen: Vec<str> = [property(host, "IconPixmap")]
+            assert host.log() == "Register"
+            let steps: [(vox.contracts.TrayFace, str, str); 3] = [
+                (.Listening, "NewIcon NewToolTip LayoutUpdated:2,0", "Listening")
+                (.Working, "NewIcon NewToolTip LayoutUpdated:3,0", "Transcribing")
+                (.Error, "NewIcon NewToolTip", "Something went wrong")
+            ]
+            for (face, signals, tip) in steps {
+                vox.contracts.Tray.show(face)?
+                vox.contracts.Tray.show(face)?
+                let icon = property(host, "IconPixmap")
+                assert host.log() == signals
+                assert property(host, "ToolTip") == "ok:(,[],Vox,$tip)"
+                for old in seen { assert icon != old }
+                seen.push(icon)
+            }
+            vox.contracts.Tray.show(.Idle)?
+            assert property(host, "IconPixmap") == seen[0]
+        }
+    }
+}
+
+test "a menu click yields its TrayCommand" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        VxHost.watch(host.handle, true)
+        provide { DbusTray(host.address) } {
+            vox.contracts.Tray.show(.Idle)?
+            let _ = settle(host)
+            let entries = "(1,[(label,Start dictation)],[]),(2,[(label,Settings)],[]),(4,[(type,separator)],[]),(3,[(label,Quit Vox)],[])"
+            assert menu(host, "GetLayout", "0 -1") == "ok:1,(0,[(children-display,submenu)],[$entries])"
+            assert menu(host, "GetLayout", "3 -1") == "ok:1,(3,[(label,Quit Vox)],[])"
+            assert menu(host, "GetLayout", "9 -1").starts_with("error:")
+            assert menu(host, "GetGroupProperties", "2 9 3") == "ok:[(2,[(label,Settings)]),(3,[(label,Quit Vox)])]"
+            assert menu(host, "AboutToShow", "0") == "ok:0"
+            assert menu(host, "Event.hovered", "1") == "ok:"
+            let expected: [(str, vox.contracts.TrayCommand); 3] = [("1", .Toggle), ("2", .OpenSettings), ("3", .Quit)]
+            for (id, command) in expected {
+                VxHost.call(host.handle, "/MenuBar", MENU, "Event.clicked", id)
+                assert settle(host) == [command]
+            }
+            // The separator and an unknown entry do nothing.
+            VxHost.call(host.handle, "/MenuBar", MENU, "EventGroup.clicked", "4 3 9 1")
+            assert settle(host) == [.Quit, .Toggle]
+            // Panels that ignore ItemIsMenu send a click on the icon itself.
+            VxHost.call(host.handle, "/StatusNotifierItem", ITEM, "Activate", "5 5")
+            assert settle(host) == [.Toggle]
+            vox.contracts.Tray.show(.Listening)?
+            assert menu(host, "GetLayout", "1 0") == "ok:2,(1,[(label,Stop dictation)],[])"
+        }
+    }
+}
+
+test "the item registers again when the watcher starts late or restarts" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        provide { DbusTray(host.address) } {
+            vox.contracts.Tray.show(.Listening)?
+            assert settle(host).is_empty()
+            assert host.log() == "" && !TrayStatus.visible()
+            VxHost.watch(host.handle, true)
+            assert settle(host).is_empty()
+            // Listed, but no panel shows it yet.
+            assert host.log() == "Register" && !TrayStatus.visible()
+            VxHost.panel(host.handle, true)
+            assert settle(host).is_empty()
+            assert TrayStatus.visible()
+            VxHost.watch(host.handle, false)
+            assert settle(host).is_empty()
+            assert !TrayStatus.visible()
+            VxHost.watch(host.handle, true)
+            assert settle(host).is_empty()
+            assert host.log() == "Register" && TrayStatus.visible()
+            assert property(host, "ToolTip") == "ok:(,[],Vox,Listening)"
+            VxHost.panel(host.handle, false)
+            assert settle(host).is_empty()
+            assert !TrayStatus.visible()
+        }
+    }
+}
+
+test "a lost bus goes quiet and the next show connects again" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        VxHost.watch(host.handle, true)
+        VxHost.panel(host.handle, true)
+        let tray = VxTray.open(host.address)
+        defer VxTray.close(tray)
+        for _ in 0..2 {
+            assert VxTray.show(tray, 0) == 0
+            for _ in 0..200 {
+                VxHost.pump(host.handle)
+                assert VxTray.next(tray) == 0
+                if VxTray.visible(tray) { break }
+            }
+            assert VxTray.visible(tray)
+            assert host.log() == "Register"
+            VxHost.cut(tray)
+            assert VxHost.ready(VxTray.fd(tray))
+            assert VxTray.next(tray) == 0
+            assert !VxTray.visible(tray)
+            assert !VxHost.ready(VxTray.fd(tray))
+        }
+    }
+}
+
+test "a notification arrives with its text intact" {
+    provide { VxTray, VxHost } {
+        let host = Host.open()
+        defer Host.close(move host)
+        provide { DbusNotify(host.address) } {
+            vox.contracts.Notify.send("Zürich & <b>", "a < b && c > d 😀")?
+            vox.contracts.Notify.send("Copied", "")?
+            for _ in 0..10 { VxHost.pump(host.handle) }
+            assert host.log() == "Notify:Vox,0,audio-input-microphone,Zürich & <b>,a &lt; b &amp;&amp; c &gt; d 😀,[],[],-1 Notify:Vox,0,audio-input-microphone,Copied,,[],[],-1"
+        }
+    }
+}
+
+test "no bus means unsupported" {
+    provide { VxTray } {
+        for address in ["", "unix:path=/nonexistent/vox"] {
+            provide { DbusTray(address), DbusNotify(address) } {
+                assert try { vox.contracts.Tray.show(.Idle)?; false } catch {
+                    vox.contracts.HostError.Unsupported => true, _ => ?
+                }
+                assert vox.contracts.Tray.poll() is .None
+                assert try { vox.contracts.Notify.send("a", "b")?; false } catch {
+                    vox.contracts.HostError.Unsupported => true, _ => ?
+                }
+            }
+        }
+    }
+}

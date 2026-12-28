@@ -1,0 +1,69 @@
+namespace vox.net
+
+priv fn wait_job(handle: u64) -> i32 needs { VxArchive, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    loop {
+        let code = VxArchive.result(handle)
+        if code != 0 || timer.elapsed_ms() > 5000 { return code }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+test "credentials and HTTPS authority are validated before starting any process" {
+    provide { VxArchive, CurlNet } {
+        for url in ["http://example", "https://", "https://:443", "https://a@b/", "https://a\\@b/",
+                    "https://a:70000/", "https://a\r\nx", "https://a/\u{0}x"] {
+            assert try { vox.contracts.Net.post(url, "key", "{}", 4000)?; false } catch {
+                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            }
+        }
+        for key in ["", "a\rx", "x\nheader", "a\u{0}x", "a b"] {
+            assert try { vox.contracts.Net.post("https://example", key, "{}", 4000)?; false } catch {
+                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            }
+        }
+        assert vox.contracts.Net.post_poll()? is .None
+    }
+}
+
+test "POST isolates curlrc escapes config protects body strips success status and bounds both streams" {
+    provide { VxArchive, std.sys.Clock.Live } {
+        for scenario in ["200", "299", "300", "500", "2a0", "exit", "stderr", "stdout", "timeout", "cancel"] {
+            let timeout: u64 = if scenario == "timeout" { 100 } else { 4000 }
+            let handle = VxArchive.curl("os/net/fake_curl.py", "https://host/${scenario}",
+                r#"{"private":"body"}"#, "private\"a\\b", timeout, 1)
+            assert handle != 0
+            if scenario == "cancel" { VxArchive.cancel(handle) }
+            let code = wait_job(handle)
+            let response = post_result(mut handle)
+            assert handle == 0
+            if scenario == "200" || scenario == "299" {
+                assert response == .Some(.Done { body: r#"{"n":200}"# })
+            } else {
+                assert code < 0 && response is .Some(.Failed { .. })
+            }
+        }
+    }
+}
+
+test "interrupt leaves a bounded partial resume verifies ranges and unsupported ranges restart" {
+    provide { VxArchive, std.sys.SystemFs, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "asset")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let part = temp.join("a.part")?
+        for scenario in ["interrupt", "resume", "restart", "range416", "wrong", "overflow"] {
+            if scenario != "interrupt" { std.sys.write_text(part, "a")? }
+            let handle = VxArchive.curl("os/net/fake_curl.py", "https://host/${scenario}", part, "", 3, 0)
+            assert handle != 0
+            let rc = wait_job(handle)
+            VxArchive.release(handle)
+            if scenario == "interrupt" {
+                assert rc < 0 && std.sys.Fs.read_text(part)? == "a"
+            } else if scenario == "overflow" {
+                assert rc < 0 && std.sys.Fs.stat(part)?.len <= 3
+            } else {
+                assert rc > 0 && std.sys.Fs.read_text(part)? == "abc"
+            }
+        }
+    }
+}

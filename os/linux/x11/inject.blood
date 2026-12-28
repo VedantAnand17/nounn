@@ -1,0 +1,73 @@
+/// X11 text delivery. Text the keyboard can type is typed. Everything else goes through the
+/// clipboard, which then gets its old text back.
+namespace vox.linux.x11
+
+/// Read once by each `start`.
+@derive(Copy, Eq, Show)
+pub struct Options {
+    pub paste: vox.contracts.PasteChord = .CtrlV
+    /// Quiet time after the app last read the clipboard before the old text returns. Apps may
+    /// read more than once per paste. `.None` leaves the dictated text there.
+    pub restore_after_ms: Option<u32> = .Some(500)
+}
+
+/// What the frozen `Injector` contract has no room for.
+pub service X11Clipboard {
+    fn configure(options: Options)
+    /// Watch it for as long as `vox` runs, and call `Injector.poll` when it is ready, also with
+    /// no session. After `ClipboardOnly` or a restore, other apps read the clipboard from us.
+    /// `.None` until the first `start`.
+    fn wake_fd() -> Option<i32>
+}
+
+/// `handle` is zero until the first `start`.
+@derive(Copy)
+struct Delivering { handle: u64 = 0, options: Options = Options {} }
+
+priv fn close_inject(move state: Mutex<Delivering>) needs { VxX11 } {
+    VxX11.inject_close(Mutex.into_inner(move state).handle)
+}
+
+/// `display` is normally empty, for `$DISPLAY`.
+/// Nothing is pressed while any key is down. After 2 s of that, or with no window in focus, the
+/// text stays on the clipboard. So it does if the app never reads it after the paste keys.
+pub layer X11Injector(display: str): vox.contracts.Injector, X11Clipboard needs { VxX11 } {
+    let state: Mutex<Delivering> = Mutex.new(Delivering {})
+    defer close_inject(move state)
+
+    fn configure(options: Options) { state.with { mut st => st.options = options } }
+
+    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+        let rc = state.with { mut st =>
+            let chord: u32 = match st.options.paste {
+                .CtrlV => 0
+                .CtrlShiftV => 1
+                .ShiftInsert => 2
+            }
+            let restore_ms = if st.options.restore_after_ms is .Some(ms) { ms.to_i64() } else { -1i64 }
+            if st.handle == 0 { st.handle = VxX11.inject_open(display) }
+            VxX11.inject_start(st.handle, session_id, text, chord, restore_ms)
+        }
+        if rc != 0 { fail host_error(rc) }
+    }
+
+    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+        let result = state.with { mut st => VxX11.inject_poll(st.handle) }
+        if result < 0 { fail host_error(result) }
+        match result {
+            1 => .Some(.Typed)
+            2 => .Some(.Pasted)
+            3 => .Some(.ClipboardOnly)
+            _ => .None
+        }
+    }
+
+    fn cancel(session_id: u64) -> bool {
+        state.with { mut st => VxX11.inject_cancel(st.handle, session_id) }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        let fd = state.with { mut st => VxX11.inject_fd(st.handle) }
+        if fd < 0 { .None } else { .Some(fd) }
+    }
+}

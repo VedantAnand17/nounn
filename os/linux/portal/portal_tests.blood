@@ -1,0 +1,262 @@
+/// Every test talks to a private socket in this process. None opens the session bus.
+namespace vox.linux.portal
+
+const APP: str = "org.example.Vox"
+const SESSION: str = "/org/freedesktop/portal/desktop/session/test"
+const HANDSHAKE: str = "Hello Register:org.example.Vox CreateSession ListShortcuts BindShortcuts:LOGO+v"
+
+@derive(std.Json)
+struct Signal { path: str, interface: str, member: str, signature: str }
+
+linear struct Peer { handle: u64, address: str }
+
+fn text(buf: Vec<u8>, n: i64) -> str { std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "" }
+
+fn Peer.open() -> Peer needs { VxPortal } {
+    let handle = VxPortal.test_open()
+    assert handle != 0
+    let buf: Vec<u8> = Vec.filled(256, 0)
+    let n = VxPortal.test_address(handle, mut buf)
+    Peer { handle, address: text(buf, n) }
+}
+
+fn Peer.close(move p: Peer) needs { VxPortal } {
+    let Peer { handle, .. } = move p
+    VxPortal.test_close(handle)
+}
+
+fn Peer.log(p: Peer) -> str needs { VxPortal } {
+    let buf: Vec<u8> = Vec.filled(512, 0)
+    let n = VxPortal.test_log(p.handle, mut buf)
+    text(buf, n)
+}
+
+fn Peer.signal(p: Peer, member: str) needs { VxPortal } {
+    VxPortal.test_signal(p.handle, "", member, SESSION, "dictate")
+}
+
+/// Runs both ends until neither has more to say. Like the main loop, it polls only when the wake
+/// descriptor is ready, and that must fall silent in the end.
+fn settle(peer: Peer, portal: Portal) -> Vec<vox.contracts.HotkeyEdge> needs { VxPortal } {
+    let edges: Vec<vox.contracts.HotkeyEdge> = []
+    for _ in 0..40 {
+        VxPortal.test_pump(peer.handle)
+        if !VxPortal.test_ready(VxPortal.fd(portal.handle)) { continue }
+        while true {
+            let .Some(edge) = portal.next() else { break }
+            edges.push(edge)
+        }
+    }
+    assert !VxPortal.test_ready(VxPortal.fd(portal.handle))
+    edges
+}
+
+fn ready(peer: Peer) -> Portal needs { VxPortal } fails { vox.contracts.HostError } {
+    let portal = Portal.open(peer.address, APP, "LOGO+v")?
+    assert portal.status() is .Connecting
+    assert settle(peer, portal).is_empty()
+    assert portal.status() is .Ready
+    assert peer.log() == HANDSHAKE
+    portal
+}
+
+fn settle_service(peer: Peer) -> Vec<vox.contracts.HotkeyEdge> needs { VxPortal, vox.contracts.Hotkeys } {
+    let edges: Vec<vox.contracts.HotkeyEdge> = []
+    for _ in 0..40 {
+        VxPortal.test_pump(peer.handle)
+        while true {
+            let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+            edges.push(edge)
+        }
+    }
+    edges
+}
+
+test "recorded signals yield Down, Up" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let buf: Vec<u8> = Vec.filled(4096, 0)
+        let n = VxPortal.test_fixture(mut buf)
+        assert n > 0
+        provide { PortalHotkeys(peer.address, APP) } {
+            assert PortalStatus.status() is .Unbound
+            assert vox.contracts.Hotkeys.wake_fd() is .None
+            vox.contracts.Hotkeys.bind("super+v")?
+            assert vox.contracts.Hotkeys.wake_fd() is .Some(_)
+            assert settle_service(peer).is_empty()
+            assert PortalStatus.status() is .Ready
+            assert PortalStatus.trigger() == "Press <Super>v"
+            let edges: Vec<vox.contracts.HotkeyEdge> = []
+            for line in text(buf, n).lines() {
+                if line.is_empty() { continue }
+                let s = std.json.decode<Signal>(line)?
+                // The recorded body: this session, "dictate", a time and no options.
+                assert line.contains("\"body\":[\"$SESSION\",\"dictate\",100,{}]")
+                assert s.signature == "osta{sv}"
+                peer.signal(s.member)
+                edges.append_move(settle_service(peer))
+            }
+            assert edges == [.Down, .Up]
+        }
+    }
+}
+
+test "a lost connection while held yields Up, then the shortcut comes back on its own" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let portal = ready(peer)?
+        defer Portal.close(move portal)
+        let fd = VxPortal.fd(portal.handle)
+        peer.signal("Activated")
+        assert settle(peer, portal) == [.Down]
+        VxPortal.test_drop(peer.handle)
+        assert settle(peer, portal) == [.Up]
+        assert portal.status() is .Connecting
+        assert peer.log() == ""
+        VxPortal.test_hurry(portal.handle)
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Ready
+        assert peer.log() == HANDSHAKE
+        assert VxPortal.fd(portal.handle) == fd
+        peer.signal("Activated")
+        assert settle(peer, portal) == [.Down]
+    }
+}
+
+test "a portal restart while held yields Up and registers again on the same connection" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let portal = ready(peer)?
+        defer Portal.close(move portal)
+        peer.signal("Activated")
+        assert settle(peer, portal) == [.Down]
+        VxPortal.test_signal(peer.handle, "org.freedesktop.DBus", "NameOwnerChanged", "", "")
+        assert settle(peer, portal) == [.Up]
+        // A late signal from the old session is not a key press.
+        peer.signal("Activated")
+        assert settle(peer, portal).is_empty()
+        VxPortal.test_hurry(portal.handle)
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Ready
+        assert peer.log() == "Register:org.example.Vox CreateSession ListShortcuts BindShortcuts:LOGO+v"
+    }
+}
+
+test "closing the session while held yields one Up" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let portal = ready(peer)?
+        defer Portal.close(move portal)
+        peer.signal("Activated")
+        peer.signal("Closed")
+        peer.signal("Deactivated")
+        assert settle(peer, portal) == [.Down, .Up]
+        assert portal.status() is .Connecting
+    }
+}
+
+test "a held key repeats without a second Down" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let portal = ready(peer)?
+        defer Portal.close(move portal)
+        for _ in 0..50 { peer.signal("Activated") }
+        assert settle(peer, portal) == [.Down]
+        for _ in 0..50 { peer.signal("Activated") }
+        assert settle(peer, portal).is_empty()
+        peer.signal("Deactivated")
+        peer.signal("Deactivated")
+        peer.signal("Activated")
+        assert settle(peer, portal) == [.Up, .Down]
+    }
+}
+
+test "signals from another sender, session or shortcut are ignored" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        let portal = ready(peer)?
+        defer Portal.close(move portal)
+        VxPortal.test_signal(peer.handle, ":1.99", "Activated", SESSION, "dictate")
+        VxPortal.test_signal(peer.handle, "", "Activated", "${SESSION}2", "dictate")
+        VxPortal.test_signal(peer.handle, "", "Activated", SESSION, "other")
+        VxPortal.test_signal(peer.handle, "", "Activated", SESSION, "dictate2")
+        VxPortal.test_signal(peer.handle, "", "Closed", "${SESSION}2", "")
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Ready
+    }
+}
+
+test "a refusal is final until the next bind and opens no second dialog" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        VxPortal.test_answer(peer.handle, 1)
+        let portal = Portal.open(peer.address, APP, "LOGO+v")?
+        defer Portal.close(move portal)
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Denied
+        assert peer.log() == HANDSHAKE
+        VxPortal.test_signal(peer.handle, "org.freedesktop.DBus", "NameOwnerChanged", "", "")
+        assert settle(peer, portal).is_empty()
+        VxPortal.test_hurry(portal.handle)
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Denied
+        assert peer.log() == ""
+    }
+}
+
+test "a desktop without the portal reports Unavailable" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        VxPortal.test_answer(peer.handle, 9)
+        let portal = Portal.open(peer.address, APP, "LOGO+v")?
+        defer Portal.close(move portal)
+        assert settle(peer, portal).is_empty()
+        assert portal.status() is .Unavailable
+        assert peer.log() == "Hello Register:org.example.Vox CreateSession"
+        assert try { Portal.close(Portal.open("unix:path=/nonexistent/vox", APP, "F8")?); false } catch {
+            vox.contracts.HostError.Unsupported => true, _ => ?
+        }
+    }
+}
+
+test "rebinding while held releases first and a bad chord keeps the old binding" {
+    provide { VxPortal } {
+        let peer = Peer.open()
+        defer Peer.close(move peer)
+        provide { PortalHotkeys(peer.address, APP) } {
+            vox.contracts.Hotkeys.bind("super+v")?
+            assert settle_service(peer).is_empty()
+            peer.signal("Activated")
+            assert settle_service(peer) == [.Down]
+            assert try { vox.contracts.Hotkeys.bind("Alt_R")?; false } catch {
+                vox.contracts.HostError.Unsupported => true, _ => ?
+            }
+            assert settle_service(peer).is_empty()
+            assert PortalStatus.status() is .Ready
+            let _ = peer.log()
+            VxPortal.test_drop(peer.handle)
+            vox.contracts.Hotkeys.bind("F9")?
+            assert settle_service(peer) == [.Up]
+            assert PortalStatus.status() is .Ready
+            assert peer.log().ends_with("BindShortcuts:F9")
+        }
+    }
+}
+
+test "chords become portal triggers and bare modifiers do not" {
+    assert trigger_of("ctrl+space") == .Some("CTRL+space")
+    assert trigger_of("Super+V") == .Some("LOGO+v")
+    assert trigger_of("shift+alt+Page_Up") == .Some("ALT+SHIFT+Page_Up")
+    assert trigger_of("f9") == .Some("F9")
+    for bad in ["Alt_R", "", "v", "shift+v", "F0", "F36", "ctrl+", "ctrl+ctrl+v", "hyper+v", "ctrl+v+b", "space", "é"] {
+        assert trigger_of(bad) is .None
+    }
+}
