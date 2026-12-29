@@ -85,6 +85,13 @@ pub fn Session.refresh(mut s: Session, now: u64) needs { Effects } fails { vox.c
     s.snapshot = .Some(move snapshot)
 }
 
+/// Losing the device mid-hold must never submit an incomplete recording.
+pub fn Session.shortcut_lost(mut s: Session, now: u64) needs { Effects } {
+    if s.key_down { s.control(.Cancel, now) }
+    s.key_down = false
+    s.gesture.reset()
+}
+
 /// Commands from the tray, the command line and the pill. Compare a pill's session with `id` first.
 /// The short tap inside a gesture is no `Cancel` here: a second tap may still latch.
 pub fn Session.control(mut s: Session, command: Control, now: u64) needs { Effects } { s.control_with_start(command, now, { _ => () }) }

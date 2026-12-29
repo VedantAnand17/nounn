@@ -7,7 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["vx_*"]
         linux: Link {
-            c_sources: ["csrc/vx_evdev.c"]
+            c_sources: ["csrc/vx_evdev.c", "csrc/exclusive.c"]
             include_dirs: ["csrc"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
         }

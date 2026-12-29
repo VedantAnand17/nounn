@@ -292,6 +292,7 @@ def main(args):
                 ("vox-whisper", "native/whisper"),
                 ("vox-qwen-asr", "native/qwen_asr"),
                 ("vox-ui", "ui/app"),
+                *([("vox-keys", "os/linux/keys")] if HOST == "linux" else []),
             ]:
                 build(Path(tmp) / name, name, packages[path]["entry"])
     print("GATE OK")

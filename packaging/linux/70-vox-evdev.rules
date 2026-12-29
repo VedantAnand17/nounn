@@ -1,5 +1,6 @@
 # Opt-in, inactive where the package installs it.
-# Vox needs this only for keys the desktop portal cannot bind, such as a bare Right Alt.
+# Bare modifiers additionally need writable /dev/uinput for the supervised mirror.
+# This example never grants injection access. Choose F8 if either device is unavailable.
 #
 # Warning: this lets EVERY program run by the user at the active local seat read all
 # keystrokes, passwords included. Leave it off unless you accept that.

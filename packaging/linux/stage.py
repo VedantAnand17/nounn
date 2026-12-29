@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PROGRAMS = ("vox", "vox-asr", "vox-whisper", "vox-qwen-asr", "vox-ui")
+PROGRAMS = ("vox", "vox-keys", "vox-asr", "vox-whisper", "vox-qwen-asr", "vox-ui")
 BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
 WGPU_ZIP = "wgpu-linux-x86_64-release.zip"
 

@@ -173,10 +173,10 @@ fn rebind(chord: str) -> Option<vox.contracts.ReplyError> needs { vox.contracts.
     }
 }
 
-/// Only the portal ever says no, and it asks the user again on each `bind`.
+/// A retry also explicitly rearms the filter after an emergency ungrab.
 fn App.ask_again(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, kind: vox.contracts.Permission) -> Option<vox.contracts.ReplyError>
     needs { Machine, Services } {
-    if !(kind is .InputMonitoring) || !(app.listener is .Some(.Portal)) {
+    if !(kind is .InputMonitoring) || !(app.listener is .Some(.Portal) | .Some(.Evdev)) {
         return refusal(.Unavailable, "Linux needs no permission for that.")
     }
     app.keys = .Waiting

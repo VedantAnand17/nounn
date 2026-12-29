@@ -55,7 +55,7 @@ case $kind in
         # The libraries the image expects from the host.
         quiet apt-get update
         quiet apt-get install -y --no-install-recommends curl wl-clipboard libarchive13t64 \
-            libdbus-1-3 libx11-6 libxtst6 libwayland-client0 libxkbcommon0 libxcb1 \
+            libdbus-1-3 libsystemd0 libx11-6 libxtst6 libwayland-client0 libxkbcommon0 libxcb1 \
             libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 libstdc++6
         cd /tmp
         quiet /package/*.AppImage --appimage-extract
@@ -63,7 +63,7 @@ case $kind in
         ;;
 esac
 
-for name in vox vox-asr vox-whisper vox-qwen-asr vox-ui; do
+for name in vox vox-keys vox-asr vox-whisper vox-qwen-asr vox-ui; do
     check "$name is root:root 755" meta "/usr/bin/$name" 755
     if ldd "$prefix/usr/bin/$name" | grep 'not found'; then
         fail "$name libraries resolve"

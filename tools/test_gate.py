@@ -199,6 +199,10 @@ class PrivateCopy(unittest.TestCase):
 
     def test_link_inputs(self):
         for product, inputs, symbols, imports in [
+            ("vox", "", "vx_keys_supervise", ""),
+            ("vox-keys", "", "vx_mic_read", ""),
+            ("vox-keys", "LOAD libggml-vulkan.a", "", ""),
+            ("vox-keys", "", "vx_evdev_open", ""),
             ("vox", "LOAD libSherpa-onnx-core.a", "", ""),
             ("vox", "", "blood$vox.fakes_foo", ""),
             ("vox", "discarded libwgpu_native.lib", "", ""),
@@ -226,6 +230,7 @@ class PrivateCopy(unittest.TestCase):
     def test_workers_need_their_engine(self):
         cpu, vulkan = "T whisper_full", "T whisper_full\nT ggml_backend_vk_init"
         for product, symbols, imports, reason in [
+            ("vox-keys", "", "libc.so.6", "supervisor"),
             ("vox-whisper", cpu, "libvulkan.so.1", "Vulkan"),
             ("vox-whisper", vulkan, "libc.so.6", "Vulkan"),
             ("vox-qwen-asr", "T vx_asr_create", "libc.so.6", "Qwen"),

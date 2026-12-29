@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 VERSION = "0.1.0"
 EXPECTED = {
     "usr/bin/vox",
+    "usr/bin/vox-keys",
     "usr/bin/vox-asr",
     "usr/bin/vox-qwen-asr",
     "usr/bin/vox-ui",

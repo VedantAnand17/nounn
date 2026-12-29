@@ -1,0 +1,10 @@
+/// Private socket on stdin, inherited only from the resident process.
+namespace vox.linux.keys
+
+extern service Native {
+    fn supervise() -> i32 = "vx_keys_supervise"
+}
+
+pub fn main() -> u8 {
+    provide { Native } { Native.supervise().to_u8() }
+}

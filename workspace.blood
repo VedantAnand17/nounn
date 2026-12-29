@@ -17,6 +17,7 @@ Workspace {
         "os/net"
         "os/linux/portal"
         "os/linux/evdev"
+        "os/linux/keys"
         "os/linux/x11"
         "os/linux/inject"
         "os/linux/tray"

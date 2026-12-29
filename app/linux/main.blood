@@ -35,18 +35,28 @@ pub fn main() -> u8 {
                 provide { AppStore(shelf), vox.asr_client.WorkerAsr(places.workers()) } {
                     let .Some(app) = App.new(desk, places.program("vox-ui")) else { return complain(DATABASE, 1) }
                     defer App.close(move app)
+                    let helper = places.program("vox-keys")
                     match desk.display {
                         .X11 => {
                             // Empty means `$DISPLAY`.
-                            provide { vox.linux.x11.VxX11, vox.linux.x11.X11Injector(""), vox.linux.x11.X11Hotkeys(""), X11Desk } {
-                                let _ = app.run(mut doors, shelf)
+                            provide { vox.linux.x11.VxX11, vox.linux.x11.X11Injector(""), vox.linux.evdev.VxEvdev } {
+                                loop {
+                                    let outcome = if app.listener is .Some(.Evdev) {
+                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), ExclusiveX11Desk } {
+                                            app.run(mut doors, shelf)
+                                        }
+                                    } else {
+                                        provide { vox.linux.x11.X11Hotkeys(""), X11Desk } { app.run(mut doors, shelf) }
+                                    }
+                                    if outcome is .Quit { break }
+                                }
                             }
                         }
                         .Wayland => {
                             provide { vox.linux.inject.DesktopInjector, vox.linux.portal.VxPortal, vox.linux.evdev.VxEvdev } {
                                 loop {
                                     let outcome = if app.listener is .Some(.Evdev) {
-                                        provide { vox.linux.evdev.EvdevHotkeys(vox.linux.evdev.INPUT_DIR), EvdevDesk(desk.name) } {
+                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), EvdevDesk(desk.name) } {
                                             app.run(mut doors, shelf)
                                         }
                                     } else {

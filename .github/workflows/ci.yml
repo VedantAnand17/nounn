@@ -24,7 +24,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates git curl python3 build-essential clang lld libclang-rt-21-dev \
             libwayland-dev libxkbcommon-dev libharfbuzz-dev libxcb-randr0-dev \
-            libdbus-1-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
+            libdbus-1-dev libsystemd-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
             libfreetype-dev libfontconfig1-dev fonts-dejavu-core pkg-config \
             xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1 \
             cmake glslc libvulkan-dev

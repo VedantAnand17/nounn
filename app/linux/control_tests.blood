@@ -167,7 +167,11 @@ test "an installed catalog wins over the working folder, and the data folder is 
 }
 
 test "only a key the portal cannot take leads to the evdev reader" {
-    assert listener(.X11, "Alt_R") == .Some(.X11) && listener(.Wayland, "F8") == .Some(.Portal)
+    assert listener(.X11, "F8") == .Some(.X11) && listener(.Wayland, "F8") == .Some(.Portal)
+    for key in ["Alt_R", "Right Alt", "Control_L", "Shift_R", "Super_L", "Caps_Lock"] {
+        assert listener(.X11, key) == .Some(.Evdev)
+        assert listener(.Wayland, key) == .Some(.Evdev)
+    }
     assert listener(.Wayland, "Ctrl+Alt+D") == .Some(.Portal) && listener(.Wayland, "Alt_R") == .Some(.Evdev)
     assert listener(.Wayland, "nonsense") is .None
     provide { std.sys.Host } {

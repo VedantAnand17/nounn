@@ -1,0 +1,70 @@
+/// A socket lifetime is a binding generation. A failed generation cannot
+/// deliver an old release to the next binding.
+namespace vox.linux.evdev
+
+pub service ExclusiveStatus {
+    fn ready() -> Option<bool>
+}
+
+priv linear struct Client {
+    handle: u64 = 0
+    ready: Option<bool> = .None
+    down: bool = false
+    reset: bool = false
+}
+
+priv fn finish(move state: Mutex<Client>) needs { VxEvdev } {
+    let Client { handle, .. } = Mutex.into_inner(move state)
+    VxEvdev.stop(handle)
+}
+
+pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus needs { VxEvdev } {
+    let state: Mutex<Client> = Mutex.new(Client {})
+    defer finish(move state)
+
+    fn bind(chord: str) fails { vox.contracts.HostError } {
+        let .Some(code) = key_code(chord) else { fail .Unsupported }
+        state.with { mut c =>
+            VxEvdev.stop(c.handle)
+            c.handle = VxEvdev.start(program, code)
+            c.reset = c.reset || c.down
+            c.down = false
+            c.ready = .None
+            if c.handle == 0 {
+                c.ready = .Some(false)
+                fail vox.contracts.HostError.PermissionDenied
+            }
+        }
+    }
+
+    fn ready() -> Option<bool> { state.with { mut c => c.ready } }
+
+    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+        state.with { mut c =>
+            if c.reset {
+                c.reset = false
+                return .Some(.Up)
+            }
+            if c.handle == 0 { return .None }
+            let edge = VxEvdev.receive(c.handle)
+            if edge == 0 { return .None }
+            if edge == 3 { c.ready = .Some(true); return .None }
+            if edge < 0 {
+                VxEvdev.stop(c.handle)
+                c.handle = 0
+                c.ready = .Some(false)
+                // The application cancels any held shortcut on this transition.
+                c.down = false
+                return .None
+            }
+            c.down = edge == 1
+            .Some(if c.down { .Down } else { .Up })
+        }
+    }
+
+    fn wake_fd() -> Option<i32> {
+        state.with { mut c =>
+            if c.handle == 0 { .None } else { .Some(VxEvdev.socket(c.handle)) }
+        }
+    }
+}

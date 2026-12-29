@@ -46,20 +46,37 @@ layer PortalDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.
     }
 }
 
-layer EvdevDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions } {
+fn exclusive_state() -> KeyState needs { vox.linux.evdev.ExclusiveStatus } {
+    match vox.linux.evdev.ExclusiveStatus.ready() {
+        .None => .Waiting
+        .Some(true) => .Ready
+        .Some(false) => .Denied
+    }
+}
+
+layer ExclusiveX11Desk: Desk needs { vox.linux.x11.X11Clipboard, vox.linux.evdev.ExclusiveStatus } {
+    fn configure(paste: vox.contracts.PasteChord) {
+        vox.linux.x11.X11Clipboard.configure(vox.linux.x11.Options { paste })
+    }
+    fn clipboard_fd() -> Option<i32> { vox.linux.x11.X11Clipboard.wake_fd() }
+    fn keys() -> KeyState { exclusive_state() }
+}
+
+layer EvdevDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.linux.evdev.ExclusiveStatus } {
     fn configure(paste: vox.contracts.PasteChord) {
         vox.linux.inject.InjectorOptions.configure(wayland_options(name, paste))
     }
     fn clipboard_fd() -> Option<i32> { .None }
-    fn keys() -> KeyState { .Ready }
+    fn keys() -> KeyState { exclusive_state() }
 }
 
 /// Wayland leaves keys to the portal. A key it cannot take, such as a bare Right Alt, is the only
 /// thing that makes `vox` read `/dev/input`, so choosing one is the opt-in. `.None` fits neither.
 fn listener(display: Display, chord: str) -> Option<Listener> {
+    let portal = vox.linux.portal.trigger_of(chord) is .Some(_)
+    if !portal && vox.linux.evdev.key_code(chord) is .Some(_) { return .Some(.Evdev) }
     if display is .X11 { return .Some(.X11) }
-    if vox.linux.portal.trigger_of(chord) is .Some(_) { return .Some(.Portal) }
-    if vox.linux.evdev.key_code(chord) is .Some(_) { .Some(.Evdev) } else { .None }
+    if portal { .Some(.Portal) } else { .None }
 }
 
 /// True if this user may open at least one input device. Reads nothing from it.

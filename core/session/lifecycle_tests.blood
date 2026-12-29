@@ -311,3 +311,16 @@ test "the accepted keydown announces its session before the microphone or model 
         assert vox.fakes.MicCtl.calls().contains("start") && vox.fakes.AsrLinkCtl.calls().contains("warm")
     }
 }
+
+test "failed exclusive shortcut cancels a hold and requires a fresh press" {
+    provide { Desk } {
+        let s = session(false)?
+        edge(mut s, .Down, 1_000)
+        assert s.phase() is .Arming
+        s.shortcut_lost(1_050)
+        assert s.phase() is .Idle && !s.key_down
+        assert vox.fakes.InjectorCtl.sent().is_empty()
+        edge(mut s, .Down, 1_100)
+        assert s.phase() is .Arming && s.id() == 2
+    }
+}

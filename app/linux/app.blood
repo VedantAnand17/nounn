@@ -134,7 +134,7 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     if session is .None { shelf.with_mutex { mut l => l.inventory.unload() } }
     // An idle X11 clipboard still has readers. A session polls for itself.
     if !(app.session.phase() is .Injecting) { let _ = vox.contracts.Injector.poll() ?? Option.None }
-    app.watch_keys()
+    app.watch_keys(now)
     app.watch_display(now)
     app.show(shelf, now)
     session
@@ -173,6 +173,7 @@ fn App.leave(mut app: App, now: u64) needs { Services } {
 
 /// The next login of this user needs the lock that a `vox` without a desktop would keep.
 fn App.watch_display(mut app: App, now: u64) needs { Services } {
+    if app.listener is .Some(.Evdev) { app.wired = false; return }
     let wired = app.display is .X11 && vox.contracts.Hotkeys.wake_fd() is .Some(_)
     if app.wired && !wired { app.leave(now) }
     app.wired = wired
@@ -202,9 +203,19 @@ fn microphones() -> Option<Vec<vox.contracts.Device>> needs { vox.mic.VxMic } {
 }
 
 /// The portal answers long after `bind`, and may ask the user in between.
-fn App.watch_keys(mut app: App) needs { Services, std.sys.Stdio } {
+fn App.watch_keys(mut app: App, now: u64) needs { Services, std.sys.Stdio } {
     let keys = Desk.keys()
     if app.keys == keys || app.keys is .Unavailable && keys is .Ready && !(app.listener is .Some(.Portal)) { return }
+    if app.listener is .Some(.Evdev) {
+        if keys is .Denied {
+            if app.keys is .Ready { app.session.shortcut_lost(now) }
+            say("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
+        }
+        if keys is .Ready { std.sys.Stdio.eprintln("vox: exclusive shortcut active with vox-keys watchdog") }
+        app.keys = keys
+        app.dirty = true
+        return
+    }
     app.keys = keys
     app.dirty = true
     match keys {
@@ -244,9 +255,9 @@ fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: 
     if fresh is .Some(snapshot) { app.ui.snapshot = .Some(fit(snapshot).bytes) }
 }
 
-/// Linux asks for no permission but the shortcut, and only a Wayland portal does.
+/// Exclusive access is granted only after the helper has armed every selected keyboard.
 fn App.permissions(app: App) -> Vec<vox.contracts.PermissionRow> {
-    let keys: vox.contracts.PermissionState = if app.listener is .Some(.Portal) {
+    let keys: vox.contracts.PermissionState = if app.listener is .Some(.Portal) | .Some(.Evdev) {
         match app.keys { .Waiting => .Unknown, .Ready => .Granted, .Denied => .Denied, .Unavailable => .Unknown }
     } else { .NotNeeded }
     [vox.contracts.PermissionRow { kind: .Microphone, state: .NotNeeded }

@@ -1106,7 +1106,10 @@ Blocking D-Bus calls inside `poll`.
 | **Start from** | `native/mic/mic.blood` and its C file |
 | **Size** | M |
 
-**Scope:** opt-in fallback for bare modifiers.
+**Scope:** passive listener and pipe replay tests.
+The Hotkeys integration card owns the separate supervised grab in `os/linux/keys`, the evdev client, and desktop composition.
+Only the supervised helper may grab real devices during normal operation.
+Run kernel input tests in an isolated guest.
 Read `/dev/input/event*` without grabbing.
 Expose one epoll fd from wake_fd, aggregating nonblocking device fds and an inotify watch on `/dev/input`.
 Drain ready sources to EAGAIN and rescan on create, removal or watch overflow.
@@ -1330,7 +1333,7 @@ Recover a held key on tap loss or queue overflow.
 
 | Card | Model | Owns | Scope | Acceptance |
 |---|---|---|---|---|
-| **M1** Hotkeys | Strong | `os/macos/hotkeys/*`, `os/macos/**/package.blood`, `app/macos/package.blood`, `app/macos/main.blood`, initial stubs under `os/macos/{inject,tray,permissions}/`, `workspace.blood`, `package.lock` | Listen-only `CGEventTap` on `flagsChanged`. Right Option is 61, Fn is 63. Re-enable on `kCGEventTapDisabledByTimeout`. | Recorded events yield `Down, Up`. A disabled tap recovers. |
+| **M1** Hotkeys | Strong | `os/macos/hotkeys/*`, `os/macos/**/package.blood`, `app/macos/package.blood`, `app/macos/main.blood`, initial stubs under `os/macos/{inject,tray,permissions}/`, `workspace.blood`, `package.lock` | Active `CGEventTap` on `flagsChanged` with Accessibility permission. Right Option is 61, Fn is 63. Re-enable on `kCGEventTapDisabledByTimeout`. | Recorded events yield `Down, Up`. A disabled tap recovers. |
 | **M2** Injection | Cheap | `os/macos/inject/*` | Use F1 start/poll/cancel, Cmd+V with `CGEventPost` and delayed restore only for the same owned `NSPasteboard` changeCount. Secure input returns `ClipboardOnly`. | Private pasteboard round trip |
 | **M3** Tray | Strong | `os/macos/tray/*` | `NSStatusItem` in one `.m` file, polled commands. Notifications. | Menu click yields its `TrayCommand` |
 | **M4** Permissions | Cheap | `os/macos/permissions/*` | Microphone, Input Monitoring, Accessibility: poll state, deep-link to each pane | Each state maps correctly |

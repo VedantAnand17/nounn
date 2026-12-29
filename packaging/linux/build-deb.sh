@@ -48,6 +48,7 @@ Priority: optional
 Description: local push-to-talk dictation
  Hold a key, speak, and the text lands in the focused app.
  Speech recognition runs on this computer.
+ Bare modifier shortcuts need keyboard and uinput access for vox-keys.
 EOF
 find "$root/DEBIAN" "$root/usr/share/doc" -type d -exec chmod 755 {} +
 find "$root/DEBIAN" "$root/usr/share/doc" -type f -exec chmod 644 {} +

@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "identity.h"
 
 enum { OK = 0, E_DENIED = -1, E_UNSUPPORTED = -2, E_ARG = -4, E_NOMEM = -8 };
 enum { NONE = 0, DOWN = 1, UP = 2 };
@@ -71,6 +72,11 @@ static bool attach(Listener *l, const char *name) {
     uint8_t keys[KEY_CNT / 8] = {0};
     /* A replay pipe answers ENOTTY and is taken as it is. */
     bool device = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) >= 0;
+    if (device) {
+        char link[96], target[PATH_MAX];
+        snprintf(link, sizeof link, "/sys/class/input/%s", name);
+        if (!realpath(link, target) || !physical(fd, target)) { close(fd); return false; }
+    }
     Device *d = l->devices;
     while (d < l->devices + DEVICES && d->fd >= 0) d++;
     struct epoll_event ev = {.events = EPOLLIN, .data.u32 = (uint32_t)(d - l->devices)};

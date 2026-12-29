@@ -21,6 +21,7 @@ GRAPH = {
     "native/asr_client": "vox.asr_client vox.contracts",
     "native/whisper": "vox.whisper vox.contracts audio",
     "native/qwen_asr": "vox.qwen_asr vox.contracts vox.asr",
+    "os/linux/keys": "vox.linux.keys",
     "os/net": "vox.net vox.contracts",
     "ui/main": "vox.ui.main ui vox.contracts",
     "ui/pill": "vox.ui.pill ui vox.contracts",
@@ -34,6 +35,7 @@ FFI = {
     "native/whisper",
     "native/qwen_asr",
     "os/net",
+    "os/linux/keys",
     "ui/web",
 }
 HOST = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
@@ -173,6 +175,7 @@ def check():
             "ui/app",
             "ui/web",
             "os/windows/probe",
+            "os/linux/keys",
         )
         if p.get("entry") != (name + ".main" if program else None):
             raise ValueError(f"{root}: unexpected entry point")
@@ -192,6 +195,7 @@ def check():
                 "os/linux/portal",
                 "os/linux/tray",
                 "os/linux/evdev",
+                "os/linux/keys",
                 "os/linux/x11",
             }
             and "ffi" not in p
@@ -247,7 +251,8 @@ def audit(product, inputs, symbols, dynamic):
     client = r"(?:vox[._-]|lib|[/\\])asr[_-]client"
     mic = r"vox[._-]mic|vx_mic_|voice_mic|miniaudio|(?:lib|[/\\])mic\."
     forbidden = {
-        "vox": [renderer, worker],
+        "vox": [renderer, worker, r"vx_keys_supervise"],
+        "vox-keys": [mic, renderer, worker, client, r"vx_evdev_"],
         "vox-ui": [mic, worker, client],
         "vox-asr": [mic, renderer, client, qwen, whisper],
         "vox-qwen-asr": [mic, renderer, client, whisper],
@@ -273,6 +278,8 @@ def audit(product, inputs, symbols, dynamic):
         and not re.search(r"SherpaOnnxCreateOfflineRecognizer", symbols)
     ):
         raise ValueError("missing worker symbol")
+    if product == "vox-keys" and not re.search(r"\bvx_keys_supervise\b", symbols):
+        raise ValueError("missing keyboard supervisor")
     if product == "vox-qwen-asr" and not re.search(r"\bvx_qwen_\w+", symbols):
         raise ValueError("missing Qwen symbol")
     # A build without Vulkan would still work, but many times slower.

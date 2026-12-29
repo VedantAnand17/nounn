@@ -1,0 +1,24 @@
+namespace vox.linux.keys
+
+extern service Rig {
+    fn frames() -> i32 = "vx_keys_test_frames"
+    fn panic() -> i32 = "vx_keys_test_panic"
+    fn identity() -> i32 = "vx_keys_test_identity"
+    fn watchdog() -> i32 = "vx_keys_test_watchdog"
+}
+
+test "mixed frames drop scans and owned repeats but preserve typing and last release" {
+    provide { Rig } { assert Rig.frames() == 0 }
+}
+
+test "both shifts and escape in any order, input loss and failed output disarm the filter" {
+    provide { Rig } { assert Rig.panic() == 0 }
+}
+
+test "synthetic devices and each mirror identity are independently excluded" {
+    provide { Rig } { assert Rig.identity() == 0 }
+}
+
+test "pidfd watchdog kills a frozen owner and the kernel closes its descriptors" {
+    provide { Rig } { assert Rig.watchdog() == 0 }
+}

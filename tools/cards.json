@@ -20,6 +20,15 @@
     "**/abi_tests.blood"
   ],
   "cards": {
+    "Hotkeys": {
+      "allow": [
+        "os/linux/evdev/*", "os/linux/evdev/csrc/*", "os/linux/keys/**",
+        "os/hotkey_queue.h", "os/macos/hotkeys/*", "os/windows/hotkeys/*", "app/linux/*.blood",
+        "core/session/session.blood", "core/session/lifecycle_tests.blood",
+        "packaging/linux/*", "tools/gate", "tools/boundaries.py", "tools/test_gate.py",
+        "tools/cards.json", "workspace.blood", "TASK_CARDS.md", ".github/workflows/ci.yml"
+      ]
+    },
     "F0": {
       "allow": ["tools/fetch-native", "tools/native-pins.json", "tools/test_fetch_native.py", "core/models/archive-policy.json", ".github/workflows/*", ".gitignore", "LICENSE", "THIRD_PARTY.md"]
     },

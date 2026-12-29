@@ -41,6 +41,7 @@ python3 %{vox_packaging}/stage.py %{vox_bins} %{buildroot}
 %files
 %license %{_datadir}/licenses/vox
 %{_bindir}/vox
+%{_bindir}/vox-keys
 %{_bindir}/vox-asr
 %{_bindir}/vox-whisper
 %{_bindir}/vox-qwen-asr
