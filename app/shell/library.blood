@@ -1,0 +1,133 @@
+/// Settings, history, rules and the model inventory: what `nounn.session` calls its store.
+namespace nounn.app.shell
+
+/// Portable F-keys pass GNOME's portal, X11 and evdev alike. See `default_chord` for a better one.
+pub const FIRST_CHORD: str = "F8"
+const UNLOAD_MS: u64 = 60_000
+const PAGE: u32 = 50
+const SETTINGS_KEY: str = "settings"
+
+pub struct Library {
+    inventory: nounn.models.Inventory
+    /// Folder of the installed models.
+    root: str
+    records: Records
+    settings: nounn.contracts.Settings
+    devices: Vec<nounn.contracts.Device> = []
+    permissions: Vec<nounn.contracts.PermissionRow> = []
+    /// An API key for polish is stored.
+    keyed: bool = false
+    /// The history page on screen.
+    before: Option<nounn.contracts.Cursor> = .None
+    limit: u32 = PAGE
+    revision: u64 = 0
+    /// The saved settings could not be read whole. The owner tells.
+    salvaged: bool = false
+}
+
+fn first_settings(first: str = FIRST_CHORD) -> nounn.contracts.Settings {
+    nounn.contracts.Settings { chord: first.clone(), mode: .Hold, device_id: "", unload_ms: .Some(UNLOAD_MS)
+        polish: false, paste: .CtrlV, active_model: .None }
+}
+
+/// What this version can use of settings that another one wrote: each field by itself, and the first
+/// ones for the rest.
+fn salvage(text: str, first: str) -> nounn.contracts.Settings {
+    let best = first_settings(first)
+    let bytes = std.bytes.of_str(text)
+    let saved = std.json.Cursor.new(bytes)
+    while (saved.next_field() ?? Option.None) is .Some(field) {
+        best = with_field(best, field) ?? continue
+    }
+    best
+}
+
+/// Unchanged if there is no such field. Fails if its value makes no sense here.
+priv fn with_field(s: nounn.contracts.Settings, field: std.json.Field) -> nounn.contracts.Settings fails { std.json.Bad, std.Malformed } {
+    let whole = std.bytes.of_str(std.json.encode(s))
+    let members: Vec<str> = []
+    let old = std.json.Cursor.new(whole)
+    while old.next_field()? is .Some(f) {
+        let value = if f.key_str()? == field.key_str()? { field.value.raw()? } else { f.value.raw()? }
+        members.push("\"${f.key_str()?}\":${std.text.from_utf8_slice(value)?}")
+    }
+    std.json.decode<nounn.contracts.Settings>("{${std.text.join(members, ",")}}")?
+}
+
+/// Settings that no longer decode are salvaged, not fatal. A model that has gone missing is forgotten.
+/// `first` is the shortcut of someone who has never chosen one.
+fn Library.open(move inventory: nounn.models.Inventory, root: str, move records: Records, first: str = FIRST_CHORD) -> Library
+    needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    records.prepare()?
+    let settings = first_settings(first)
+    let salvaged = false
+    if records.settings()? is .Some(text) {
+        settings = std.json.decode<nounn.contracts.Settings>(text) ?? {
+            salvaged = true
+            salvage(text, first)
+        }
+    }
+    inventory.select(settings.active_model) ?? { settings.active_model = .None }
+    Library { inventory: move inventory, root: root.clone(), records: move records, settings, salvaged }
+}
+
+/// Selects the model first, so that an uninstalled one changes nothing.
+fn Library.save(mut l: Library, next: nounn.contracts.Settings) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    let old = l.settings.active_model.clone()
+    l.inventory.select(next.active_model) ?? fail .PermissionDenied
+    try { l.records.save_settings(std.json.encode(next))? } catch {
+        e => {
+            l.inventory.select(old) ?? ()
+            fail e
+        }
+    }
+    l.settings = next.clone()
+}
+
+/// The folder of a model whose worker compiles shaders. The other workers use the CPU.
+fn Library.on_gpu(l: Library, id: str) -> Option<str> {
+    if l.inventory.rows().any({ m => m.id == id && m.backend is .Whisper }) { .Some("${l.root}/$id") } else { .None }
+}
+
+fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    let before: Option<nounn.store.Cursor> = .None
+    if l.before is .Some(c) { before = .Some(nounn.store.Cursor { at_ms: c.at_ms, id: c.id }) }
+    l.records.show(l.limit, before)?
+}
+
+fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    let Shown { page, rules } = l.shown()?
+    l.revision += 1
+    let next: Option<nounn.contracts.Cursor> = .None
+    if page.next is .Some(c) { next = .Some(nounn.contracts.Cursor { at_ms: c.at_ms, id: c.id }) }
+    nounn.contracts.Snapshot {
+        revision: l.revision, settings: l.settings.clone(), devices: l.devices.clone(), permissions: l.permissions.clone()
+        models: l.inventory.rows(), next
+        history: page.rows.map({ r => nounn.contracts.HistoryRow { id: r.id, at_ms: r.at_ms, raw: r.raw.clone()
+            final: r.final.clone(), app: r.app.clone(), model: r.model.clone(), ms: r.ms } })
+        rules: rules.map({ r => nounn.contracts.Rule { id: r.id, from_text: r.from_text.clone()
+            to_text: r.to_text.clone(), enabled: r.enabled } })
+        polish_key: l.keyed
+    }
+}
+
+/// Never call these while holding the lock.
+pub layer AppStore(shelf: std.sync.Shared<std.sync.Mutex<Library>>): nounn.session.Store needs { std.sys.Fs, std.sys.Clock } {
+    fn resolve(id: str) -> Option<nounn.contracts.ModelRef> {
+        shelf.with_mutex { mut l =>
+            let model = l.inventory.load(l.root, id) ?? return .None
+            .Some(model)
+        }
+    }
+
+    fn record(raw: str, final: str, model: str, ms: u64) fails { nounn.contracts.HostError } {
+        // No desktop tells an ordinary program which app has the focus.
+        let row = nounn.store.NewHistory { at_ms: std.sys.Clock.wall().ns / 1_000_000, raw: raw.clone(), final: final.clone()
+            app: "", model: model.clone(), ms: ms.to_i64() }
+        shelf.with_mutex { mut l => l.records.add(row)? }
+    }
+
+    fn snapshot() -> nounn.contracts.Snapshot fails { nounn.contracts.HostError } {
+        shelf.with_mutex { mut l => l.snapshot()? }
+    }
+}

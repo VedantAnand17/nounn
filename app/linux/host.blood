@@ -1,5 +1,5 @@
 /// Where this installation keeps its programs and data, and which desktop it runs on.
-namespace vox.app.linux
+namespace nounn.app.linux
 
 @derive(Copy, Eq, Show)
 enum Display { X11, Wayland }
@@ -28,89 +28,81 @@ fn Desktop.gnome_wayland(d: Desktop) -> bool {
 
 fn Desktop.floats_pills(d: Desktop) -> bool { !d.gnome_wayland() || d.has_x11 }
 
-@derive(Copy, Eq)
-enum PillBackend { Native, XWayland, Disabled }
-
-fn Desktop.pill_backend(d: Desktop) -> PillBackend {
+fn Desktop.pill_backend(d: Desktop) -> nounn.app.shell.PillBackend {
     if !d.floats_pills() { return .Disabled }
     if d.gnome_wayland() { .XWayland } else { .Native }
 }
 
-struct Places {
-    /// Folder of the running program. Empty if unknown.
-    programs: str
-    data: str
-    socket: str
-}
-
-fn places() -> Option<Places> needs { std.sys.Env, std.sys.Process } {
+fn places() -> Option<nounn.app.shell.Places> needs { std.sys.Env, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
-    let data = if folder("XDG_DATA_HOME") is .Some(dir) { "$dir/vox" } else {
-        let .Some(home) = folder("HOME") else { return .None }
-        "$home/.local/share/vox"
+    let data = if nounn.app.shell.folder("XDG_DATA_HOME") is .Some(dir) { "$dir/nounn" } else {
+        let .Some(home) = nounn.app.shell.folder("HOME") else { return .None }
+        "$home/.local/share/nounn"
     }
-    let runtime = folder("XDG_RUNTIME_DIR") ?? data.clone()
-    .Some(Places { programs: std.path.parent(me) ?? "", socket: "$runtime/vox.sock", data })
-}
-
-/// The base directory specification says to ignore relative values.
-fn folder(name: str) -> Option<str> needs { std.sys.Env } {
-    let .Some(dir) = std.sys.Env.var(name) else { return .None }
-    if dir.starts_with("/") { .Some(dir) } else { .None }
-}
-
-/// The program installed beside this one, or its bare name for a search on PATH.
-fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
-    let sibling = "${p.programs}/$name"
-    if p.programs != "" && (std.sys.Fs.exists(sibling) ?? false) { sibling } else { name.clone() }
-}
-
-/// `vox-asr` and `vox-qwen-asr` cannot read the environment, so both start in the folder of the speech detector.
-fn Places.workers(p: Places, detector: Option<str>) -> vox.asr_client.Workers needs { std.sys.Fs } {
-    let asr = std.sys.command(p.program("vox-asr"))
-    let qwen = std.sys.command(p.program("vox-qwen-asr"))
-    if detector is .Some(dir) {
-        std.sys.in_dir(mut asr, dir)
-        std.sys.in_dir(mut qwen, dir)
-    }
-    vox.asr_client.Workers { asr: move asr, whisper: std.sys.command(p.program("vox-whisper")), qwen: move qwen }
+    let runtime = nounn.app.shell.folder("XDG_RUNTIME_DIR") ?? data.clone()
+    let programs = std.path.parent(me) ?? ""
+    .Some(nounn.app.shell.Places { shares: shares(programs), programs, socket: "$runtime/nounn.sock", data })
 }
 
 /// Where the installed data may be, best first. An AppImage is found relative to the program.
-fn Places.shares(p: Places) -> Vec<str> needs { std.sys.Env } {
+fn shares(programs: str) -> Vec<str> {
     let dirs: Vec<str> = []
-    if folder("VOX_DATA_DIR") is .Some(dir) { dirs.push(dir) }
-    if p.programs != "" { dirs.push("${p.programs}/../share/vox") }
-    dirs.push("/usr/share/vox")
+    if programs != "" { dirs.push("$programs/../share/nounn") }
+    dirs.push("/usr/share/nounn")
     dirs
 }
 
-/// The first folder with an intact speech detector.
-fn Places.detector(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let dirs = p.shares()
-    dirs.push("fixtures")
-    for dir in dirs {
-        vox.models.verify_silero(dir) ?? continue
-        return .Some(dir.clone())
+/// Called with the Nounn daemon lock held, before opening the database or reading secrets.
+fn migrate_vox(data: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let old = "${std.path.parent(data) ?? "/"}/vox"
+    let db = "$data/nounn.db"
+    if std.sys.Fs.exists(db)? || !std.sys.Fs.exists("$old/vox.db")? { return false }
+    if std.sys.Fs.lstat(old)?.kind != .Dir || std.sys.Fs.lstat(data)?.kind != .Dir ||
+        std.sys.Fs.lstat("$old/vox.db")?.kind != .File { fail std.sys.IoError { path: old, kind: .Invalid } }
+    let runtime = nounn.app.shell.folder("XDG_RUNTIME_DIR") ?? old.clone()
+    let .Some(lock) = std.sys.Fs.try_lock_path("$runtime/vox.sock")? else {
+        fail std.sys.IoError { path: "$runtime/vox.sock", kind: .WouldBlock }
     }
-    .None
-}
-
-/// The first folder with the whole catalog. The working folder comes after the installed ones,
-/// because its hashes decide what is trusted.
-fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let dirs = p.shares()
-    dirs.append_move([".", "core/models"])
-    for dir in dirs {
-        if (std.sys.Fs.exists("$dir/models.json") ?? false) && (std.sys.Fs.exists("$dir/archive-policy.json") ?? false) {
-            return .Some(dir.clone())
+    defer std.sys.Fs.Lock.release(move lock)
+    // Do not attach an unrelated SQLite journal to the incoming database.
+    let recovery = ["-wal", "-shm", "-journal"]
+    for suffix in recovery {
+        let source = "$old/vox.db$suffix"
+        if std.sys.Fs.exists("$db$suffix")? { fail std.sys.IoError { path: "$db$suffix", kind: .Exists } }
+        if std.sys.Fs.exists(source)? && std.sys.Fs.lstat(source)?.kind != .File {
+            fail std.sys.IoError { path: source, kind: .Invalid }
         }
     }
-    .None
+    for name in ["whisper-prompt.txt", "secrets.key", nounn.app.shell.SECRETS_FILE] {
+        move_missing("$old/$name", "$data/$name")?
+    }
+    let models = "$old/models"
+    let dest = "$data/models"
+    if std.sys.Fs.exists(models)? && std.sys.Fs.lstat(models)?.kind == .Dir {
+        if !std.sys.Fs.exists(dest)? { std.sys.Fs.rename(models, dest)? }
+        else if std.sys.Fs.lstat(dest)?.kind == .Dir {
+            for entry in std.sys.Fs.list(models)? {
+                move_missing("$models/${entry.name}", "$dest/${entry.name}")?
+            }
+        }
+    }
+    // Publish the database last. Put its recovery files back if the move fails.
+    try {
+        for suffix in recovery {
+            let source = "$old/vox.db$suffix"
+            if std.sys.Fs.exists(source)? { std.sys.Fs.rename(source, "$db$suffix")? }
+        }
+        std.sys.Fs.rename("$old/vox.db", db)?
+    } catch {
+        err => {
+            for suffix in recovery { move_missing("$db$suffix", "$old/vox.db$suffix") ?? () }
+            fail err
+        }
+    }
+    true
 }
 
-/// The database holds everything the user has dictated, so nobody else may enter the folder.
-fn Places.prepare(p: Places) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(std.path.parent(p.data) ?? "/")?
-    if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700)? }
+fn move_missing(source: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dest)? || !std.sys.Fs.exists(source)? { return }
+    if std.sys.Fs.lstat(source)?.kind is .File | .Dir { std.sys.Fs.rename(source, dest)? }
 }

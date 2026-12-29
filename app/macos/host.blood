@@ -1,0 +1,12 @@
+/// Where the app bundle keeps its programs and data.
+namespace nounn.app.macos
+
+fn places() -> Option<nounn.app.shell.Places> needs { std.sys.Env, std.sys.Process } {
+    let .Some(home) = nounn.app.shell.folder("HOME") else { return .None }
+    let programs = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+    let data = "$home/Library/Application Support/Nounn"
+    .Some(nounn.app.shell.Places {
+        shares: if programs == "" { [] } else { ["$programs/../Resources"] }
+        programs, socket: "$data/nounn.sock", data
+    })
+}

@@ -52,7 +52,7 @@ int32_t vx_notify_send(uint64_t handle, const char *title, size_t title_n, const
     Iter it, list;
     dbus_message_set_no_reply(m, TRUE);
     dbus_message_iter_init_append(m, &it);
-    put_text(&it, DBUS_TYPE_STRING, "Vox");
+    put_text(&it, DBUS_TYPE_STRING, "Nounn");
     dbus_message_iter_append_basic(&it, DBUS_TYPE_UINT32, &replaces);
     put_text(&it, DBUS_TYPE_STRING, "audio-input-microphone");
     put_text(&it, DBUS_TYPE_STRING, texts[0]);

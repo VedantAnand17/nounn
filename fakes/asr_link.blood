@@ -1,4 +1,4 @@
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct AsrLinkState {
     calls: Calls = Calls {}
@@ -6,22 +6,22 @@ priv struct AsrLinkState {
     ready: bool = false
     buffered: u64 = 0
     pcm: Vec<f32> = []
-    models: Vec<vox.contracts.ModelRef> = []
-    events: std.VecDeque<vox.contracts.AsrEvent>
+    models: Vec<nounn.contracts.ModelRef> = []
+    events: std.VecDeque<nounn.contracts.AsrEvent>
 }
 
 pub service AsrLinkCtl {
     fn calls() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
-    fn reply(event: vox.contracts.AsrEvent)
+    fn fail_next(err: nounn.contracts.HostError)
+    fn reply(event: nounn.contracts.AsrEvent)
     fn samples() -> Vec<f32>
-    fn models() -> Vec<vox.contracts.ModelRef>
+    fn models() -> Vec<nounn.contracts.ModelRef>
 }
 
-pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
+pub layer FakeAsrLink: nounn.contracts.AsrLink, AsrLinkCtl {
     let state: Shared<Mutex<AsrLinkState>> = Shared.new_mutex(AsrLinkState { events: std.VecDeque.new() })
 
-    fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
+    fn warm(session_id: u64, model: nounn.contracts.ModelRef) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "warm")?
             st.active = .Some(session_id)
@@ -33,14 +33,14 @@ pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
         }
     }
 
-    fn feed(session_id: u64, pcm: [f32]) fails { vox.contracts.HostError } {
+    fn feed(session_id: u64, pcm: [f32]) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "feed")?
             if st.active != Option.Some(session_id) { return }
             if !st.ready {
-                if st.buffered + pcm.len() > vox.contracts.PCM_QUEUE {
+                if st.buffered + pcm.len() > nounn.contracts.PCM_QUEUE {
                     st.active = .None
-                    fail vox.contracts.HostError.Failed { code: -5 }
+                    fail nounn.contracts.HostError.Failed { code: -5 }
                 }
                 st.buffered += pcm.len()
             }
@@ -48,14 +48,14 @@ pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
         }
     }
 
-    fn finish(session_id: u64) fails { vox.contracts.HostError } {
+    fn finish(session_id: u64) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "finish")?
             if st.active != Option.Some(session_id) { return }
         }
     }
 
-    fn poll() -> Option<vox.contracts.AsrEvent> fails { vox.contracts.HostError } {
+    fn poll() -> Option<nounn.contracts.AsrEvent> fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "poll")?
             while st.active is .Some(id) && st.events.pop_front() is .Some(event) {
@@ -88,11 +88,11 @@ pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
         state.with_mutex { mut st => st.calls.names.clone() }
     }
 
-    fn fail_next(err: vox.contracts.HostError) {
+    fn fail_next(err: nounn.contracts.HostError) {
         state.with_mutex { mut st => st.calls.error = .Some(err) }
     }
 
-    fn reply(event: vox.contracts.AsrEvent) {
+    fn reply(event: nounn.contracts.AsrEvent) {
         state.with_mutex { mut st => if st.active is .Some(_) { st.events.push_back(event.clone()) } }
     }
 
@@ -100,7 +100,7 @@ pub layer FakeAsrLink: vox.contracts.AsrLink, AsrLinkCtl {
         state.with_mutex { mut st => st.pcm.clone() }
     }
 
-    fn models() -> Vec<vox.contracts.ModelRef> {
+    fn models() -> Vec<nounn.contracts.ModelRef> {
         state.with_mutex { mut st => st.models.clone() }
     }
 }

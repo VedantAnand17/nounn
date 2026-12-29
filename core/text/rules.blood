@@ -1,5 +1,5 @@
 /// Dictionary replacements and optional transcript cleanup.
-namespace vox.text
+namespace nounn.text
 
 pub struct Rule {
     pub from: str

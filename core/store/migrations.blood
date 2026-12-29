@@ -1,5 +1,5 @@
 /// Numbered schema migrations, one transaction each, tracked in `PRAGMA user_version`.
-namespace vox.store
+namespace nounn.store
 
 pub const SCHEMA_VERSION: i64 = 2
 

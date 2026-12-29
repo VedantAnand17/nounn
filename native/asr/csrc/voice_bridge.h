@@ -15,7 +15,7 @@ enum { VX_PARAKEET = 1, VX_MOONSHINE = 2, VX_WHISPER = 3 };
  * Text getters return the full byte length and copy min(len, cap), so a short buffer is visible. */
 uint32_t vx_abi_version(void);
 
-/* mic half: voice_mic.c, linked into `vox` only */
+/* mic half: voice_mic.c, linked into `nounn` only */
 int64_t  vx_mic_devices(uint8_t *out, size_t cap);            /* JSON [{id,name,default}] */
 int32_t  vx_mic_open(const uint8_t *dev, size_t dev_len, uint64_t *out); /* "" = default */
 int64_t  vx_mic_read(uint64_t mic, float *out, size_t cap);   /* never blocks; samples or VX_E_ */
@@ -23,7 +23,7 @@ uint64_t vx_mic_dropped(uint64_t mic);                        /* overflow is cou
 void     vx_mic_close(uint64_t mic);
 uint64_t vx_test_push(uint64_t mic, const float *in, size_t n); /* what the audio callback does */
 
-/* asr half: voice_asr.c, linked into `vox-asr` only; calls may block */
+/* asr half: voice_asr.c, linked into `nounn-asr` only; calls may block */
 int32_t  vx_asr_open(int32_t backend, const uint8_t *dir, size_t dir_len, int32_t threads, uint64_t *out);
 int32_t  vx_asr_decode(uint64_t asr, const float *pcm, size_t n, int32_t sample_rate,
                        const uint8_t *lang, size_t lang_len, const uint8_t *prompt, size_t prompt_len);

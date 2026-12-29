@@ -1,7 +1,7 @@
 /// Wayland text delivery through installed helpers.
 /// `wtype` types it if the compositor lets it, which only trying can tell. Otherwise the text goes on
 /// the clipboard and `ydotool` presses the paste keys. If that fails, the text stays on the clipboard.
-namespace vox.linux.inject
+namespace nounn.linux.inject
 
 const HELPER_NS: u64 = 2_000_000_000
 /// `wtype` waits for the compositor after every key.
@@ -17,7 +17,7 @@ pub const E_CLIPBOARD: i32 = -20
 /// Read once by each `start`.
 @derive(Eq, Show)
 pub struct Options {
-    pub paste: vox.contracts.PasteChord = .CtrlV
+    pub paste: nounn.contracts.PasteChord = .CtrlV
     /// App ID of the focused window, if the desktop tells. Turns Ctrl+V into Ctrl+Shift+V in terminals.
     pub focused: Option<str> = .None
     /// How long the app gets to read a paste before the old clipboard returns. `.None` keeps the
@@ -42,13 +42,13 @@ pub fn is_terminal(app_id: str) -> bool {
     false
 }
 
-fn chord(o: Options) -> vox.contracts.PasteChord {
+fn chord(o: Options) -> nounn.contracts.PasteChord {
     let terminal = if o.focused is .Some(id) { is_terminal(id) } else { false }
     if terminal && o.paste is .CtrlV { .CtrlShiftV } else { o.paste }
 }
 
 /// ydotool 1.0 syntax, by Linux key code: 29 Ctrl, 42 Shift, 47 V, 110 Insert.
-fn keys(chord: vox.contracts.PasteChord) -> Vec<str> {
+fn keys(chord: nounn.contracts.PasteChord) -> Vec<str> {
     match chord {
         .CtrlV => ["key", "29:1", "47:1", "47:0", "29:0"]
         .CtrlShiftV => ["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
@@ -69,7 +69,7 @@ enum Typing { Untried, Works, Missing, Refused }
 
 /// `Again` when the next step can start at once.
 @derive(Copy)
-enum Progress { Wait, Again, Done { delivery: Option<vox.contracts.Delivery> } }
+enum Progress { Wait, Again, Done { delivery: Option<nounn.contracts.Delivery> } }
 
 enum JobState { Running, Ended { end: HelperEnd } }
 
@@ -110,7 +110,7 @@ fn worth_saving(types: str) -> bool {
     text
 }
 
-fn Operation.run(mut op: Operation, step: Step, move helper: Helper) needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.run(mut op: Operation, step: Step, move helper: Helper) needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     op.job = .Some(Process.spawn(move helper)?)
     op.step = step
     op.deadline = std.sys.Clock.now() + HELPER_NS
@@ -119,8 +119,8 @@ fn Operation.run(mut op: Operation, step: Step, move helper: Helper) needs { Pro
 /// For steps with a fallback, which does not depend on why the helper could not start.
 fn Operation.try_run(mut op: Operation, step: Step, move helper: Helper) -> bool needs { Process, std.sys.Clock } {
     try { op.run(step, move helper)?; true } catch {
-        vox.contracts.HostError.PermissionDenied | vox.contracts.HostError.Unsupported => false
-        vox.contracts.HostError.DeviceLost | vox.contracts.HostError.Failed { .. } => false
+        nounn.contracts.HostError.PermissionDenied | nounn.contracts.HostError.Unsupported => false
+        nounn.contracts.HostError.DeviceLost | nounn.contracts.HostError.Failed { .. } => false
     }
 }
 
@@ -149,12 +149,12 @@ fn Operation.owns(mut op: Operation) -> bool needs { Process } {
     false
 }
 
-fn Operation.finish(mut op: Operation, delivery: vox.contracts.Delivery) -> Progress needs { Process } {
+fn Operation.finish(mut op: Operation, delivery: nounn.contracts.Delivery) -> Progress needs { Process } {
     if op.owner.take() is .Some(owner) { Process.release(owner) }
     .Done { delivery: if op.cancelled { .None } else { .Some(delivery) } }
 }
 
-fn Operation.advance(mut op: Operation, mut typing: Typing) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.advance(mut op: Operation, mut typing: Typing) -> Progress needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     match op.step {
         .Queued => {
             if typing is .Missing { return op.save_first()? }
@@ -239,7 +239,7 @@ fn Operation.advance(mut op: Operation, mut typing: Typing) -> Progress needs { 
 }
 
 /// Reads the old clipboard first if it is to come back.
-fn Operation.save_first(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.save_first(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     if op.options.restore_after_ns is .None { return op.copy_plain()? }
     let offers = Helper { program: "wl-paste", args: ["--list-types"], capture: .Output }
     if op.try_run(.Offers, move offers) { .Again } else { op.copy_plain()? }
@@ -247,18 +247,18 @@ fn Operation.save_first(mut op: Operation) -> Progress needs { Process, std.sys.
 
 /// `wl-copy` exits once the clipboard is set and serves it from the background. That proves
 /// nothing about later owners, so this way never restores.
-fn Operation.copy_plain(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.copy_plain(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     op.run(.Copying, copy(op.text, .None))?
     .Again
 }
 
 /// Terminals take Shift+Insert from the primary selection, other apps from the clipboard.
-fn Operation.primary_or_paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.primary_or_paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     if !(chord(op.options) is .ShiftInsert) { return op.paste()? }
     if op.try_run(.Primary, copy(op.text, .Some("--primary"))) { .Again } else { op.finish(.ClipboardOnly) }
 }
 
-fn Operation.paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.paste(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { nounn.contracts.HostError } {
     // A copy made since `Claiming` must be neither pasted nor replaced.
     if op.owner is .Some(_) && !op.owns() { fail .Failed { code: E_CLIPBOARD } }
     let press = Helper { program: "ydotool", args: keys(chord(op.options)) }
@@ -275,7 +275,7 @@ fn Operation.restore(mut op: Operation) -> Progress needs { Process, std.sys.Clo
 struct State { options: Options = Options {}, typing: Typing = .Untried, op: Option<Operation> = .None }
 
 /// Call `configure` before the first `start` and after every settings or focus change.
-pub layer DesktopInjector: vox.contracts.Injector, InjectorOptions needs { Process, std.sys.Clock } {
+pub layer DesktopInjector: nounn.contracts.Injector, InjectorOptions needs { Process, std.sys.Clock } {
     let state: Mutex<State> = Mutex.new(State {})
 
     fn configure(move options: Options) {
@@ -283,14 +283,14 @@ pub layer DesktopInjector: vox.contracts.Injector, InjectorOptions needs { Proce
     }
 
     /// Only queues. The first `poll` starts the first helper.
-    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
         state.with { mut st =>
-            if st.op is .Some(_) { fail vox.contracts.HostError.Failed { code: E_BUSY } }
+            if st.op is .Some(_) { fail nounn.contracts.HostError.Failed { code: E_BUSY } }
             st.op = .Some(Operation { session_id, text: text.clone(), options: st.options.clone() })
         }
     }
 
-    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
         state.with { mut st =>
             let .Some(op) = st.op.take() else { return .None }
             while true {

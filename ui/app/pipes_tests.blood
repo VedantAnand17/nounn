@@ -1,5 +1,5 @@
 /// Pipes that `Poll` refuses, as Windows refuses every pipe. Both ends run on threads.
-namespace vox.ui.app
+namespace nounn.ui.app
 
 const LIMIT_NS: u64 = 5_000_000_000
 
@@ -105,7 +105,7 @@ fn writer_of(peer: Peer) -> Writer needs { std.sys.Threads } fails { std.sys.IoE
     }
 }
 
-/// What `Pipes.open` gives on Windows, with `peer` in place of `vox`.
+/// What `Pipes.open` gives on Windows, with `peer` in place of `nounn`.
 fn threaded(peer: Peer) -> Pipes needs { std.sys.Poll, std.sys.Threads } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let writer: Option<Writer> = .Some(writer_of(peer)?)
@@ -156,7 +156,7 @@ test "a silent peer never holds up the windows or the exit" {
 test "threads carry frames both ways and report the end of input" {
     provide { std.sys.Clock.Live, std.sys.Poll.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.sys.Threads.Live } {
         let out = std.bytes.Bytes.new()
-        for id in 1..200u64 { vox.contracts.put_ui_message(mut out, pill(id, .Listening, 0.5))? }
+        for id in 1..200u64 { nounn.contracts.put_ui_message(mut out, pill(id, .Listening, 0.5))? }
         let peer = Peer.new(out.view_of(), .Reading)
         defer Peer.release(move peer)
         provide { Exit(peer) } {
@@ -170,8 +170,8 @@ test "threads carry frames both ways and report the end of input" {
             assert Pipes.close(move p, 0) == 0
         }
         let buf = peer.received()
-        let .Some(f) = vox.contracts.take_frame(mut buf)? else { assert false; return }
-        assert vox.contracts.read_ui_request(f)? is .Command(c) && c.command_id == 1 && buf.is_empty()
+        let .Some(f) = nounn.contracts.take_frame(mut buf)? else { assert false; return }
+        assert nounn.contracts.read_ui_request(f)? is .Command(c) && c.command_id == 1 && buf.is_empty()
     }
 }
 

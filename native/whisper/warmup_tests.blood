@@ -1,4 +1,4 @@
-namespace vox.whisper
+namespace nounn.whisper
 
 test "a warmup without a model fails quietly instead of serving" {
     provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
@@ -16,7 +16,7 @@ test "a warmup without a model fails quietly instead of serving" {
 /// Loading it fails at once, which tells a warmup that tried from one that did not.
 test "without a GPU for the model a warmup neither loads nor decodes it" {
     provide { VxWhisper, std.sys.SystemFs } {
-        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("native/whisper")?, "vox-warmup")?
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("native/whisper")?, "nounn-warmup")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let file = "${tmp.path()}/huge.bin"
         let fd = std.sys.Fs.open(file, .Truncate)?
@@ -24,7 +24,7 @@ test "without a GPU for the model a warmup neither loads nor decodes it" {
         std.sys.Fs.truncate(fd, 1u64 << 40)?
         assert VxWhisper.gpu(file) == 0
         warm_up(tmp.path())?
-        let warm = vox.contracts.Warm { session_id: 1, backend: .Whisper, dir: tmp.path().clone(), threads: 4 }
+        let warm = nounn.contracts.Warm { session_id: 1, backend: .Whisper, dir: tmp.path().clone(), threads: 4 }
         assert try { Recognizer.close(Recognizer.open(warm)?); false } catch { NativeError { code } => code == -6 }
     }
 }

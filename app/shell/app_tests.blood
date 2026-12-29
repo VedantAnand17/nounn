@@ -1,0 +1,397 @@
+/// The main loop against fakes, one turn at a time.
+namespace nounn.app.shell
+
+const MODEL: str = "moonshine-tiny-en"
+const NO_WHISPER: str = "/nonexistent/nounn-whisper"
+
+/// Stands in for the desktops, whose own packages decide who listens for a key.
+@derive(Copy, Eq)
+enum Display { X11, Wayland, Mac }
+
+/// What a test decides about the desktop, and what it finds out.
+struct Scene {
+    display: Display = .X11
+    keys: KeyState = .Ready
+    /// A press has ended without a release.
+    cancelled: bool = false
+    settling: bool = false
+    /// The X11 server answers.
+    wired: bool = true
+    /// A panel shows the tray icon.
+    visible: bool = true
+    pastes: Vec<nounn.contracts.PasteChord> = []
+    barred: Option<str> = .None
+    permission: nounn.contracts.PermissionState = .NotNeeded
+    asked: Vec<nounn.contracts.Permission> = []
+    /// There is a way to copy.
+    copies: bool = true
+    copied: Vec<str> = []
+    end: Option<bool> = .None
+    killed: u64 = 0
+}
+
+service Stage {
+    fn change(f: (mut Scene) -> ())
+    fn scene() -> Scene
+}
+
+fn route(display: Display, chord: str) -> Option<Listener> {
+    if chord == "nonsense" { return .None }
+    match display {
+        .X11 => .Some(.X11)
+        .Wayland => .Some(if chord == "Alt_R" { .Evdev } else { .Portal })
+        .Mac => .Some(.EventTap)
+    }
+}
+
+layer FakeDesk: Stage, Desk {
+    let state: std.sync.Shared<std.sync.Mutex<Scene>> = std.sync.Shared.new_mutex(Scene {})
+
+    fn change(f: (mut Scene) -> ()) { state.with_mutex { mut s => f(mut s) } }
+    fn scene() -> Scene { state.with_mutex { mut s => s.clone() } }
+
+    fn configure(paste: nounn.contracts.PasteChord) { state.with_mutex { mut s => s.pastes.push(paste) } }
+    fn listener(chord: str) -> Option<Listener> { route(state.with_mutex { mut s => s.display }, chord) }
+    fn barred(_l: Listener) -> Option<str> { state.with_mutex { mut s => s.barred.clone() } }
+    fn label(chord: str) -> str { if chord == "Alt_R" { "Right Alt" } else { chord.clone() } }
+    fn advice() -> str { "Try F8." }
+    /// Only macOS has something to say while it waits.
+    fn remedy(keys: KeyState) -> Option<str> {
+        let mac = state.with_mutex { mut s => s.display is .Mac }
+        match keys { .Waiting => if mac { .Some("Allow it.") } else { .None }, .Lost | .Denied => .Some("Try again."), .Ready | .Unavailable => .None }
+    }
+    fn keys() -> KeyState { state.with_mutex { mut s => s.keys } }
+    fn cancelled() -> bool { state.with_mutex { mut s => std.mem.replace(mut s.cancelled, false) } }
+    fn settling() -> bool { state.with_mutex { mut s => s.settling } }
+    fn permission(_kind: nounn.contracts.Permission) -> nounn.contracts.PermissionState { state.with_mutex { mut s => s.permission } }
+    fn ask(kind: nounn.contracts.Permission) -> bool {
+        state.with_mutex { mut s =>
+            s.asked.push(kind)
+            !(s.permission is .NotNeeded)
+        }
+    }
+    fn visible() -> bool { state.with_mutex { mut s => s.visible } }
+    fn copy(text: str) -> CopyStart {
+        state.with_mutex { mut s =>
+            if !s.copies { return .Refused { why: "Nothing can copy." } }
+            s.copied.push(text.clone())
+            .Began { job: s.copied.len() }
+        }
+    }
+    fn copied(_job: u64) -> Option<bool> { state.with_mutex { mut s => s.end.take() } }
+    fn drop_copy(_job: u64) { state.with_mutex { mut s => s.killed += 1 } }
+    fn clipboard_fd() -> Option<i32> { .None }
+    fn wait(_fds: Vec<i32>, _timeout_ns: Option<u64>) fails { std.sys.IoError } {}
+}
+
+layer WiredKeys: nounn.contracts.Hotkeys needs { nounn.contracts.Hotkeys, Stage } {
+    fn wake_fd() -> Option<i32> { if Stage.scene().wired { .Some(0) } else { .None } }
+    ..
+}
+
+bundle Fakes = {
+    nounn.fakes.FakeMic, nounn.fakes.FakeAsrLink, nounn.fakes.FakeInjector, nounn.fakes.FakeNet, nounn.fakes.FakeArchive,
+    nounn.fakes.FakeSecrets, nounn.fakes.FakeNotify, nounn.fakes.FakeTray, nounn.fakes.FakeHotkeys, FakeDesk
+}
+
+/// The real catalog, with one model that counts as installed and is in use.
+fn stocked(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+    fails { nounn.models.StoreError, std.sys.IoError, std.Malformed, nounn.contracts.HostError } {
+    let inventory = nounn.models.inventory(std.sys.Fs.read_text("core/models/models.json")?
+        std.sys.Fs.read_text("core/models/archive-policy.json")?, false)?
+    inventory.update(MODEL, .Installed)?
+    let library = Library.open(move inventory, "$dir/models", Records { path: "$dir/nounn.db" })?
+    let next = first_settings()
+    next.active_model = .Some(MODEL)
+    library.save(next)?
+    std.sync.Shared.new_mutex(move library)
+}
+
+fn doors_in(dir: str) -> Doors needs { Machine } fails { std.sys.IoError } {
+    let .Some(control) = Control.open("$dir/nounn.sock")? else { fail std.sys.IoError { path: dir.clone(), kind: .WouldBlock } }
+    errdefer Control.close(move control)
+    // Not SIGTERM, which has to end the test runner.
+    let signals = std.sys.Signals.open([.Usr1])?
+    Doors { control: move control, signals: move signals }
+}
+
+fn new_app(display: Display, pill: PillBackend = .Native) -> App needs { nounn.session.Store, Stage, Desk } fails { nounn.contracts.HostError } {
+    Stage.change({ mut s => s.display = display })
+    let .Some(app) = App.new(display is .X11, pill, "/nonexistent/nounn-ui") else { fail .DeviceLost }
+    move app
+}
+
+fn said() -> Vec<str> needs { nounn.fakes.NotifyCtl } { nounn.fakes.NotifyCtl.messages().map({ m => m.1.clone() }) }
+
+test "the pill of an older session cannot cancel this one" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.bind(shelf)
+            assert app.turn(mut doors, shelf, 0) is .None
+            let start = send("${tmp.path()}/nounn.sock", "start\n")?
+            assert app.turn(mut doors, shelf, 10) is .Some(_)
+            assert heard(move start)? == "ok\n" && app.session.phase() is .Arming
+            let id = app.session.id()
+            app.answer(shelf, .Cancel { session_id: id + 1 }, 20)
+            assert app.session.phase() is .Arming
+            app.answer(shelf, .Cancel { session_id: id }, 30)
+            assert app.session.phase() is .Idle
+            // The worker is gone as well, so the model may be deleted once another is chosen.
+            let _ = app.turn(mut doors, shelf, 40)
+            assert nounn.fakes.AsrLinkCtl.calls().contains("kill")
+        }
+    }
+}
+
+test "without a pill or a visible tray icon, a notification says that Nounn listens" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland, .Disabled)?
+            defer App.close(move app)
+            app.bind(shelf)
+            for (visible, expected) in [(true, 0u64), (false, 1u64)] {
+                Stage.change({ mut s => s.visible = visible })
+                app.session.control(.Start, 0)
+                nounn.fakes.MicCtl.push([0.5, 0.5])
+                for now in 1..5 {
+                    nounn.fakes.MicCtl.push([0.1 * now.to_f32()])
+                    let _ = app.turn(mut doors, shelf, now * 20)
+                }
+                app.session.control(.Cancel, 100)
+                let _ = app.turn(mut doors, shelf, 120)
+                assert said().filter({ m => m == "Listening" }).len() == expected
+            }
+            assert !app.ui.alive()
+        }
+    }
+}
+
+test "a refused shortcut is reported once and nounn --toggle still works" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            nounn.fakes.HotkeysCtl.fail_next(.Failed { code: -21 })
+            app.bind(shelf)
+            for now in 0..3 { let _ = app.turn(mut doors, shelf, now) }
+            assert said() == ["The shortcut F8 cannot be used. Choose another one in Settings."]
+            let fd = send("${tmp.path()}/nounn.sock", "toggle\n")?
+            let _ = app.turn(mut doors, shelf, 10)
+            assert heard(move fd)? == "ok\n" && app.session.phase() is .Arming
+        }
+    }
+}
+
+test "Nounn leaves with its X11 display, and only sleeps for good when idle" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            provide { WiredKeys } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                app.bind(shelf)
+                let idle = app.turn(mut doors, shelf, 0)
+                assert idle is .None && app.timeout(false, idle, 0) is .None && !app.left(0)
+                assert app.timeout(true, idle, 0) == .Some(BUSY_MS * 1_000_000)
+                assert app.timeout(false, .Some(7), 0) == .Some(7_000_000)
+                Stage.change({ mut s => s.wired = false })
+                let _ = app.turn(mut doors, shelf, 50)
+                assert !app.left(50) && app.timeout(false, .None, 50) == .Some(LEAVE_MS * 1_000_000)
+                let _ = app.turn(mut doors, shelf, 60)
+                assert !app.left(49 + LEAVE_MS) && app.left(50 + LEAVE_MS)
+            }
+        }
+    }
+}
+
+fn App.turns(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mutex<Library>>, keys: KeyState, now: u64) needs { Machine, Services, Stage } {
+    Stage.change({ mut s => s.keys = keys })
+    for _ in 0..3 { let _ = app.turn(mut doors, shelf, now) }
+}
+
+fn bound() -> u64 needs { nounn.fakes.HotkeysCtl } { nounn.fakes.HotkeysCtl.chords().len() }
+
+/// A shelf whose shortcut only `nounn-keys` can take on Wayland.
+fn exclusive(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+    fails { nounn.models.StoreError, std.sys.IoError, std.Malformed, nounn.contracts.HostError } {
+    let shelf = stocked(dir)?
+    errdefer std.sync.Shared.release_mutex(move shelf)
+    shelf.with_mutex { mut l =>
+        let next = l.settings.clone()
+        next.chord = "Alt_R"
+        l.save(next)?
+    }
+    move shelf
+}
+
+test "an exclusive shortcut comes back by itself after a loss that passes, and never after the panic chord" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            app.turns(mut doors, shelf, .Lost, 100)
+            assert bound() == 1 && app.permissions()[1].state is .Unknown
+            assert app.timeout(false, .None, 100) == .Some(REARM_MS * 1_000_000)
+            app.turns(mut doors, shelf, .Lost, 99 + REARM_MS)
+            assert bound() == 1
+            // Every further try waits twice as long, and there is an end to it.
+            let now: u64 = 100
+            for i in 0..REARMS {
+                now += REARM_MS << i
+                Stage.change({ mut s => s.keys = .Waiting })
+                let _ = app.turn(mut doors, shelf, now)
+                assert bound() == i + 2 && app.keys is .Waiting && said().is_empty()
+                app.turns(mut doors, shelf, .Lost, now)
+            }
+            assert said().len() == 1 && app.permissions()[1].state is .Denied && app.timeout(false, .None, now) is .None
+            app.turns(mut doors, shelf, .Lost, now + 1_000_000)
+            assert bound() == REARMS + 1 && said().len() == 1
+            // The user asks again. Once it has held for a while, a new loss starts from the beginning.
+            app.answer(shelf, .Command(nounn.contracts.Command { command_id: 1, action: .OpenPermission { kind: .InputMonitoring } }), now)
+            app.turns(mut doors, shelf, .Ready, now)
+            app.turns(mut doors, shelf, .Lost, now + 10)
+            app.turns(mut doors, shelf, .Ready, now + 10 + REARM_MS)
+            now += 10 + REARM_MS + STEADY_MS
+            app.turns(mut doors, shelf, .Lost, now)
+            assert app.rearm.at == .Some(now + REARM_MS)
+            app.turns(mut doors, shelf, .Ready, now + REARM_MS)
+            let before = bound()
+            app.turns(mut doors, shelf, .Denied, now + REARM_MS + 1)
+            for later in [1_000u64, 100_000, 10_000_000] { app.turns(mut doors, shelf, .Denied, now + later) }
+            assert bound() == before && app.rearm.at is .None && said().len() == 2
+        }
+    }
+}
+
+test "a loss cancels what the held key was recording, and a new chord cancels the way back" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            nounn.fakes.HotkeysCtl.push(.Down)
+            app.turns(mut doors, shelf, .Ready, 10)
+            assert app.session.phase() is .Arming
+            app.turns(mut doors, shelf, .Lost, 20)
+            assert app.session.phase() is .Idle && app.rearm.at is .Some(_)
+            let next = shelf.with_mutex { mut l => l.settings.clone() }
+            next.chord = "F8"
+            assert ask(mut app, shelf, .SetSettings { settings: next }) == ok()
+            let _ = app.turn(mut doors, shelf, 20 + REARM_MS)
+            assert app.rearm.at is .None && app.relisten && nounn.fakes.HotkeysCtl.chords() == ["Alt_R"]
+        }
+    }
+}
+
+test "a helper that does not start is reported once, by the name on the key" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            nounn.fakes.HotkeysCtl.fail_next(.PermissionDenied)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Denied, 0)
+            assert said() == ["The shortcut Right Alt cannot be used. Choose another one in Settings."]
+            assert app.permissions()[1].state is .Denied
+            // Asking again from the window is answered there.
+            nounn.fakes.HotkeysCtl.fail_next(.PermissionDenied)
+            assert ask(mut app, shelf, .OpenPermission { kind: .InputMonitoring }) == no(.Denied)
+            app.turns(mut doors, shelf, .Denied, 10)
+            assert said().len() == 1 && app.permissions()[1].state is .Denied
+        }
+    }
+}
+
+test "nounn --quit ends a session and then the program" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.session.control(.Start, 0)
+            let fd = send("${tmp.path()}/nounn.sock", "quit\n")?
+            let _ = app.turn(mut doors, shelf, 10)
+            assert heard(move fd)? == "ok\n" && app.session.phase() is .Idle
+            assert !app.left(9 + LEAVE_MS) && app.left(10 + LEAVE_MS)
+        }
+    }
+}
+
+test "clipboard restore wakes an idle app and delays tray quit only until restored or timed out" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Mac)?
+            defer App.close(move app)
+            app.bind(shelf)
+            Stage.change({ mut s => s.settling = true })
+            let idle = app.turn(mut doors, shelf, 0)
+            assert !app.ui.alive() && app.timeout(false, idle, 0) == .Some(BUSY_MS * 1_000_000)
+            nounn.fakes.TrayCtl.push(.Quit)
+            let _ = app.turn(mut doors, shelf, 10)
+            assert !app.left(10) && !app.left(509)
+            assert app.timeout(false, .None, 509) == .Some(BUSY_MS * 1_000_000)
+            Stage.change({ mut s => s.settling = false })
+            assert app.left(510)
+            Stage.change({ mut s => s.settling = true })
+            assert !app.left(9 + LEAVE_MS) && app.left(10 + LEAVE_MS)
+        }
+    }
+}

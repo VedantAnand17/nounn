@@ -1,92 +1,92 @@
-namespace vox.fakes
+namespace nounn.fakes
 
 test "capture drains partial reads and reports lost samples" {
     provide { FakeMic } {
         MicCtl.push([0.2, 0.3, 0.4])
-        vox.contracts.Mic.start("test")?
+        nounn.contracts.Mic.start("test")?
         let out: Vec<f32> = [0.0, 0.0]
-        assert vox.contracts.Mic.read(mut out)? == 2 && out[1] == 0.3
-        assert vox.contracts.Mic.read(mut out)? == 1 && out[0] == 0.4
+        assert nounn.contracts.Mic.read(mut out)? == 2 && out[1] == 0.3
+        assert nounn.contracts.Mic.read(mut out)? == 1 && out[0] == 0.4
         MicCtl.drop_samples(2)
-        assert vox.contracts.Mic.dropped() == 2
+        assert nounn.contracts.Mic.dropped() == 2
         MicCtl.fail_next(.DeviceLost)
-        assert try { let _ = vox.contracts.Mic.read(mut out)?; false } catch {
-            vox.contracts.HostError.DeviceLost => true, _ => ?
+        assert try { let _ = nounn.contracts.Mic.read(mut out)?; false } catch {
+            nounn.contracts.HostError.DeviceLost => true, _ => ?
         }
-        vox.contracts.Mic.stop()
+        nounn.contracts.Mic.stop()
         assert MicCtl.calls().len() == 6
     }
 }
 
 test "worker drops late replies and aborts an overflowing load" {
     provide { FakeAsrLink } {
-        let model = vox.contracts.ModelRef { id: "test", dir: "", backend: .Parakeet }
-        vox.contracts.AsrLink.warm(1, model)?
-        vox.contracts.AsrLink.kill()
-        vox.contracts.AsrLink.warm(2, model)?
+        let model = nounn.contracts.ModelRef { id: "test", dir: "", backend: .Parakeet }
+        nounn.contracts.AsrLink.warm(1, model)?
+        nounn.contracts.AsrLink.kill()
+        nounn.contracts.AsrLink.warm(2, model)?
         AsrLinkCtl.reply(.Text { session_id: 1, text: "late" })
-        assert vox.contracts.AsrLink.poll()? is .None
-        vox.contracts.AsrLink.feed(2, [0.2])?
+        assert nounn.contracts.AsrLink.poll()? is .None
+        nounn.contracts.AsrLink.feed(2, [0.2])?
         assert AsrLinkCtl.samples()[0] == 0.2
-        let full: Vec<f32> = Vec.filled(vox.contracts.PCM_QUEUE, 0.0)
-        assert try { vox.contracts.AsrLink.feed(2, full)?; false } catch {
-            vox.contracts.HostError.Failed { .. } => true, _ => ?
+        let full: Vec<f32> = Vec.filled(nounn.contracts.PCM_QUEUE, 0.0)
+        assert try { nounn.contracts.AsrLink.feed(2, full)?; false } catch {
+            nounn.contracts.HostError.Failed { .. } => true, _ => ?
         }
-        vox.contracts.AsrLink.warm(3, model)?
+        nounn.contracts.AsrLink.warm(3, model)?
         AsrLinkCtl.reply(.Ready { session_id: 3 })
-        assert vox.contracts.AsrLink.poll()? is .Some(.Ready { .. })
-        vox.contracts.AsrLink.finish(3)?
+        assert nounn.contracts.AsrLink.poll()? is .Some(.Ready { .. })
+        nounn.contracts.AsrLink.finish(3)?
         AsrLinkCtl.reply(.Exited)
-        assert vox.contracts.AsrLink.poll()? is .Some(.Exited)
+        assert nounn.contracts.AsrLink.poll()? is .Some(.Exited)
     }
 }
 
 test "injection serializes dispatch and guarded cleanup" {
     provide { FakeInjector } {
         InjectorCtl.fail_next(.PermissionDenied)
-        assert try { vox.contracts.Injector.start(1, "lost")?; false } catch {
-            vox.contracts.HostError.PermissionDenied => true, _ => ?
+        assert try { nounn.contracts.Injector.start(1, "lost")?; false } catch {
+            nounn.contracts.HostError.PermissionDenied => true, _ => ?
         }
-        vox.contracts.Injector.start(1, "ok")?
-        assert vox.contracts.Injector.poll()? is .Some(.Typed)
+        nounn.contracts.Injector.start(1, "ok")?
+        assert nounn.contracts.Injector.poll()? is .Some(.Typed)
         InjectorCtl.copy("original")
         InjectorCtl.deliver_as(.Pasted)
-        vox.contracts.Injector.start(2, "cancel")?
-        assert !vox.contracts.Injector.cancel(1)
-        assert vox.contracts.Injector.cancel(2)
-        assert try { vox.contracts.Injector.start(3, "busy")?; false } catch {
-            vox.contracts.HostError.Failed { .. } => true, _ => ?
+        nounn.contracts.Injector.start(2, "cancel")?
+        assert !nounn.contracts.Injector.cancel(1)
+        assert nounn.contracts.Injector.cancel(2)
+        assert try { nounn.contracts.Injector.start(3, "busy")?; false } catch {
+            nounn.contracts.HostError.Failed { .. } => true, _ => ?
         }
-        assert vox.contracts.Injector.poll()? is .None
+        assert nounn.contracts.Injector.poll()? is .None
         assert InjectorCtl.clipboard() == "original"
         assert InjectorCtl.sent() == ["ok"]
-        vox.contracts.Injector.start(3, "paste")?
-        assert vox.contracts.Injector.poll()? is .None
-        assert !vox.contracts.Injector.cancel(3)
+        nounn.contracts.Injector.start(3, "paste")?
+        assert nounn.contracts.Injector.poll()? is .None
+        assert !nounn.contracts.Injector.cancel(3)
         InjectorCtl.copy("paste")
-        assert vox.contracts.Injector.poll()? is .Some(.Pasted)
+        assert nounn.contracts.Injector.poll()? is .Some(.Pasted)
         assert InjectorCtl.clipboard() == "paste"
-        vox.contracts.Injector.start(4, "new")?
+        nounn.contracts.Injector.start(4, "new")?
         InjectorCtl.lose_ownership()
-        assert vox.contracts.Injector.cancel(4)
-        assert vox.contracts.Injector.poll()? is .None
+        assert nounn.contracts.Injector.cancel(4)
+        assert nounn.contracts.Injector.poll()? is .None
         assert InjectorCtl.clipboard() == "new"
     }
 }
 
 test "menu and hotkeys deliver independent ordered edges" {
     provide { FakeTray, FakeHotkeys, FakeNotify } {
-        vox.contracts.Hotkeys.bind("alt")?
+        nounn.contracts.Hotkeys.bind("alt")?
         HotkeysCtl.push(.Down)
         HotkeysCtl.push(.Up)
         TrayCtl.push(.Toggle)
-        assert vox.contracts.Hotkeys.poll() is .Some(.Down)
-        vox.contracts.Tray.show(.Listening)?
-        assert vox.contracts.Tray.poll() is .Some(.Toggle)
-        assert vox.contracts.Hotkeys.poll() is .Some(.Up)
-        assert vox.contracts.Tray.poll() is .None
+        assert nounn.contracts.Hotkeys.poll() is .Some(.Down)
+        nounn.contracts.Tray.show(.Listening)?
+        assert nounn.contracts.Tray.poll() is .Some(.Toggle)
+        assert nounn.contracts.Hotkeys.poll() is .Some(.Up)
+        assert nounn.contracts.Tray.poll() is .None
         assert TrayCtl.faces()[0] is .Listening
-        vox.contracts.Notify.send("title", "body")?
+        nounn.contracts.Notify.send("title", "body")?
         assert NotifyCtl.messages()[0].1 == "body"
     }
 }
@@ -94,45 +94,45 @@ test "menu and hotkeys deliver independent ordered edges" {
 test "permissions and keychain are scoped to the layer" {
     provide { FakePermissions, FakeSecrets } {
         PermissionsCtl.set(.Microphone, .Denied)
-        assert vox.contracts.Permissions.status(.Microphone) is .Denied
-        assert vox.contracts.Permissions.status(.Accessibility) is .Unknown
-        vox.contracts.Permissions.open_settings(.Microphone)?
+        assert nounn.contracts.Permissions.status(.Microphone) is .Denied
+        assert nounn.contracts.Permissions.status(.Accessibility) is .Unknown
+        nounn.contracts.Permissions.open_settings(.Microphone)?
         assert PermissionsCtl.opened()[0] is .Microphone
-        assert vox.contracts.Secrets.get("key")? is .None
-        vox.contracts.Secrets.set("key", "value")?
-        assert vox.contracts.Secrets.get("key")? == Option.Some("value")
+        assert nounn.contracts.Secrets.get("key")? is .None
+        nounn.contracts.Secrets.set("key", "value")?
+        assert nounn.contracts.Secrets.get("key")? == Option.Some("value")
         assert SecretsCtl.calls() == ["get", "set", "get"]
     }
 }
 
 test "network operations complete independently and cancellation discards a reply" {
     provide { FakeNet } {
-        vox.contracts.Net.download("url", "part", 42)?
-        vox.contracts.Net.post("url", "secret", "body", 4000)?
+        nounn.contracts.Net.download("url", "part", 42)?
+        nounn.contracts.Net.post("url", "secret", "body", 4000)?
         assert NetCtl.posts()[0].1 == "body"
-        assert vox.contracts.Net.post_poll()? is .None
+        assert nounn.contracts.Net.post_poll()? is .None
         NetCtl.download_reply(.Done)
         NetCtl.post_reply(.Failed { code: 500 })
-        vox.contracts.Net.download_cancel()
-        assert vox.contracts.Net.download_poll()? is .None
-        assert vox.contracts.Net.post_poll()? is .Some(.Failed { .. })
-        assert vox.contracts.Net.post_poll()? is .None
+        nounn.contracts.Net.download_cancel()
+        assert nounn.contracts.Net.download_poll()? is .None
+        assert nounn.contracts.Net.post_poll()? is .Some(.Failed { .. })
+        assert nounn.contracts.Net.post_poll()? is .None
     }
 }
 
 test "archive stays busy until the cancelled job is polled" {
     provide { FakeArchive } {
-        let job = vox.contracts.ArchiveJob { archive: "a", dest: "b", root: "c", required: [],
+        let job = nounn.contracts.ArchiveJob { archive: "a", dest: "b", root: "c", required: [],
             skip_directories: [], skip_files: [], max_entries: 1, max_expanded_bytes: 1 }
-        vox.contracts.Archive.start(job)?
-        vox.contracts.Archive.cancel()
-        assert try { vox.contracts.Archive.start(job)?; false } catch {
-            vox.contracts.HostError.Failed { .. } => true, _ => ?
+        nounn.contracts.Archive.start(job)?
+        nounn.contracts.Archive.cancel()
+        assert try { nounn.contracts.Archive.start(job)?; false } catch {
+            nounn.contracts.HostError.Failed { .. } => true, _ => ?
         }
-        assert vox.contracts.Archive.poll()? is .Some(.Cancelled)
-        vox.contracts.Archive.start(job)?
+        assert nounn.contracts.Archive.poll()? is .Some(.Cancelled)
+        nounn.contracts.Archive.start(job)?
         ArchiveCtl.reply(.Done)
-        assert vox.contracts.Archive.poll()? is .Some(.Done)
+        assert nounn.contracts.Archive.poll()? is .Some(.Done)
         assert ArchiveCtl.jobs().len() == 2
     }
 }

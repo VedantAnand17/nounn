@@ -1,24 +1,25 @@
 Package {
-    name: "vox.app.linux"
-    entry: "vox.app.linux.main"
+    name: "nounn.app.linux"
+    entry: "nounn.app.linux.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "vox.contracts" }
-        Dep { name: "vox.engine" }
-        Dep { name: "vox.session", caps: [.Fs] }
-        Dep { name: "vox.text" }
-        Dep { name: "vox.store", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "vox.models", caps: [.Fs, .Process] }
-        Dep { name: "vox.polish" }
-        Dep { name: "vox.mic", allow_ffi: true }
-        Dep { name: "vox.asr_client", caps: [.Clock, .Process] }
-        Dep { name: "vox.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "nounn.contracts" }
+        Dep { name: "nounn.app.shell", caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "nounn.engine" }
+        Dep { name: "nounn.session", caps: [.Fs] }
+        Dep { name: "nounn.text" }
+        Dep { name: "nounn.store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "nounn.models", caps: [.Fs, .Process] }
+        Dep { name: "nounn.polish" }
+        Dep { name: "nounn.mic", allow_ffi: true }
+        Dep { name: "nounn.asr_client", caps: [.Clock, .Process] }
+        Dep { name: "nounn.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "vox.linux.portal", allow_ffi: true }
-        Dep { name: "vox.linux.evdev", allow_ffi: true }
-        Dep { name: "vox.linux.x11", allow_ffi: true }
-        Dep { name: "vox.linux.inject", caps: [.Clock, .Process] }
-        Dep { name: "vox.linux.tray", allow_ffi: true }
+        Dep { name: "nounn.linux.portal", allow_ffi: true }
+        Dep { name: "nounn.linux.evdev", allow_ffi: true }
+        Dep { name: "nounn.linux.x11", allow_ffi: true }
+        Dep { name: "nounn.linux.inject", caps: [.Clock, .Process] }
+        Dep { name: "nounn.linux.tray", allow_ffi: true }
     ]
-    test_deps: [Dep { name: "vox.fakes" }]
+    test_deps: [Dep { name: "nounn.fakes" }]
 }

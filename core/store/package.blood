@@ -1,5 +1,5 @@
 Package {
-    name: "vox.store"
+    name: "nounn.store"
     caps: [.Clock, .Fs, .Stdio]
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

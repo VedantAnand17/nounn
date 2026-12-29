@@ -1,9 +1,9 @@
 /// General: the key itself, how it is held, how text is pasted, the microphone and idle memory.
-namespace vox.ui.main
+namespace nounn.ui.main
 
-const MODES: [vox.contracts.ActivationMode; 3] = [.Hold, .Toggle, .Lock]
+const MODES: [nounn.contracts.ActivationMode; 3] = [.Hold, .Toggle, .Lock]
 const MODE_NAMES: [str; 3] = ["Hold", "Toggle", "Double-tap lock"]
-const PASTES: [vox.contracts.PasteChord; 3] = [.CtrlV, .CtrlShiftV, .ShiftInsert]
+const PASTES: [nounn.contracts.PasteChord; 3] = [.CtrlV, .CtrlShiftV, .ShiftInsert]
 const PASTE_NAMES: [str; 3] = ["Ctrl+V", "Ctrl+Shift+V", "Shift+Insert"]
 const UNLOADS: [Option<u64>; 4] = [.Some(0), .Some(60_000), .Some(300_000), .None]
 const UNLOAD_NAMES: [str; 4] = ["At once", "1 min", "5 min", "Never"]
@@ -12,7 +12,7 @@ const PICK_W: f32 = 336.0
 
 pub fn draw_settings(s: UiState, mut v: ui.View<TabMsg>) { draw_general(s, V02, mut v) }
 
-pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> { on_tab(mut s, move msg) }
+pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> { on_tab(mut s, move msg) }
 
 fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     let now = s.snapshot.settings
@@ -78,7 +78,7 @@ fn choice(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |
     v.col(key, ui.Box { gap: 8.0 }) { mut v => line_parts(mut v, title, detail, controls) }
 }
 
-fn mode_detail(m: vox.contracts.ActivationMode) -> str {
+fn mode_detail(m: nounn.contracts.ActivationMode) -> str {
     match m {
         .Hold => "Speak while it is down."
         .Toggle => "Tap to start, tap to stop."
@@ -86,7 +86,7 @@ fn mode_detail(m: vox.contracts.ActivationMode) -> str {
     }
 }
 
-fn paste_detail(p: vox.contracts.PasteChord) -> str {
+fn paste_detail(p: nounn.contracts.PasteChord) -> str {
     match p {
         .CtrlV => "Works in most apps."
         .CtrlShiftV => "For terminals."

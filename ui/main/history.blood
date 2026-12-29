@@ -1,5 +1,5 @@
 /// History: what was said, newest first. The words lead and the facts sit under them.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 const PAGE: u32 = 50
 /// Longest transcript shown. Copy always takes all of it.
@@ -35,13 +35,13 @@ pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
 }
 
 /// What to do with the key, which depends on how it starts. Without a key there is nothing to press yet.
-fn how_to_fill(now: vox.contracts.Settings) -> str {
+fn how_to_fill(now: nounn.contracts.Settings) -> str {
     if now.chord == "" { return "Pick a key in General, then talk. What you say stays on this computer." }
     let how = match now.mode { .Hold | .Lock => "Hold", .Toggle => "Tap" }
     "$how this key anywhere and talk. What you say stays on this computer."
 }
 
-fn draw_history_row(r: vox.contracts.HistoryRow, offset_min: i64, mut v: ui.View<TabMsg>) {
+fn draw_history_row(r: nounn.contracts.HistoryRow, offset_min: i64, mut v: ui.View<TabMsg>) {
     let words = v.style(text_style(INK, 15.0, FACE_TEXT))
     let text = if r.final == "" { r.raw } else { r.final }
     v.col("row", ui.Box {}) { mut v =>
@@ -58,14 +58,14 @@ fn draw_history_row(r: vox.contracts.HistoryRow, offset_min: i64, mut v: ui.View
     }
 }
 
-pub fn on_history(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on_history(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     if msg is .Submit { action } && action is .ListHistory { before, .. } {
         s.drafts = [if before is .Some(_) { "older" } else { "" }]
     }
     on_tab(mut s, move msg)
 }
 
-fn newest_first(rows: Vec<vox.contracts.HistoryRow>) -> Vec<u64> {
+fn newest_first(rows: Vec<nounn.contracts.HistoryRow>) -> Vec<u64> {
     let order: Vec<u64> = []
     for i in 0..rows.len() { order.push(i) }
     order.sort_by { a, b =>
@@ -76,29 +76,29 @@ fn newest_first(rows: Vec<vox.contracts.HistoryRow>) -> Vec<u64> {
     order
 }
 
-fn said_at(r: vox.contracts.HistoryRow, offset_min: i64) -> std.time.DateTime {
+fn said_at(r: nounn.contracts.HistoryRow, offset_min: i64) -> std.time.DateTime {
     std.time.at_offset(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) }, offset_min * 60)
 }
 
 /// "Tuesday, 29 December 2026", the heading over the rows of one day.
-fn day_name(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+fn day_name(r: nounn.contracts.HistoryRow, offset_min: i64 = 0) -> str {
     let at = said_at(r, offset_min)
     "${std.time.format_civil(at, "%A")}, ${std.time.format_civil(at, "%e %B %Y").trim()}"
 }
 
 /// `about` without the date, which the heading above already gives.
-fn facts(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+fn facts(r: nounn.contracts.HistoryRow, offset_min: i64 = 0) -> str {
     let all = about(r, offset_min)
     let date = all.find(" ") ?? 0
     all[date..all.len()].trim().clone()
 }
 
-fn duration_str(r: vox.contracts.HistoryRow) -> str {
+fn duration_str(r: nounn.contracts.HistoryRow) -> str {
     "${r.ms / 1_000}.${r.ms / 100 % 10} s"
 }
 
 /// "2026-12-29 14:05 UTC, Firefox, 3.2 s". Local time needs no zone after it.
-fn about(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+fn about(r: nounn.contracts.HistoryRow, offset_min: i64 = 0) -> str {
     let zone = if offset_min == 0 { " UTC" } else { "" }
     let app = if r.app == "" { "" } else { ", ${r.app}" }
     "${std.time.format_civil(said_at(r, offset_min), "%Y-%m-%d %H:%M")}$zone$app, ${duration_str(r)}"

@@ -1,5 +1,5 @@
 /// One export per frame plane. The host sizes `out` from the header, then copies each plane out.
-namespace vox.ui.web
+namespace nounn.ui.web
 
 @export("read_surface_text")
 pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {

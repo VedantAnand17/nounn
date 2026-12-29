@@ -1,4 +1,4 @@
-"""Drive the Linux worker through the real Vox pipes. Run from the repo root."""
+"""Drive the Linux worker through the real Nounn pipes. Run from the repo root."""
 
 import argparse
 import json

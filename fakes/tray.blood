@@ -1,29 +1,29 @@
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct TrayState {
     calls: Calls = Calls {}
-    events: std.VecDeque<vox.contracts.TrayCommand>
-    faces: Vec<vox.contracts.TrayFace> = []
+    events: std.VecDeque<nounn.contracts.TrayCommand>
+    faces: Vec<nounn.contracts.TrayFace> = []
 }
 
 pub service TrayCtl {
     fn calls() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
-    fn push(event: vox.contracts.TrayCommand)
-    fn faces() -> Vec<vox.contracts.TrayFace>
+    fn fail_next(err: nounn.contracts.HostError)
+    fn push(event: nounn.contracts.TrayCommand)
+    fn faces() -> Vec<nounn.contracts.TrayFace>
 }
 
-pub layer FakeTray: vox.contracts.Tray, TrayCtl {
+pub layer FakeTray: nounn.contracts.Tray, TrayCtl {
     let state: Shared<Mutex<TrayState>> = Shared.new_mutex(TrayState { events: std.VecDeque.new() })
 
-    fn show(face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
+    fn show(face: nounn.contracts.TrayFace) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "show")?
             st.faces.push(face)
         }
     }
 
-    fn poll() -> Option<vox.contracts.TrayCommand> {
+    fn poll() -> Option<nounn.contracts.TrayCommand> {
         state.with_mutex { mut st =>
             st.calls.names.push("poll")
             st.events.pop_front()
@@ -41,15 +41,15 @@ pub layer FakeTray: vox.contracts.Tray, TrayCtl {
         state.with_mutex { mut st => st.calls.names.clone() }
     }
 
-    fn fail_next(err: vox.contracts.HostError) {
+    fn fail_next(err: nounn.contracts.HostError) {
         state.with_mutex { mut st => st.calls.error = .Some(err) }
     }
 
-    fn push(event: vox.contracts.TrayCommand) {
+    fn push(event: nounn.contracts.TrayCommand) {
         state.with_mutex { mut st => st.events.push_back(event) }
     }
 
-    fn faces() -> Vec<vox.contracts.TrayFace> {
+    fn faces() -> Vec<nounn.contracts.TrayFace> {
         state.with_mutex { mut st => st.faces.clone() }
     }
 }

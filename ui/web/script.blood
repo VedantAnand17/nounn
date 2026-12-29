@@ -1,5 +1,5 @@
 /// The scripted dictations: made-up levels and fixed text. Nothing here hears or recognizes speech.
-namespace vox.ui.web
+namespace nounn.ui.web
 
 /// How often the pill gets a frame.
 pub const FRAME_MS: u64 = 40
@@ -23,7 +23,7 @@ fn listening(text: str) -> u64 { text.len() * STEPS_PER_CHAR }
 pub fn recorded_ms(id: u64) -> u64 { (ARMING + listening(line(id))) * FRAME_MS }
 
 /// The wire frame for one step of session `id`. `.None` once the text is due.
-pub fn frame(id: u64, step: u64) -> Option<vox.contracts.Pill> {
+pub fn frame(id: u64, step: u64) -> Option<nounn.contracts.Pill> {
     let text = line(id)
     let heard = ARMING + listening(text)
     if step < ARMING { return .Some(.{ session_id: id, face: .Listening, level: 0.0 }) }
@@ -41,10 +41,10 @@ fn level(text: str, i: u64) -> f32 {
 }
 
 /// The settings, models and history the demo window opens with.
-pub fn first_snapshot() -> vox.contracts.Snapshot {
-    vox.contracts.Snapshot {
+pub fn first_snapshot() -> nounn.contracts.Snapshot {
+    nounn.contracts.Snapshot {
         revision: 1
-        settings: vox.contracts.Settings {
+        settings: nounn.contracts.Settings {
             chord: "Alt_R", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV
             active_model: .Some(PARAKEET)
         }
@@ -63,11 +63,11 @@ pub fn first_snapshot() -> vox.contracts.Snapshot {
 
 const PARAKEET: str = "parakeet-tdt-0.6b-v3-int8"
 
-fn model(id: str, name: str, backend: vox.contracts.Backend, license: str, installed_bytes: u64, state: vox.contracts.InstallState) -> vox.contracts.ModelState {
+fn model(id: str, name: str, backend: nounn.contracts.Backend, license: str, installed_bytes: u64, state: nounn.contracts.InstallState) -> nounn.contracts.ModelState {
     .{ id: id.clone(), name: name.clone(), backend, license: license.clone(), installed_bytes, state, progress: .None, error: .None }
 }
 
 /// A finished dictation, one minute after the one before it. Wasm has no wall clock.
-pub fn row(id: i64, text: str, ms: i64) -> vox.contracts.HistoryRow {
+pub fn row(id: i64, text: str, ms: i64) -> nounn.contracts.HistoryRow {
     .{ id, at_ms: 1_796_119_200_000 + id * 60_000, raw: text.clone(), final: text.clone(), app: "Notes", model: PARAKEET, ms }
 }

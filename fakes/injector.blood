@@ -1,11 +1,11 @@
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct InjectorState {
     calls: Calls = Calls {}
     pending: Option<str> = .None
     session_id: u64 = 0
     sent: Vec<str> = []
-    delivery: vox.contracts.Delivery = .Typed
+    delivery: nounn.contracts.Delivery = .Typed
     cleanup: bool = false
     clipboard: str = ""
     saved: str = ""
@@ -16,21 +16,21 @@ priv struct InjectorState {
 
 pub service InjectorCtl {
     fn calls() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
+    fn fail_next(err: nounn.contracts.HostError)
     fn sent() -> Vec<str>
-    fn deliver_as(value: vox.contracts.Delivery)
+    fn deliver_as(value: nounn.contracts.Delivery)
     fn clipboard() -> str
     fn copy(text: str)
     fn lose_ownership()
 }
 
-pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
+pub layer FakeInjector: nounn.contracts.Injector, InjectorCtl {
     let state: Shared<Mutex<InjectorState>> = Shared.new_mutex(InjectorState {})
 
-    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "start")?
-            if st.cleanup || st.pending is .Some(_) { fail vox.contracts.HostError.Failed { code: -5 } }
+            if st.cleanup || st.pending is .Some(_) { fail nounn.contracts.HostError.Failed { code: -5 } }
             st.session_id = session_id
             st.pending = .Some(text.clone())
             if st.delivery is .Pasted | .ClipboardOnly {
@@ -43,14 +43,14 @@ pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
         }
     }
 
-    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "poll")?
             if st.cleanup {
                 st.cleanup = false
                 if st.owned && st.token == st.generation { st.clipboard = st.saved.clone() }
                 st.owned = false
-                return st.pending.take().map(|move _text| { vox.contracts.Delivery.Pasted })
+                return st.pending.take().map(|move _text| { nounn.contracts.Delivery.Pasted })
             }
             let .Some(text) = st.pending.take() else { return .None }
             st.sent.push(text.clone())
@@ -67,7 +67,7 @@ pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
         state.with_mutex { mut st =>
             st.calls.names.push("cancel")
             if st.cleanup || st.session_id != session_id || st.pending.take() is .None { return false }
-            st.cleanup = st.delivery != vox.contracts.Delivery.Typed
+            st.cleanup = st.delivery != nounn.contracts.Delivery.Typed
             true
         }
     }
@@ -76,7 +76,7 @@ pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
         state.with_mutex { mut st => st.calls.names.clone() }
     }
 
-    fn fail_next(err: vox.contracts.HostError) {
+    fn fail_next(err: nounn.contracts.HostError) {
         state.with_mutex { mut st => st.calls.error = .Some(err) }
     }
 
@@ -84,7 +84,7 @@ pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
         state.with_mutex { mut st => st.sent.clone() }
     }
 
-    fn deliver_as(value: vox.contracts.Delivery) {
+    fn deliver_as(value: nounn.contracts.Delivery) {
         state.with_mutex { mut st => st.delivery = value }
     }
 

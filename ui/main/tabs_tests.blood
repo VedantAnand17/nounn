@@ -1,4 +1,4 @@
-namespace vox.ui.main
+namespace nounn.ui.main
 
 /// Every id is on the page, inside its width, and clear of every other one.
 fn apart(g: Stage, ids: Vec<ui.Id>, width: f32 = W) -> bool {
@@ -16,7 +16,7 @@ fn apart(g: Stage, ids: Vec<ui.Id>, width: f32 = W) -> bool {
 /// The text and the buttons of one `line`.
 fn sides(at: ui.Id) -> Vec<ui.Id> { [at.child("about").child("title"), at.child("controls")] }
 
-fn edited(s: UiState, change: |mut vox.contracts.Settings| -> ()) -> vox.contracts.CommandAction {
+fn edited(s: UiState, change: |mut nounn.contracts.Settings| -> ()) -> nounn.contracts.CommandAction {
     let settings = s.snapshot.settings.clone()
     change(mut settings)
     .SetSettings { settings }
@@ -91,7 +91,7 @@ test "every name keeps its room in the narrowest window" {
 
         // A rule being edited shows the most buttons.
         let editing = sample(.Dictionary)
-        editing.drafts = ["vocks", "vox", "7"]
+        editing.drafts = ["nown", "nounn", "7"]
         show(mut g, Peer { s: editing })
         let fields = page("dictionary").child("editor").child("fields")
         let rule = page("dictionary").child("rules").index(7).child("rule")
@@ -131,7 +131,7 @@ test "general sends a new shortcut only after an edit" {
     show(mut g, p)
     tap(mut g, mut p, save)
     before.chord = "F9"
-    assert p.sent == [vox.contracts.CommandAction.SetSettings { settings: before }]
+    assert p.sent == [nounn.contracts.CommandAction.SetSettings { settings: before }]
 }
 
 test "two quick general clicks both survive" {
@@ -182,9 +182,9 @@ test "each model state offers its own actions" {
     let .Some(second) = g.w.rect_of(control(3, "confirm")) else { assert false; return }
     assert first.x + first.w <= second.x
     tap(mut g, mut p, control(3, "confirm"))
-    assert p.sent == [vox.contracts.CommandAction.DeleteModel { id: "d" }] && g.w.rect_of(asked) is .Some(_)
+    assert p.sent == [nounn.contracts.CommandAction.DeleteModel { id: "d" }] && g.w.rect_of(asked) is .Some(_)
 
-    let want: [(str, vox.contracts.CommandAction); 6] = [
+    let want: [(str, nounn.contracts.CommandAction); 6] = [
         ("download", .Download { id: "a" }), ("cancel", .CancelDownload { id: "b" }), ("download", .Download { id: "c" })
         ("use", .Activate { id: "e" }), ("download", .Download { id: "f" }), ("delete", .DeleteModel { id: "f" })
     ]
@@ -202,7 +202,7 @@ test "model text names size, progress and failure" {
     assert state_name(model("b", .Downloading)) == "Downloading, 122 of 488 MB"
     assert state_name(model("a", .Absent)) == "Not downloaded"
     assert megabytes(0) == "0 MB" && megabytes(9_000) == "under 1 MB" && megabytes(44_200_000) == "44 MB"
-    assert fraction(vox.contracts.Progress { received: 1, total: 4 }) == 0.25 && fraction(vox.contracts.Progress { received: 0, total: 0 }) == 0.0
+    assert fraction(nounn.contracts.Progress { received: 1, total: 4 }) == 0.25 && fraction(nounn.contracts.Progress { received: 0, total: 0 }) == 0.0
 }
 
 test "history is newest first, pages, copies and deletes" {
@@ -214,14 +214,14 @@ test "history is newest first, pages, copies and deletes" {
     assert new.y < old.y
     let controls = at.index(2).child("row").child("text").child("controls")
     tap(mut g, mut p, controls.child("copy"))
-    assert p.sent == [vox.contracts.CommandAction.CopyHistory { id: 2 }]
+    assert p.sent == [nounn.contracts.CommandAction.CopyHistory { id: 2 }]
     tap(mut g, mut p, controls.child("delete"))
-    assert p.sent == [vox.contracts.CommandAction.DeleteHistory { id: 2 }]
+    assert p.sent == [nounn.contracts.CommandAction.DeleteHistory { id: 2 }]
     assert g.w.rect_of(at.child("pages").child("newest")) is .None
     tap(mut g, mut p, at.child("pages").child("older"))
-    assert p.sent == [vox.contracts.CommandAction.ListHistory { before: p.s.snapshot.next, limit: PAGE }]
+    assert p.sent == [nounn.contracts.CommandAction.ListHistory { before: p.s.snapshot.next, limit: PAGE }]
     tap(mut g, mut p, at.child("pages").child("newest"))
-    assert p.sent == [vox.contracts.CommandAction.ListHistory { before: .None, limit: PAGE }]
+    assert p.sent == [nounn.contracts.CommandAction.ListHistory { before: .None, limit: PAGE }]
     p.s.snapshot.history = []
     show(mut g, p)
     assert g.w.rect_of(at.child("empty")) is .Some(_)
@@ -247,14 +247,14 @@ test "the dictionary can be edited in 0.2 and only read in 0.1" {
 test "the 0.2 dictionary edits a rule and clears once the snapshot has it" {
     let s = sample(.Dictionary)
     assert on(mut s, .Dictionary { msg: .Edit { field: 2, text: "7" } }) is .None
-    assert s.drafts == ["vocks", "vox", "7"]
-    assert on(mut s, .Dictionary { msg: .Edit { field: 1, text: "Vox" } }) is .None
+    assert s.drafts == ["nown", "nounn", "7"]
+    assert on(mut s, .Dictionary { msg: .Edit { field: 1, text: "Nounn" } }) is .None
     let .Some(rule) = draft_rule(s) else { assert false; return }
-    assert rule == vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "Vox", enabled: true }
+    assert rule == nounn.contracts.Rule { id: 7, from_text: "nown", to_text: "Nounn", enabled: true }
     let next = s.snapshot.clone()
     next.revision += 1
     take_snapshot(mut s, next.clone())
-    assert s.drafts == ["vocks", "Vox", "7"]
+    assert s.drafts == ["nown", "Nounn", "7"]
     next.rules = [rule.clone()]
     take_snapshot(mut s, move next)
     assert s.drafts == ["", "", "0"]
@@ -279,8 +279,8 @@ test "the 0.2 dictionary adds, switches and deletes" {
         w.input_with(mut p, .Activate { id }, draw_editable, |mut p, move m, move c| { p.sent.push(move m); move c })
     }
     assert p.sent.len() == 4
-    assert p.sent[0] == .Submit { action: .SaveRule { rule: vox.contracts.Rule { id: 0, from_text: "teh", to_text: "the", enabled: true } } }
-    assert p.sent[1] == .Submit { action: .SaveRule { rule: vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "vox", enabled: false } } }
+    assert p.sent[0] == .Submit { action: .SaveRule { rule: nounn.contracts.Rule { id: 0, from_text: "teh", to_text: "the", enabled: true } } }
+    assert p.sent[1] == .Submit { action: .SaveRule { rule: nounn.contracts.Rule { id: 7, from_text: "nown", to_text: "nounn", enabled: false } } }
     assert p.sent[2] == .Submit { action: .DeleteRule { id: 7 } }
     assert p.sent[3] == .Edit { field: 2, text: "7" }
 }
@@ -290,7 +290,7 @@ test "each permission opens its own settings" {
     let p = Peer { s: sample(.Permissions) }
     show(mut g, p)
     tap(mut g, mut p, page("permissions").child("permissions").index(1).child("permission").child("controls").child("open"))
-    assert p.sent == [vox.contracts.CommandAction.OpenPermission { kind: .InputMonitoring }]
+    assert p.sent == [nounn.contracts.CommandAction.OpenPermission { kind: .InputMonitoring }]
 }
 
 test "polish saves its endpoint and model, and sends a key only once" {
@@ -308,7 +308,7 @@ test "polish saves its endpoint and model, and sends a key only once" {
     assert p.sent == [want] && p.s.drafts[2] == " sk-1 "
     assert g.w.rect_of(polish.child("stored").child("controls").child("remove")) is .None
     tap(mut g, mut p, save_key)
-    assert p.sent == [vox.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.drafts[2] == ""
+    assert p.sent == [nounn.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.drafts[2] == ""
 
     let next = p.s.snapshot.clone()
     next.revision += 1
@@ -316,7 +316,7 @@ test "polish saves its endpoint and model, and sends a key only once" {
     take_snapshot(mut p.s, move next)
     show(mut g, p)
     tap(mut g, mut p, polish.child("stored").child("controls").child("remove"))
-    assert p.sent == [vox.contracts.CommandAction.SetPolishKey { key: "" }]
+    assert p.sent == [nounn.contracts.CommandAction.SetPolishKey { key: "" }]
 }
 
 test "a half-typed key survives a snapshot, and saved polish settings replace untouched fields" {

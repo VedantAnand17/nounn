@@ -1,5 +1,5 @@
 /// The Wasm exports that `ui.web`'s browser host calls, and a windowless run of the same script.
-namespace vox.ui.web
+namespace nounn.ui.web
 
 struct Page {
     demo: Demo

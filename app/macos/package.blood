@@ -1,0 +1,23 @@
+Package {
+    name: "nounn.app.macos"
+    entry: "nounn.app.macos.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "nounn.contracts" }
+        Dep { name: "nounn.app.shell", caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "nounn.engine" }
+        Dep { name: "nounn.session", caps: [.Fs] }
+        Dep { name: "nounn.text" }
+        Dep { name: "nounn.store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "nounn.models", caps: [.Fs, .Process] }
+        Dep { name: "nounn.polish" }
+        Dep { name: "nounn.mic", allow_ffi: true }
+        Dep { name: "nounn.asr_client", caps: [.Clock, .Process] }
+        Dep { name: "nounn.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "nounn.macos.hotkeys", allow_ffi: true }
+        Dep { name: "nounn.macos.inject", caps: [.Clock], allow_ffi: true }
+        Dep { name: "nounn.macos.permissions", allow_ffi: true }
+        Dep { name: "nounn.macos.tray", allow_ffi: true }
+    ]
+}

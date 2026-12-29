@@ -1,10 +1,10 @@
 /// Models: one row each, with what it understands, where it runs, its size and what can be done with it.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 pub fn draw_models(s: UiState, mut v: ui.View<TabMsg>) { draw_catalog(s, V02, mut v) }
 
 /// Any command settles the question about deleting the model in use.
-pub fn on_models(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on_models(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     if msg is .Submit { .. } { s.drafts = [""] }
     on_tab(mut s, move msg)
 }
@@ -20,15 +20,15 @@ fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, active && s.drafts.len() == 1 && s.drafts[0] == m.id, mut v) }
     }
     if shown == 0 {
-        empty(mut v, "empty", "No models", "The list that ships with vox is missing. Reinstall vox to get it back.")
+        empty(mut v, "empty", "No models", "The list that ships with Nounn is missing. Reinstall Nounn to get it back.")
     }
 }
 
 /// `asking` holds back the delete of the model in use until a second click, on another button.
-priv fn draw_model(m: vox.contracts.ModelState, active: bool, asking: bool, mut v: ui.View<TabMsg>) {
+priv fn draw_model(m: nounn.contracts.ModelState, active: bool, asking: bool, mut v: ui.View<TabMsg>) {
     v.col("model", ui.Box {}) { mut v =>
         if asking && m.state is .Installed {
-            line(mut v, "state", "Delete ${m.name}?", "vox is using it. Frees ${megabytes(m.installed_bytes)}, then you pick another.") { mut v =>
+            line(mut v, "state", "Delete ${m.name}?", "Nounn is using it. Frees ${megabytes(m.installed_bytes)}, then you pick another.") { mut v =>
                 btn(mut v, "keep", "Keep", .Quiet, false, .Edit { field: 0, text: "" })
                 button(mut v, "confirm", "Delete", .Primary, .DeleteModel { id: m.id.clone() }, .Fixed(ACTION_W))
             }
@@ -54,7 +54,7 @@ priv fn draw_model(m: vox.contracts.ModelState, active: bool, asking: bool, mut 
 }
 
 /// Whatever is happening replaces the facts, so a row never says two things at once.
-fn model_detail(m: vox.contracts.ModelState) -> str {
+fn model_detail(m: nounn.contracts.ModelState) -> str {
     match m.state {
         .Absent | .Installed => {
             let speaks = languages(m)
@@ -66,7 +66,7 @@ fn model_detail(m: vox.contracts.ModelState) -> str {
     }
 }
 
-fn draw_model_actions(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
+fn draw_model_actions(m: nounn.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
     match m.state {
         .Absent => button(mut v, "download", "Download", .Secondary, .Download { id: m.id.clone() }, .Fixed(ACTION_W))
         .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() }, .Fixed(ACTION_W))
@@ -88,14 +88,14 @@ fn draw_model_actions(m: vox.contracts.ModelState, active: bool, mut v: ui.View<
     }
 }
 
-fn languages(m: vox.contracts.ModelState) -> str {
+fn languages(m: nounn.contracts.ModelState) -> str {
     if m.id == "whisper-large-v3-turbo-q5_0" || m.backend is .Qwen { return "Many languages" }
     if m.id == "parakeet-tdt-0.6b-v3-int8" { return "25 languages" }
     if m.backend is .Moonshine || m.id == "parakeet-tdt-0.6b-v2-int8" || m.backend is .Whisper { return "English" }
     ""
 }
 
-fn state_name(m: vox.contracts.ModelState) -> str {
+fn state_name(m: nounn.contracts.ModelState) -> str {
     let done = if m.progress is .Some(p) { ", ${p.received / 1_000_000} of ${megabytes(p.total)}" } else { "" }
     match m.state {
         .Absent => "Not downloaded"
@@ -107,6 +107,6 @@ fn state_name(m: vox.contracts.ModelState) -> str {
     }
 }
 
-fn fraction(p: vox.contracts.Progress) -> f32 {
+fn fraction(p: nounn.contracts.Progress) -> f32 {
     if p.total == 0 { 0.0 } else { (p.received.to_f64() / p.total.to_f64()).to_f32() }
 }

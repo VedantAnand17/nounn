@@ -1,10 +1,10 @@
-#ifndef VOX_WHISPER_BRIDGE_H
-#define VOX_WHISPER_BRIDGE_H
+#ifndef NOUNN_WHISPER_BRIDGE_H
+#define NOUNN_WHISPER_BRIDGE_H
 #include <stddef.h>
 #include <stdint.h>
 
 #define VW_ABI_VERSION 1u
-/* Same meanings as VX_E_* in voice_bridge.h: `vox` sees one set of codes from every worker. */
+/* Same meanings as VX_E_* in voice_bridge.h: `nounn` sees one set of codes from every worker. */
 enum {
     VW_OK = 0, VW_E_UNSUPPORTED = -2, VW_E_ARG = -4, VW_E_MODEL = -6, VW_E_INFER = -7, VW_E_NOMEM = -8
 };

@@ -1,8 +1,8 @@
-namespace vox.ui.main
+namespace nounn.ui.main
 
 test "an empty history tells you what your own key does" {
     let now = sample(.History).snapshot.settings
-    let want: [(vox.contracts.ActivationMode, str); 3] = [(.Hold, "Hold this key"), (.Lock, "Hold this key"), (.Toggle, "Tap this key")]
+    let want: [(nounn.contracts.ActivationMode, str); 3] = [(.Hold, "Hold this key"), (.Lock, "Hold this key"), (.Toggle, "Tap this key")]
     for (mode, start) in want {
         now.mode = mode
         assert how_to_fill(now).starts_with(start)

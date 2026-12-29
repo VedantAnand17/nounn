@@ -3,7 +3,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 
 typedef struct VxTap VxTap;
-/* Vox sets this as kCGEventSourceUserData on its own events. The tap ignores them. */
+/* Nounn sets this as kCGEventSourceUserData on its own events. The tap ignores them. */
 #define VX_INJECTION_TAG INT64_C(0x564f58505454)
 
 bool vx_tap_trusted(bool prompt);

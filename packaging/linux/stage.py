@@ -16,7 +16,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PROGRAMS = ("vox", "vox-keys", "vox-asr", "vox-whisper", "vox-qwen-asr", "vox-ui")
+PROGRAMS = (
+    "nounn",
+    "nounn-keys",
+    "nounn-asr",
+    "nounn-whisper",
+    "nounn-qwen-asr",
+    "nounn-ui",
+)
 BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
 WGPU_ZIP = "wgpu-linux-x86_64-release.zip"
 
@@ -47,21 +54,21 @@ def assets(root):
 
     silero = "fixtures/silero_vad.onnx"
     notices = "ThirdPartyNotices.txt"
-    share = "usr/share/vox"
-    licenses = "usr/share/licenses/vox"
+    share = "usr/share/nounn"
+    licenses = "usr/share/licenses/nounn"
     files = {
-        "usr/lib/vox/libwgpu_native.so": wgpu,
+        "usr/lib/nounn/libwgpu_native.so": wgpu,
         f"{share}/silero_vad.onnx": pinned(
             root / silero, pins["files"][silero]["sha256"]
         ),
         f"{share}/models.json": read(root / "core/models/models.json"),
         f"{share}/archive-policy.json": read(root / "core/models/archive-policy.json"),
-        f"{share}/70-vox-evdev.rules": read(HERE / "70-vox-evdev.rules"),
-        f"{share}/71-vox-uinput.rules": read(HERE / "71-vox-uinput.rules"),
-        f"{share}/autostart/vox.desktop": read(HERE / "vox-autostart.desktop"),
-        "usr/share/applications/vox.desktop": read(HERE / "vox.desktop"),
-        "usr/share/icons/hicolor/scalable/apps/vox.svg": read(HERE / "vox.svg"),
-        "usr/lib/systemd/user/vox.service": read(HERE / "vox.service"),
+        f"{share}/70-nounn-evdev.rules": read(HERE / "70-nounn-evdev.rules"),
+        f"{share}/71-nounn-uinput.rules": read(HERE / "71-nounn-uinput.rules"),
+        f"{share}/autostart/nounn.desktop": read(HERE / "nounn-autostart.desktop"),
+        "usr/share/applications/nounn.desktop": read(HERE / "nounn.desktop"),
+        "usr/share/icons/hicolor/scalable/apps/nounn.svg": read(HERE / "nounn.svg"),
+        "usr/lib/systemd/user/nounn.service": read(HERE / "nounn.service"),
         f"{licenses}/LICENSE": read(root / "LICENSE"),
         f"{licenses}/THIRD_PARTY.md": third_party,
         f"{licenses}/onnxruntime/{notices}": pinned(
@@ -100,8 +107,8 @@ def stage(bins, out, root=ROOT):
         ["strip", "--strip-unneeded", *(out / p for p in programs)], check=True
     )
     # Blood's ui package links with /usr/local/lib. This works at any install prefix.
-    rpath = ["patchelf", "--set-rpath", "$ORIGIN/../lib/vox"]
-    subprocess.run([*rpath, out / "usr/bin/vox-ui"], check=True)
+    rpath = ["patchelf", "--set-rpath", "$ORIGIN/../lib/nounn"]
+    subprocess.run([*rpath, out / "usr/bin/nounn-ui"], check=True)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 /// Freezes `AsrLink`: FIFO order, the PCM bound, suffix retry and loading cancellation.
 /// `PipeModel` is the reference. N2 repeats these cases against the real worker client.
-namespace vox.contracts
+namespace nounn.contracts
 
 priv struct LinkState {
     session_id: u64

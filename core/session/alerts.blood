@@ -1,12 +1,12 @@
 /// What a desktop notification says when a session fails.
-namespace vox.session
+namespace nounn.session
 
-fn alert(body: str) needs { vox.contracts.Notify } {
+fn alert(body: str) needs { nounn.contracts.Notify } {
     // Nothing is left to report a failed notification with. The pill and tray still show the error.
-    vox.contracts.Notify.send("Vox", body) ?? ()
+    nounn.contracts.Notify.send("Nounn", body) ?? ()
 }
 
-fn message(stage: vox.contracts.Stage) -> str {
+fn message(stage: nounn.contracts.Stage) -> str {
     match stage {
         .Mic => "Could not capture audio. Check the microphone and its permissions."
         .Asr => "Could not transcribe. Check the selected model."

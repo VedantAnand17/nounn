@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nounn
+GenericName=Dictation
+Comment=Hold a key, speak, and the text lands in the focused app
+Exec=nounn
+Icon=nounn
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;microphone;transcribe;

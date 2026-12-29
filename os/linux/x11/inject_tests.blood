@@ -1,5 +1,5 @@
 /// Uses the desk of `x11_tests.blood`, with the same guard.
-namespace vox.linux.x11
+namespace nounn.linux.x11
 
 const APP: bool = false
 const OTHER: bool = true
@@ -13,9 +13,9 @@ fn read_got(desk: Desk, other: bool) -> str needs { VxDesk } {
 }
 
 /// Polls like the main loop until there is a result. `.None` after about 5 s.
-fn deliver(desk: Desk) -> Option<vox.contracts.Delivery> needs { VxDesk, vox.contracts.Injector } fails { vox.contracts.HostError } {
+fn deliver(desk: Desk) -> Option<nounn.contracts.Delivery> needs { VxDesk, nounn.contracts.Injector } fails { nounn.contracts.HostError } {
     for _ in 0..5000 {
-        let result = vox.contracts.Injector.poll()?
+        let result = nounn.contracts.Injector.poll()?
         if result is .Some(_) { return result }
         VxDesk.pump(desk.handle)
     }
@@ -23,11 +23,11 @@ fn deliver(desk: Desk) -> Option<vox.contracts.Delivery> needs { VxDesk, vox.con
 }
 
 /// What a client gets when the user pastes there now.
-fn pasted_into(desk: Desk, other: bool) -> str needs { VxDesk, vox.contracts.Injector } fails { vox.contracts.HostError } {
+fn pasted_into(desk: Desk, other: bool) -> str needs { VxDesk, nounn.contracts.Injector } fails { nounn.contracts.HostError } {
     let _ = read_got(desk, other)
     VxDesk.paste(desk.handle, other)
     for _ in 0..50 {
-        let _ = vox.contracts.Injector.poll()?
+        let _ = nounn.contracts.Injector.poll()?
         VxDesk.pump(desk.handle)
     }
     read_got(desk, other)
@@ -42,12 +42,12 @@ test "text on the keyboard is typed and the clipboard is left alone" {
         VxDesk.copy(desk.handle, OTHER, "kept", false)
         provide { X11Injector("") } {
             let text = "Hello, World! ~{100%} \"it's\" <a@b.c> foo_BAR"
-            vox.contracts.Injector.start(1, text)?
+            nounn.contracts.Injector.start(1, text)?
             assert deliver(desk)? == .Some(.Typed)
             assert read_got(desk, APP) == text
             assert VxDesk.reads(desk.handle, OTHER) == 0
             assert pasted_into(desk, APP)? == "kept"
-            assert !vox.contracts.Injector.cancel(1)
+            assert !nounn.contracts.Injector.cancel(1)
         }
     }
 }
@@ -59,7 +59,7 @@ test "a character that the layout adds is typed too" {
         VxDesk.map(desk.handle, "udiaeresis", 0)
         defer VxDesk.map(desk.handle, "", 0)
         provide { X11Injector("") } {
-            vox.contracts.Injector.start(1, "Zürich")?
+            nounn.contracts.Injector.start(1, "Zürich")?
             assert deliver(desk)? == .Some(.Typed)
             assert read_got(desk, APP) == "Zürich"
         }
@@ -73,12 +73,12 @@ test "Zürich 😀 is pasted whole and the old clipboard comes back" {
         VxDesk.copy(desk.handle, OTHER, "alt ✓", false)
         provide { X11Injector("") } {
             X11Clipboard.configure(quick())
-            vox.contracts.Injector.start(1, "Zürich 😀")?
+            nounn.contracts.Injector.start(1, "Zürich 😀")?
             assert deliver(desk)? == .Some(.Pasted)
             assert read_got(desk, APP) == "Zürich 😀"
             assert pasted_into(desk, OTHER)? == "alt ✓"
             // The second time, the text to bring back is served by us.
-            vox.contracts.Injector.start(2, "日本")?
+            nounn.contracts.Injector.start(2, "日本")?
             assert deliver(desk)? == .Some(.Pasted)
             assert read_got(desk, APP) == "日本"
             assert pasted_into(desk, OTHER)? == "alt ✓"
@@ -93,10 +93,10 @@ test "a newer copy wins, even with the same bytes" {
         VxDesk.copy(desk.handle, OTHER, "old", false)
         provide { X11Injector("") } {
             X11Clipboard.configure(Options { restore_after_ms: .Some(200) })
-            vox.contracts.Injector.start(1, "naïve ✓")?
+            nounn.contracts.Injector.start(1, "naïve ✓")?
             let read = false
             while !read {
-                assert vox.contracts.Injector.poll()? is .None
+                assert nounn.contracts.Injector.poll()? is .None
                 VxDesk.pump(desk.handle)
                 read = read_got(desk, APP) == "naïve ✓"
             }
@@ -114,9 +114,9 @@ test "line breaks are pasted, and Shift+Insert reads the primary selection" {
         let desk = Desk.open()
         defer Desk.close(move desk)
         provide { X11Injector("") } {
-            for chord in [vox.contracts.PasteChord.CtrlShiftV, .ShiftInsert] {
+            for chord in [nounn.contracts.PasteChord.CtrlShiftV, .ShiftInsert] {
                 X11Clipboard.configure(Options { paste: chord, restore_after_ms: .None })
-                vox.contracts.Injector.start(1, "one\ntwo")?
+                nounn.contracts.Injector.start(1, "one\ntwo")?
                 assert deliver(desk)? == .Some(.Pasted)
                 assert read_got(desk, APP) == "one\ntwo"
                 assert pasted_into(desk, OTHER)? == "one\ntwo"
@@ -134,7 +134,7 @@ test "an app that ignores the paste leaves the text on the clipboard, served fro
         provide { X11Injector("") } {
             assert X11Clipboard.wake_fd() is .None
             X11Clipboard.configure(quick())
-            vox.contracts.Injector.start(1, "später")?
+            nounn.contracts.Injector.start(1, "später")?
             assert deliver(desk)? == .Some(.ClipboardOnly)
             assert read_got(desk, APP) == ""
             let .Some(fd) = X11Clipboard.wake_fd() else { assert false; return }
@@ -154,9 +154,9 @@ test "a clipboard manager that reads the text is not mistaken for the app" {
         VxDesk.deaf(desk.handle, true)
         provide { X11Injector("") } {
             X11Clipboard.configure(quick())
-            vox.contracts.Injector.start(1, "später")?
+            nounn.contracts.Injector.start(1, "später")?
             for _ in 0..100 {
-                assert vox.contracts.Injector.poll()? is .None
+                assert nounn.contracts.Injector.poll()? is .None
                 VxDesk.pump(desk.handle)
             }
             VxDesk.paste(desk.handle, OTHER)
@@ -173,7 +173,7 @@ test "a password is neither read nor brought back" {
         VxDesk.copy(desk.handle, OTHER, "hunter2", true)
         provide { X11Injector("") } {
             X11Clipboard.configure(quick())
-            vox.contracts.Injector.start(1, "Grüße")?
+            nounn.contracts.Injector.start(1, "Grüße")?
             assert deliver(desk)? == .Some(.Pasted)
             assert VxDesk.reads(desk.handle, OTHER) == 0
             assert pasted_into(desk, OTHER)? == "Grüße"
@@ -190,32 +190,32 @@ test "delivery waits for held keys, and cancel then leaves no trace" {
         provide { X11Injector("") } {
             X11Clipboard.configure(quick())
             for text in ["typed", "Zürich"] {
-                vox.contracts.Injector.start(7, text)?
-                assert try { vox.contracts.Injector.start(8, "x")?; false } catch {
-                    vox.contracts.HostError.Failed { code } => code == E_BUSY, _ => ?
+                nounn.contracts.Injector.start(7, text)?
+                assert try { nounn.contracts.Injector.start(8, "x")?; false } catch {
+                    nounn.contracts.HostError.Failed { code } => code == E_BUSY, _ => ?
                 }
                 for _ in 0..50 {
-                    assert vox.contracts.Injector.poll()? is .None
+                    assert nounn.contracts.Injector.poll()? is .None
                     VxDesk.pump(desk.handle)
                 }
-                assert !vox.contracts.Injector.cancel(8)
-                assert vox.contracts.Injector.cancel(7)
-                assert !vox.contracts.Injector.cancel(7)
+                assert !nounn.contracts.Injector.cancel(8)
+                assert nounn.contracts.Injector.cancel(7)
+                assert !nounn.contracts.Injector.cancel(7)
             }
             desk.release("Control_L")
             for _ in 0..50 {
-                assert vox.contracts.Injector.poll()? is .None
+                assert nounn.contracts.Injector.poll()? is .None
                 VxDesk.pump(desk.handle)
             }
             assert read_got(desk, APP) == ""
             assert pasted_into(desk, APP)? == "kept"
             // Once the keys are out, it is too late.
-            vox.contracts.Injector.start(9, "Zürich")?
+            nounn.contracts.Injector.start(9, "Zürich")?
             while read_got(desk, APP) != "Zürich" {
-                assert vox.contracts.Injector.poll()? is .None
+                assert nounn.contracts.Injector.poll()? is .None
                 VxDesk.pump(desk.handle)
             }
-            assert !vox.contracts.Injector.cancel(9)
+            assert !nounn.contracts.Injector.cancel(9)
             assert deliver(desk)? == .Some(.Pasted)
         }
     }
@@ -229,9 +229,9 @@ test "a copy made while keys are held is what comes back" {
         desk.press("Control_L")
         provide { X11Injector("") } {
             X11Clipboard.configure(quick())
-            vox.contracts.Injector.start(1, "Zürich")?
+            nounn.contracts.Injector.start(1, "Zürich")?
             for _ in 0..50 {
-                assert vox.contracts.Injector.poll()? is .None
+                assert nounn.contracts.Injector.poll()? is .None
                 VxDesk.pump(desk.handle)
             }
             VxDesk.copy(desk.handle, OTHER, "newer", false)
@@ -249,12 +249,12 @@ test "a key that stays down or a missing focus ends in ClipboardOnly" {
         defer Desk.close(move desk)
         provide { X11Injector("") } {
             desk.press("Control_L")
-            vox.contracts.Injector.start(1, "stuck")?
+            nounn.contracts.Injector.start(1, "stuck")?
             assert deliver(desk)? == .Some(.ClipboardOnly)
             desk.release("Control_L")
             assert pasted_into(desk, OTHER)? == "stuck"
             VxDesk.focus(desk.handle, false)
-            vox.contracts.Injector.start(2, "Zürich")?
+            nounn.contracts.Injector.start(2, "Zürich")?
             assert deliver(desk)? == .Some(.ClipboardOnly)
             assert pasted_into(desk, OTHER)? == "Zürich"
             assert read_got(desk, APP) == ""
@@ -267,17 +267,17 @@ test "a lost display fails the operation and the next one connects again" {
         let desk = Desk.open()
         defer Desk.close(move desk)
         provide { X11Injector("") } {
-            vox.contracts.Injector.start(1, "lost")?
+            nounn.contracts.Injector.start(1, "lost")?
             let .Some(fd) = X11Clipboard.wake_fd() else { assert false; return }
             VxDesk.cut(fd)
-            assert try { let _ = deliver(desk)?; false } catch { vox.contracts.HostError.DeviceLost => true, _ => ? }
+            assert try { let _ = deliver(desk)?; false } catch { nounn.contracts.HostError.DeviceLost => true, _ => ? }
             assert X11Clipboard.wake_fd() is .None
-            vox.contracts.Injector.start(2, "back")?
+            nounn.contracts.Injector.start(2, "back")?
             assert deliver(desk)? == .Some(.Typed)
         }
         provide { X11Injector(":no-such-display") } {
-            assert try { vox.contracts.Injector.start(1, "x")?; false } catch {
-                vox.contracts.HostError.Unsupported => true, _ => ?
+            assert try { nounn.contracts.Injector.start(1, "x")?; false } catch {
+                nounn.contracts.HostError.Unsupported => true, _ => ?
             }
         }
     }

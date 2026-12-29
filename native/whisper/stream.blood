@@ -1,6 +1,6 @@
 /// Speech is collected without its pauses and decoded in one piece.
 /// Whisper always computes a whole 30 s window, so many short decodes cost more and read worse.
-namespace vox.whisper
+namespace nounn.whisper
 
 /// Silero consumes 32 ms windows, independent of the incoming frame sizes.
 const WINDOW: u64 = 512
@@ -38,7 +38,7 @@ fn Utterance.new(prompt: str) -> Utterance {
 fn append_text(mut u: Utterance, part: str) fails { NativeError } {
     let words = part.trim()
     if words.len() == 0 { return }
-    if u.text.len() + words.len() + 1 > vox.contracts.MAX_FRAME - 8 {
+    if u.text.len() + words.len() + 1 > nounn.contracts.MAX_FRAME - 8 {
         fail NativeError { code: -7 }
     }
     u.text = if u.text.len() == 0 { words.clone() } else { "${u.text} ${words}" }

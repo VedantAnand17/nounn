@@ -1,9 +1,9 @@
 Package {
-    name: "vox.whisper"
-    entry: "vox.whisper.main"
+    name: "nounn.whisper"
+    entry: "nounn.whisper.main"
     caps: [.Env, .Fs, .Stdio]
     deps: [
-        Dep { name: "vox.contracts" }
+        Dep { name: "nounn.contracts" }
         Dep { name: "audio", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi {

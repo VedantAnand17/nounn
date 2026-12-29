@@ -1,5 +1,5 @@
 /// Native bindings and owned model handles for the worker.
-namespace vox.asr
+namespace nounn.asr
 
 pub const ABI_VERSION: u32 = 1
 
@@ -21,7 +21,7 @@ pub fn abi_matches() -> bool needs { VxAsr } { VxAsr.abi_version() == ABI_VERSIO
 
 linear struct Recognizer { handle: u64 }
 
-fn Recognizer.open(w: vox.contracts.Warm) -> Recognizer needs { VxAsr } fails { NativeError } {
+fn Recognizer.open(w: nounn.contracts.Warm) -> Recognizer needs { VxAsr } fails { NativeError } {
     let backend: i32 = match w.backend {
         .Parakeet => 1
         .Moonshine => 2
@@ -43,7 +43,7 @@ fn Recognizer.decode(r: Recognizer, pcm: [f32], rate: i32) -> str needs { VxAsr 
     if code != 0 { fail NativeError { code } }
     let buf: Vec<u8> = []
     let n = VxAsr.text(r.handle, mut buf)
-    if n < 0 || n.to_u64() > vox.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
+    if n < 0 || n.to_u64() > nounn.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
     buf = Vec.filled(n.to_u64(), 0)
     if VxAsr.text(r.handle, mut buf) != n { fail NativeError { code: -7 } }
     try { std.text.from_utf8(buf)? } catch { std.Malformed { .. } => fail NativeError { code: -7 } }
@@ -51,11 +51,11 @@ fn Recognizer.decode(r: Recognizer, pcm: [f32], rate: i32) -> str needs { VxAsr 
 
 linear struct Detector { handle: u64 }
 
-/// `vox` starts this worker in the folder of the detector it verified, so the working folder comes first.
+/// `nounn` starts this worker in the folder of the detector it verified, so the working folder comes first.
 fn Detector.open() -> Detector needs { VxAsr } fails { NativeError } {
     let handle: u64 = 0
     let code: i32 = -2
-    for dir in [".", "/usr/share/vox", "fixtures"] {
+    for dir in [".", "/usr/share/nounn", "fixtures"] {
         code = VxAsr.vad_open("$dir/silero_vad.onnx", mut handle)
         // -2 means there is no such file.
         if code != -2 { break }

@@ -1,7 +1,7 @@
 #pragma once
 /* Hold-to-talk state for one key. No Apple headers, so every transition can be
  * tested on any host. Everything here belongs to the tap thread. */
-#include "../../hotkey_queue.h"
+#include "hotkey_queue.h"
 #include <stddef.h>
 #include <stdint.h>
 

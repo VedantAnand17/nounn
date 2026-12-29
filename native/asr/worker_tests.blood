@@ -1,18 +1,18 @@
-namespace vox.asr
+namespace nounn.asr
 
 test "failed Warm reports its session and permits another load without stdout logs" {
     provide { VxAsr, std.sys.Stdio.Capture } {
         let input = std.bytes.Bytes.new()
         for session_id in 1u64..=2 {
-            let w = vox.contracts.Warm { session_id, backend: .Moonshine, dir: "/missing/model", threads: 4 }
-            vox.contracts.put_asr_command(mut input, .Warm(w))?
+            let w = nounn.contracts.Warm { session_id, backend: .Moonshine, dir: "/missing/model", threads: 4 }
+            nounn.contracts.put_asr_command(mut input, .Warm(w))?
         }
         std.sys.Stdio.Capture.feed(input.view_of())
         serve()?
         let buf = std.sys.Stdio.Capture.stdout_bytes()
         for session_id in 1u64..=2 {
-            let .Some(frame) = vox.contracts.take_frame(mut buf)? else { assert false; return }
-            assert vox.contracts.read_asr_event(frame)? == vox.contracts.AsrEvent.Failed { session_id, code: -2 }
+            let .Some(frame) = nounn.contracts.take_frame(mut buf)? else { assert false; return }
+            assert nounn.contracts.read_asr_event(frame)? == nounn.contracts.AsrEvent.Failed { session_id, code: -2 }
         }
         assert buf.len() == 0
     }

@@ -1,5 +1,5 @@
 /// Silero consumes 32 ms windows, independent of the incoming frame sizes.
-namespace vox.asr
+namespace nounn.asr
 
 const WINDOW: u64 = 512
 const SEGMENT: u64 = 320_000
@@ -20,7 +20,7 @@ fn Utterance.new() -> Utterance { Utterance { history: audio.Ring.new(LOOKBACK) 
 fn append_text(mut u: Utterance, part: str) fails { NativeError } {
     let words = part.trim()
     if words.len() == 0 { return }
-    if u.text.len() + words.len() + 1 > vox.contracts.MAX_FRAME - 8 {
+    if u.text.len() + words.len() + 1 > nounn.contracts.MAX_FRAME - 8 {
         fail NativeError { code: -7 }
     }
     u.text = if u.text.len() == 0 { words.clone() } else { "${u.text} ${words}" }
@@ -28,7 +28,7 @@ fn append_text(mut u: Utterance, part: str) fails { NativeError } {
 
 fn transcribe(mut u: Utterance, r: Recognizer, n: u64) needs { VxAsr } fails { NativeError } {
     if n == 0 { return }
-    let part = r.decode(u.segment.view_of()[0..n], vox.contracts.SAMPLE_RATE.to_i32())?
+    let part = r.decode(u.segment.view_of()[0..n], nounn.contracts.SAMPLE_RATE.to_i32())?
     append_text(mut u, part)?
     u.segment = u.segment.slice(n, u.segment.len())
 }

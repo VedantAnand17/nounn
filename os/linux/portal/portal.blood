@@ -1,5 +1,5 @@
 /// Push-to-talk through the GlobalShortcuts portal. The desktop owns the key and asks the user.
-namespace vox.linux.portal
+namespace nounn.linux.portal
 
 extern service VxPortal {
     fn open(address: [u8], app_id: [u8], trigger: [u8], mut out: u64) -> i32 = "vx_portal_open"
@@ -90,7 +90,7 @@ priv fn key_name(name: str) -> Option<str> {
 
 linear struct Portal { handle: u64 }
 
-fn Portal.open(address: str, app_id: str, trigger: str) -> Portal needs { VxPortal } fails { vox.contracts.HostError } {
+fn Portal.open(address: str, app_id: str, trigger: str) -> Portal needs { VxPortal } fails { nounn.contracts.HostError } {
     let handle: u64 = 0
     let rc = VxPortal.open(address, app_id, trigger, mut handle)
     if rc == -2 { fail .Unsupported }
@@ -103,7 +103,7 @@ fn Portal.close(move p: Portal) needs { VxPortal } {
     VxPortal.close(handle)
 }
 
-fn Portal.next(p: Portal) -> Option<vox.contracts.HotkeyEdge> needs { VxPortal } {
+fn Portal.next(p: Portal) -> Option<nounn.contracts.HotkeyEdge> needs { VxPortal } {
     match VxPortal.next(p.handle) {
         1 => .Some(.Down)
         2 => .Some(.Up)
@@ -143,11 +143,11 @@ priv fn close_session(move state: Mutex<Session>) needs { VxPortal } {
 /// `app_id` is the basename of the installed desktop file. Newer portals refuse unknown apps.
 /// `bind` returns before the user answers: watch `PortalStatus`. Read `wake_fd` again after it.
 /// Poll until `.None` on every wake.
-pub layer PortalHotkeys(address: str, app_id: str): vox.contracts.Hotkeys, PortalStatus needs { VxPortal } {
+pub layer PortalHotkeys(address: str, app_id: str): nounn.contracts.Hotkeys, PortalStatus needs { VxPortal } {
     let state: Mutex<Session> = Mutex.new(Session {})
     defer close_session(move state)
 
-    fn bind(chord: str) fails { vox.contracts.HostError } {
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
         let .Some(trigger) = trigger_of(chord) else { fail .Unsupported }
         state.with { mut st =>
             let p = Portal.open(address, app_id, trigger)?
@@ -158,7 +158,7 @@ pub layer PortalHotkeys(address: str, app_id: str): vox.contracts.Hotkeys, Porta
         }
     }
 
-    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
         state.with { mut st =>
             if st.release {
                 st.release = false

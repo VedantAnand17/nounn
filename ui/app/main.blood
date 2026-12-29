@@ -1,17 +1,17 @@
-/// The `vox-ui` program: the pill and the main window, driven by frames from `vox`.
+/// The `nounn-ui` program: the pill and the main window, driven by frames from `nounn`.
 /// In normal use stdout carries frames only and diagnostics go to stderr.
-namespace vox.ui.app
+namespace nounn.ui.app
 
 const TICK_MS: i64 = 25
 const FRAME_NS: u64 = 16_666_667
 
-const USAGE: str = "usage: vox-ui [--version | --headless-pill | --headless-render FILE.png [--frames N]]"
+const USAGE: str = "usage: nounn-ui [--version | --headless-pill | --headless-render FILE.png [--frames N]]"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.Threads.Live, ui.WindowHost, ui.WaylandHost } {
         let .Some(flag) = std.sys.Env.arg(0) else { return serve() }
         match flag {
-            "--version" => say("vox-ui ${vox.ui.main.VERSION}")
+            "--version" => say("nounn-ui ${nounn.ui.main.VERSION}")
             "--headless-pill" => headless_pill()
             "--headless-render" => headless_render()
             _ => complain(USAGE, 2)
@@ -30,27 +30,27 @@ fn complain(line: str, code: u8) -> u8 needs { std.sys.Stdio } {
 
 fn headless_pill() -> u8 needs { std.sys.Stdio } {
     let line = try { describe_pill(scripted()?) } catch { std.Malformed { .. } => .None }
-    if line is .Some(text) { say(text) } else { complain("vox-ui: the scripted pill did not draw", 1) }
+    if line is .Some(text) { say(text) } else { complain("nounn-ui: the scripted pill did not draw", 1) }
 }
 
 /// The renderer reads the file name and `--frames` from the command line itself.
 fn headless_render() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
     let .Some(path) = std.sys.Env.arg(1) else { return complain(USAGE, 2) }
     let .Some(s) = (try { Option.Some(scripted()?) } catch { std.Malformed { .. } => .None }) else {
-        return complain("vox-ui: the scripted session did not decode", 1)
+        return complain("nounn-ui: the scripted session did not decode", 1)
     }
-    let code = ui.run("vox", vox.ui.pill.W, vox.ui.pill.H, move s, draw_pill, |mut _s, move _msg, move cmds| { move cmds })
-    if code != 0 { return complain("vox-ui: no renderer", code) }
-    if !(std.sys.Fs.exists(path) ?? false) { return complain("vox-ui: could not write $path", 1) }
+    let code = ui.run("nounn", nounn.ui.pill.W, nounn.ui.pill.H, move s, draw_pill, |mut _s, move _msg, move cmds| { move cmds })
+    if code != 0 { return complain("nounn-ui: no renderer", code) }
+    if !(std.sys.Fs.exists(path) ?? false) { return complain("nounn-ui: could not write $path", 1) }
     0
 }
 
-/// Runs until `vox` closes the pipe or nothing has been on screen for `GRACE_MS`.
+/// Runs until `nounn` closes the pipe or nothing has been on screen for `GRACE_MS`.
 fn serve() -> u8 needs {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Threads
     ui.WindowHost, ui.WaylandHost
 } {
-    let pipes = try { Pipes.open()? } catch { std.sys.IoError { .. } => return complain("vox-ui: cannot open its pipes", 1) }
+    let pipes = try { Pipes.open()? } catch { std.sys.IoError { .. } => return complain("nounn-ui: cannot open its pipes", 1) }
     let code = show(mut pipes)
     Pipes.close(move pipes, code)
 }
@@ -74,20 +74,20 @@ fn show(mut pipes: Pipes) -> u8 needs {
         if pipes.pump(mut s) is .Some(end) {
             return match end {
                 .Eof => 0
-                .Garbage => complain("vox-ui: vox sent a frame it cannot read", 1)
-                .Failed => complain("vox-ui: the pipe to vox failed", 1)
+                .Garbage => complain("nounn-ui: nounn sent a frame it cannot read", 1)
+                .Failed => complain("nounn-ui: the pipe to nounn failed", 1)
             }
         }
         let now = std.sys.Clock.now() / 1_000_000
-        vox.ui.pill.tick(mut s.pill, now)
+        nounn.ui.pill.tick(mut s.pill, now)
         if s.expired(now) { return 0 }
-        let wanted = vox.ui.pill.visible(s.pill)
+        let wanted = nounn.ui.pill.visible(s.pill)
         if !wanted {
             close_all(mut huds)
             hud_refused = false
         } else if huds.is_empty() && !hud_refused {
             if open_hud(fonts) is .Some(hud) { huds.push(move hud) } else { hud_refused = true }
-            if hud_refused { std.sys.Stdio.eprintln("vox-ui: this desktop cannot float a pill, so none is shown") }
+            if hud_refused { std.sys.Stdio.eprintln("nounn-ui: this desktop cannot float a pill, so none is shown") }
         }
         if s.unseen(hud_refused) { return 1 }
         if s.take_changed() {
@@ -98,7 +98,7 @@ fn show(mut pipes: Pipes) -> u8 needs {
             huds[i].turn(mut s)
         }
         if !r.next(mut s, declare, |_id, s, mut v| { draw_main(s, mut v) }, |mut s, move msg, mut _cmds| { update(mut s, move msg) }) { return 0 }
-        if s.main_open && r.has_open_error(ui.app.MAIN) { return complain("vox-ui: cannot open a window", 1) }
+        if s.main_open && r.has_open_error(ui.app.MAIN) { return complain("nounn-ui: cannot open a window", 1) }
     }
 }
 
@@ -110,13 +110,13 @@ fn close_all(mut huds: Vec<Hud>) needs { ui.WindowHost } {
     huds.clear()
 }
 
-enum Msg { Tick, CloseMain, Main { msg: vox.ui.main.UiMsg } }
+enum Msg { Tick, CloseMain, Main { msg: nounn.ui.main.UiMsg } }
 
 fn declare(s: Shell, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.every("tick", if vox.ui.pill.visible(s.pill) { std.time.nanos(FRAME_NS) } else { std.time.millis(TICK_MS) }, .Tick)
+    sh.every("tick", if nounn.ui.pill.visible(s.pill) { std.time.nanos(FRAME_NS) } else { std.time.millis(TICK_MS) }, .Tick)
     if s.main_open {
-        sh.window_with(ui.app.MAIN, "vox", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size { w: vox.ui.main.W, h: vox.ui.main.H }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
+        sh.window_with(ui.app.MAIN, "Nounn", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size { w: nounn.ui.main.W, h: nounn.ui.main.H }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
             theme: .Light
             capacity: 1_024
         })
@@ -126,7 +126,7 @@ fn declare(s: Shell, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 }
 
 fn draw_main(s: Shell, mut v: ui.View<Msg>) {
-    v.scope("root", |move m: vox.ui.main.UiMsg| -> Msg { .Main { msg: move m } }, |mut v| { vox.ui.main.draw(s.main, mut v) })
+    v.scope("root", |move m: nounn.ui.main.UiMsg| -> Msg { .Main { msg: move m } }, |mut v| { nounn.ui.main.draw(s.main, mut v) })
 }
 
 fn update(mut s: Shell, move msg: Msg) {

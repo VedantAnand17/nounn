@@ -1,4 +1,4 @@
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 /// Runs `ms` of 16 ms frames.
 fn run(mut p: Pill, from: u64, ms: u64) -> u64 {
@@ -10,7 +10,7 @@ fn run(mut p: Pill, from: u64, ms: u64) -> u64 {
     now
 }
 
-fn started(face: vox.contracts.Face, level: f32) -> Pill {
+fn started(face: nounn.contracts.Face, level: f32) -> Pill {
     let p = Pill {}
     reset(mut p)
     apply(mut p, face, level)

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>vox - The key that types what you say.</title>
-<meta name="description" content="Hold a key, talk, let go. vox turns speech into text on your own computer and types it where your cursor is. MIT licensed, for Linux.">
+<title>Nounn - The key that types what you say.</title>
+<meta name="description" content="Hold a key, talk, let go. Nounn turns speech into text on your own computer and types it where your cursor is. MIT licensed, for Linux.">
 <meta name="theme-color" content="#d9d9d5">
 <link rel="icon" type="image/svg+xml" href="../branding/app-icon.svg">
 <link rel="preload" href="../ui/fonts/FamiljenGrotesk-Bold.ttf" as="font" type="font/ttf" crossorigin>
@@ -175,12 +175,12 @@ footer span { margin-right: auto; }
 </head>
 <body>
 <header>
-  <a href="#top" aria-label="vox"><img src="../branding/logo-wordmark-light.svg" alt="vox" width="118" height="42"></a>
+  <a href="#top" aria-label="Nounn"><img src="../branding/logo-wordmark-light.svg" alt="Nounn" width="156" height="42"></a>
   <nav aria-label="Page">
     <a href="#window">Settings</a>
     <a href="#numbers">Numbers</a>
     <a href="#models">Models</a>
-    <a href="https://github.com/VedantAnand17/vox/blob/main/README.md">Read me</a>
+    <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md">Read me</a>
     <a href="#install">Install</a>
   </nav>
 </header>
@@ -230,7 +230,7 @@ footer span { margin-right: auto; }
 <section class="sheet" id="numbers">
   <div class="pair">
     <h2>What happens when you let go?</h2>
-    <p>We measured vox on December 29, 2026, on an AMD Ryzen 7 6800H laptop with an NVIDIA RTX 3050 Laptop GPU (4 GiB), 14.86 GiB RAM and Ubuntu 26.04.1 LTS running GNOME on Wayland.</p>
+    <p>We measured Nounn on December 29, 2026, on an AMD Ryzen 7 6800H laptop with an NVIDIA RTX 3050 Laptop GPU (4 GiB), 14.86 GiB RAM and Ubuntu 26.04.1 LTS running GNOME on Wayland.</p>
   </div>
   <div class="pair">
     <div>
@@ -245,7 +245,7 @@ footer span { margin-right: auto; }
           <tr><td>Whisper Large v3 Turbo (GPU)</td><td class="n">707&nbsp;ms</td><td class="n">859&nbsp;ms</td></tr>
         </tbody>
       </table>
-      <p class="fine">After you install a Whisper model, <code>vox-whisper --warmup</code> runs once in the background to compile GPU shaders. It yields immediately to dictation. A fresh Turbo worker took about 0.9 s for the first dictation, down from 3.3 s. Some of that work happens while you speak.</p>
+      <p class="fine">After you install a Whisper model, <code>nounn-whisper --warmup</code> runs once in the background to compile GPU shaders. It yields immediately to dictation. A fresh Turbo worker took about 0.9 s for the first dictation, down from 3.3 s. Some of that work happens while you speak.</p>
     </div>
   </div>
   <div class="pair">
@@ -277,19 +277,19 @@ footer span { margin-right: auto; }
   <div class="pair">
     <div>
       <h3>Memory between dictations</h3>
-      <p class="dim">With the window and model gone, vox, vox-keys and vox-filter used <strong>9.6 MiB PSS + VmSwap</strong> on GNOME Wayland. Counting shared pages in full for every process gave 17.22 MiB RSS + VmSwap, still under 20 MiB. Idle CPU ranged from below 0.1% to 0.3%.</p>
+      <p class="dim">With the window and model gone, nounn, nounn-keys and nounn-filter used <strong>9.6 MiB PSS + VmSwap</strong> on GNOME Wayland. Counting shared pages in full for every process gave 17.22 MiB RSS + VmSwap, still under 20 MiB. Idle CPU ranged from below 0.1% to 0.3%.</p>
       <p class="fine">Handy 0.10.3 was on its onboarding screen with no model loaded. Wispr Flow 1.6.1959 was at sign-in. Both ran under Xvfb with Mesa software rendering on the same laptop. Those windows were still open.</p>
     </div>
     <figure>
-      <figcaption>Proportional memory (PSS) in MiB, including swap for vox</figcaption>
-      <div class="bar us">vox <span style="--v:0.012089">9.6</span></div>
+      <figcaption>Proportional memory (PSS) in MiB, including swap for Nounn</figcaption>
+      <div class="bar us">Nounn <span style="--v:0.012089">9.6</span></div>
       <div class="bar">Handy <span style="--v:0.319481">253.7</span></div>
       <div class="bar">Wispr Flow <span style="--v:1">794.1</span></div>
-      <p class="fine">PSS divides shared pages among processes. In these states, Handy used 26.4× and Wispr Flow 82.7× the PSS of vox. Both vox totals include swap.</p>
+      <p class="fine">PSS divides shared pages among processes. In these states, Handy used 26.4× and Wispr Flow 82.7× the PSS of Nounn. Both Nounn totals include swap.</p>
       <table aria-label="Process counts and resident memory">
         <thead><tr><th>Program</th><th class="n">Processes</th><th class="n">Threads</th><th class="n">RSS in MiB</th></tr></thead>
         <tbody>
-          <tr><td>vox</td><td class="n">3</td><td class="n">5</td><td class="n">17.22</td></tr>
+          <tr><td>Nounn</td><td class="n">3</td><td class="n">5</td><td class="n">17.22</td></tr>
           <tr><td>Handy</td><td class="n">4</td><td class="n">73</td><td class="n">552.3 (32.1×)</td></tr>
           <tr><td>Wispr Flow</td><td class="n">17</td><td class="n">242</td><td class="n">1,622.7 (94.2×)</td></tr>
         </tbody>
@@ -299,21 +299,21 @@ footer span { margin-right: auto; }
   <div class="pair">
     <div>
       <h3>How much goes on disk?</h3>
-      <p class="dim">Handy has a similar download and takes less space on disk. It uses the system WebKitGTK. The vox package includes six native binaries, with no Electron, Chromium or WebView.</p>
-      <p class="fine">Three statically linked speech workers take 108.6 MB, or 84.5% of the 128.5 MB install. The other programs are vox (7.0 MB), vox-ui (2.2 MB) and vox-keys (0.12 MB).</p>
+      <p class="dim">Handy has a similar download and takes less space on disk. It uses the system WebKitGTK. The Nounn package includes six native binaries, with no Electron, Chromium or WebView.</p>
+      <p class="fine">Three statically linked speech workers take 108.6 MB, or 84.5% of the 128.5 MB install. The other programs are nounn (7.0 MB), nounn-ui (2.2 MB) and nounn-keys (0.12 MB).</p>
     </div>
     <figure>
       <figcaption>Installed size in MiB without speech models</figcaption>
       <div class="bar">Handy <span style="--v:0.074640">88</span></div>
-      <div class="bar us">vox <span style="--v:0.103902">122.5</span></div>
+      <div class="bar us">Nounn <span style="--v:0.103902">122.5</span></div>
       <div class="bar">Superwhisper <span style="--v:0.169635">200</span></div>
       <div class="bar">Wispr Flow <span style="--v:0.519084">612</span></div>
       <div class="bar">OpenWhispr <span style="--v:1">1,179</span></div>
-      <table aria-label="Linux package downloads and installed size relative to vox">
-        <thead><tr><th>Linux package</th><th class="n">Download</th><th class="n">Installed vs vox</th></tr></thead>
+      <table aria-label="Linux package downloads and installed size relative to Nounn">
+        <thead><tr><th>Linux package</th><th class="n">Download</th><th class="n">Installed vs Nounn</th></tr></thead>
         <tbody>
           <tr><td>Handy 0.10.3</td><td class="n">34.9 MB</td><td class="n">0.72×</td></tr>
-          <tr><td>vox 0.1.0 (.deb)</td><td class="n">32.6 MB</td><td class="n">1.0×</td></tr>
+          <tr><td>Nounn 0.1.0 (.deb)</td><td class="n">32.6 MB</td><td class="n">1.0×</td></tr>
           <tr><td>Superwhisper 1.5.1</td><td class="n">47 MB</td><td class="n">1.6×</td></tr>
           <tr><td>Wispr Flow 1.6.1959 (AppImage)</td><td class="n">317 MB (9.7×)</td><td class="n">5.0×</td></tr>
           <tr><td>OpenWhispr 1.12.8 (.deb)</td><td class="n">490 MB (15.0×)</td><td class="n">9.6×</td></tr>
@@ -353,7 +353,7 @@ footer span { margin-right: auto; }
     <dl class="rows">
       <div><dt>Speech</dt><dd>Speech recognition runs 100% locally. Audio stays on your computer.</dd></div>
       <div><dt>Text</dt><dd>Optional text polish is off by default and sends raw transcript text to your configured provider only if you enable it.</dd></div>
-      <div><dt>Wayland clipboard</dt><dd>Clipboard delivery replaces the previous contents with your transcript. vox does not restore them yet.</dd></div>
+      <div><dt>Wayland clipboard</dt><dd>Clipboard delivery replaces the previous contents with your transcript. Nounn does not restore them yet.</dd></div>
       <div><dt>Right Alt</dt><dd>Exclusive keyboard forwarding uses a 500 ms pidfd watchdog lease. Hold both Shift keys and press Escape to release every keyboard.</dd></div>
     </dl>
   </div>
@@ -368,7 +368,7 @@ footer span { margin-right: auto; }
       <div><dt>KDE, Sway and Hyprland</dt><dd>No live verification yet.</dd></div>
       <div><dt>macOS and Windows</dt><dd>Native hotkey adapters are in development.</dd></div>
       <div><dt>Linux checks</dt><dd>On December 29, all 382 Linux tests passed (344 default Blood tests, 7 model tests, 22 tooling tests and 9 packaging tests). We reran 126 tests under AddressSanitizer and audited the ELF link dependencies of all 6 release binaries. Boundary checks passed for all 25 packages. Lint reported zero findings.</dd></div>
-      <div><dt>Three years of use</dt><dd>vox costs $0 under the <a href="https://github.com/VedantAnand17/vox/blob/main/LICENSE">MIT license</a>. At the rates compared in December 2026, Wispr Flow Pro, Willow or Monologue cost $432–$540 over three years. An optional polish provider may charge separately.</dd></div>
+      <div><dt>Three years of use</dt><dd>Nounn costs $0 under the <a href="https://github.com/VedantAnand17/nounn/blob/main/LICENSE">MIT license</a>. At the rates compared in December 2026, Wispr Flow Pro, Willow or Monologue cost $432–$540 over three years. An optional polish provider may charge separately.</dd></div>
     </dl>
   </div>
 </section>
@@ -377,33 +377,33 @@ footer span { margin-right: auto; }
   <div class="pair">
     <div>
       <h2>Build from source.</h2>
-      <p>There are no published GitHub releases yet. Follow the <a href="https://github.com/VedantAnand17/vox/blob/main/README.md#build-from-source">setup instructions</a> first, then build all six programs from the repository root.</p>
+      <p>There are no published GitHub releases yet. Follow the <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md#build-from-source">setup instructions</a> first, then build all six programs from the repository root.</p>
       <p>The prebuilt Linux x86_64 packages require glibc 2.43 (Ubuntu 26.04, Fedora 44 or newer).</p>
     </div>
     <ul class="get">
       <li><span>Build all six</span><code>mkdir -p dist/linux-x64
-blood build vox.app.linux.main --release -o dist/linux-x64/vox
-blood build vox.linux.keys.main --release -o dist/linux-x64/vox-keys
-blood build vox.asr.main --release -o dist/linux-x64/vox-asr
-blood build vox.whisper.main --release -o dist/linux-x64/vox-whisper
-blood build vox.qwen_asr.main --release -o dist/linux-x64/vox-qwen-asr
-blood build vox.ui.app.main --release -o dist/linux-x64/vox-ui</code><button class="key" type="button" aria-label="Copy build commands">Copy</button></li>
+blood build nounn.app.linux.main --release -o dist/linux-x64/nounn
+blood build nounn.linux.keys.main --release -o dist/linux-x64/nounn-keys
+blood build nounn.asr.main --release -o dist/linux-x64/nounn-asr
+blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
+blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
+blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui</code><button class="key" type="button" aria-label="Copy build commands">Copy</button></li>
       <li><span>Package and install on Ubuntu 26.04</span><code>packaging/linux/build-deb.sh 0.1.0 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/vox_0.1.0_amd64.deb</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
+sudo apt install ./dist/packages/nounn_0.1.0_amd64.deb</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
       <li><span>Package and install on Fedora 44</span><code>packaging/linux/build-rpm.sh 0.1.0 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/vox-0.1.0-1.fc44.x86_64.rpm</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
+sudo dnf install ./dist/packages/nounn-0.1.0-1.fc44.x86_64.rpm</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
     </ul>
   </div>
 </section>
 </main>
 
 <footer>
-  <span>vox, MIT licensed</span>
-  <a href="https://github.com/VedantAnand17/vox/blob/main/README.md">Read me</a>
-  <a href="https://github.com/VedantAnand17/vox/blob/main/ui/web/README.md">Browser demo</a>
-  <a href="https://github.com/VedantAnand17/vox/blob/main/docs/brand/BRAND.md">Brand</a>
-  <a href="https://github.com/VedantAnand17/vox/blob/main/PLAN.md">How it is built</a>
-  <a href="https://github.com/VedantAnand17/vox/blob/main/THIRD_PARTY.md">Credits</a>
+  <span>Nounn, MIT licensed</span>
+  <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md">Read me</a>
+  <a href="https://github.com/VedantAnand17/nounn/blob/main/ui/web/README.md">Browser demo</a>
+  <a href="https://github.com/VedantAnand17/nounn/blob/main/docs/brand/BRAND.md">Brand</a>
+  <a href="https://github.com/VedantAnand17/nounn/blob/main/PLAN.md">How it is built</a>
+  <a href="https://github.com/VedantAnand17/nounn/blob/main/THIRD_PARTY.md">Credits</a>
 </footer>
 
 <script>

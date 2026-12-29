@@ -1,7 +1,7 @@
-# vox-qwen-asr
+# nounn-qwen-asr
 
 The Linux x64 worker uses the existing static sherpa-onnx 2.0.4 C API, ONNX Runtime 1.28.2 CPU provider and Silero VAD.
-It requires the same native SDK, header, VAD and Blood audio dependency as `vox-asr`.
+It requires the same native SDK, header, VAD and Blood audio dependency as `nounn-asr`.
 Run these commands from the repository root with those dependencies already installed.
 The model's pins are its entries in [models.json](../../core/models/models.json) and [archive-policy.json](../../core/models/archive-policy.json).
 
@@ -16,8 +16,8 @@ gh-axi release download asr-models -R k2-fsa/sherpa-onnx --pattern "$root.tar.bz
 printf '%s  %s\n' "$(printf '%s' "$model" | jq -r .download.sha256)" "$archive" | sha256sum --check - &&
 tar -xjf "$archive" -C "$q/build" --no-same-owner --no-same-permissions \
     "$root/conv_frontend.onnx" "$root/encoder.int8.onnx" "$root/decoder.int8.onnx" "$root/tokenizer" &&
-blood build vox.qwen_asr.main -o vox-qwen-asr &&
-python3 "$q/smoke.py" ./vox-qwen-asr "$q/build/$root"
+blood build nounn.qwen_asr.main -o nounn-qwen-asr &&
+python3 "$q/smoke.py" ./nounn-qwen-asr "$q/build/$root"
 ```
 
 The smoke test sends 997-sample PCM chunks, checks every session ID, tests duplicate Finish, checks silence and reaps the child after EOF.

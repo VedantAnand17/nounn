@@ -1,9 +1,9 @@
-namespace vox.ui.main
+namespace nounn.ui.main
 
 struct Stage { w: ui.Scene<UiMsg>, sh: ui.Window, text: ui.OutlineText }
 
 /// The shell's half: it holds the state and collects what would be sent.
-struct Peer { s: UiState, sent: Vec<vox.contracts.CommandAction> = [] }
+struct Peer { s: UiState, sent: Vec<nounn.contracts.CommandAction> = [] }
 
 /// `h` past the window's own height keeps a long page on screen, where controls answer.
 fn stage(scale: f32, h: f32 = H, width: f32 = W) -> Stage {
@@ -35,31 +35,31 @@ fn tap(mut g: Stage, mut p: Peer, id: ui.Id) {
 
 fn page(tab: str) -> ui.Id { ui.key("main").child("content").child("page").child(tab) }
 
-fn model(move id: str, state: vox.contracts.InstallState) -> vox.contracts.ModelState {
-    vox.contracts.ModelState {
+fn model(move id: str, state: nounn.contracts.InstallState) -> nounn.contracts.ModelState {
+    nounn.contracts.ModelState {
         id: id.clone(), name: "Parakeet $id", backend: .Parakeet, license: "CC-BY-4.0", installed_bytes: 680_000_000, state
-        progress: if state is .Downloading || state is .Partial { .Some(vox.contracts.Progress { received: 122_000_000, total: 488_000_000 }) } else { .None }
+        progress: if state is .Downloading || state is .Partial { .Some(nounn.contracts.Progress { received: 122_000_000, total: 488_000_000 }) } else { .None }
         error: if state is .Failed { .Some(-6) } else { .None }
     }
 }
 
-fn row(id: i64, at_ms: i64, text: str) -> vox.contracts.HistoryRow {
-    vox.contracts.HistoryRow { id, at_ms, raw: text.clone(), final: text.clone(), app: "Firefox", model: "a", ms: 3_240 }
+fn row(id: i64, at_ms: i64, text: str) -> nounn.contracts.HistoryRow {
+    nounn.contracts.HistoryRow { id, at_ms, raw: text.clone(), final: text.clone(), app: "Firefox", model: "a", ms: 3_240 }
 }
 
 /// A state with something on every tab.
-fn sample(tab: vox.contracts.Tab) -> UiState {
+fn sample(tab: nounn.contracts.Tab) -> UiState {
     let s = new_state()
     let n = new_state().snapshot
     n.revision = 5
     n.settings.chord = "Alt_R"
     n.settings.active_model = .Some("d")
-    n.devices = [vox.contracts.Device { id: "usb", name: "USB microphone", default: true }]
-    n.permissions = [vox.contracts.PermissionRow { kind: .Microphone, state: .Granted }, vox.contracts.PermissionRow { kind: .InputMonitoring, state: .Denied }]
+    n.devices = [nounn.contracts.Device { id: "usb", name: "USB microphone", default: true }]
+    n.permissions = [nounn.contracts.PermissionRow { kind: .Microphone, state: .Granted }, nounn.contracts.PermissionRow { kind: .InputMonitoring, state: .Denied }]
     n.models = [model("a", .Absent), model("b", .Downloading), model("c", .Partial), model("d", .Installed), model("e", .Installed), model("f", .Failed), model("g", .Verifying)]
     n.history = [row(1, 1_000, "first words"), row(2, 9_000, "a longer thought ".repeat(30))]
-    n.next = .Some(vox.contracts.Cursor { at_ms: 1_000, id: 1 })
-    n.rules = [vox.contracts.Rule { id: 7, from_text: "vocks", to_text: "vox", enabled: true }]
+    n.next = .Some(nounn.contracts.Cursor { at_ms: 1_000, id: 1 })
+    n.rules = [nounn.contracts.Rule { id: 7, from_text: "nown", to_text: "nounn", enabled: true }]
     s.snapshot = n
     select(mut s, tab)
     s
@@ -113,12 +113,12 @@ test "typed text survives a snapshot" {
 test "an error shows above the page and clears on the next command" {
     let g = stage(1.0)
     let p = Peer { s: sample(.Models) }
-    p.s.error = "vox is busy"
+    p.s.error = "Nounn is busy"
     show(mut g, p)
     let alert = ui.key("main").child("content").child("alert")
     let (.Some(a), .Some(body)) = (g.w.rect_of(alert), g.w.rect_of(ui.key("main").child("content").child("page"))) else { assert false; return }
     assert a.y + a.h <= body.y && body.y + body.h <= H
     tap(mut g, mut p, page("models").index(0).child("model").child("state").child("controls").child("download"))
-    assert p.sent == [vox.contracts.CommandAction.Download { id: "a" }]
+    assert p.sent == [nounn.contracts.CommandAction.Download { id: "a" }]
     assert p.s.error == "" && g.w.rect_of(alert) is .None
 }

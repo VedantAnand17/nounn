@@ -1,4 +1,4 @@
-namespace vox.asr_client
+namespace nounn.asr_client
 
 /// The app provides Threads.Live at its root. No worker can outlive this layer.
 pub service Reaper {

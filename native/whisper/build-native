@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch pinned whisper.cpp and build the static libraries `vox-whisper` links.
+"""Fetch pinned whisper.cpp and build the static libraries `nounn-whisper` links.
 
 Needs cmake, a C++17 compiler, glslc and the Vulkan headers and loader:
     apt install cmake g++ glslc libvulkan-dev
@@ -49,7 +49,10 @@ def shared_fetch():
     """The bounded, digest-checked download that already serves the other natives."""
     path = PACKAGE.parents[1] / "tools/fetch-native"
     loader = SourceFileLoader("fetch_native", str(path))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
+    spec = spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise ImportError(f"Cannot load {path}")
+    module = module_from_spec(spec)
     loader.exec_module(module)
     return module.fetch
 
@@ -89,7 +92,7 @@ def main():
     silero = CACHE / "ggml-silero.bin"
     fetch(silero, pins["silero"])
 
-    with tempfile.TemporaryDirectory(prefix="vox-whisper-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="nounn-whisper-") as tmp:
         work = Path(tmp)
         source = unpack(archives["whisper"], work / "whisper")
         out = build(work, source, unpack(archives["spirv-headers"], work / "headers"))

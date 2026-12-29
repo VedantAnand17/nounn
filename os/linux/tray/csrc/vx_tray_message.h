@@ -60,8 +60,8 @@ typedef struct {
 
 static const Property ITEM_PROPERTIES[] = {
     {"Category", "s", "ApplicationStatus", 0},
-    {"Id", "s", "vox", 0},
-    {"Title", "s", "Vox", 0},
+    {"Id", "s", "nounn", 0},
+    {"Title", "s", "Nounn", 0},
     {"Status", "s", "Active", 0},
     {"WindowId", "i", NULL, 0},
     {"IconThemePath", "s", "", 0},
@@ -93,7 +93,7 @@ static void put_value(Iter *it, const Property *p, int32_t face) {
         dbus_message_iter_open_container(&value, DBUS_TYPE_STRUCT, NULL, &tip);
         put_text(&tip, DBUS_TYPE_STRING, "");
         put_icons(&tip, -1);
-        put_text(&tip, DBUS_TYPE_STRING, "Vox");
+        put_text(&tip, DBUS_TYPE_STRING, "Nounn");
         put_text(&tip, DBUS_TYPE_STRING, tips[face]);
         dbus_message_iter_close_container(&value, &tip);
     } else if (strcmp(p->signature, "as") == 0) {
@@ -126,7 +126,7 @@ static void put_menu_properties(Iter *it, dbus_int32_t id, int32_t face) {
     if (id == ROOT) p = (Property){"children-display", "s", "submenu", 0};
     else if (id == TOGGLE) p.text = face == LISTENING ? "Stop dictation" : "Start dictation";
     else if (id == SETTINGS) p.text = "Settings";
-    else if (id == QUIT) p.text = "Quit Vox";
+    else if (id == QUIT) p.text = "Quit Nounn";
     else p = (Property){"type", "s", "separator", 0};
     dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &dict);
     put_entry(&dict, &p, face);

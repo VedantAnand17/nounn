@@ -1,5 +1,5 @@
 /// History, settings and dictionary rules. API keys belong in `Secrets`, never here.
-namespace vox.store
+namespace nounn.store
 
 pub const MAX_PAGE: u32 = 100
 

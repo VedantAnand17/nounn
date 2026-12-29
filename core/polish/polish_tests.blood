@@ -1,30 +1,30 @@
-namespace vox.polish
+namespace nounn.polish
 
 priv fn settings() -> Settings {
     Settings { enabled: true, endpoint: "https://example.org:443/v1/chat/completions", model: "cleanup" }
 }
 
 test "chat messages preserve quoted input and a successful response is consumed once" {
-    provide { vox.fakes.FakeNet } {
+    provide { nounn.fakes.FakeNet } {
         let client = Client {}
         let raw = "um \"hello\"\nthere"
         assert client.start(42, settings(), "token", raw)
         assert client.poll(42) is .Pending
-        let posts = vox.fakes.NetCtl.posts()
+        let posts = nounn.fakes.NetCtl.posts()
         assert posts.len() == 1 && posts[0].2 == 4000
         let req = std.json.decode<Request>(posts[0].1)?
         assert req.model == "cleanup" && req.messages[0].role == "system"
         assert req.messages[1].role == "user" && req.messages[1].content == raw
-        vox.fakes.NetCtl.post_reply(.Done { body: r#"{"choices":[{"message":{"content":" Hello there. "}}]}"# })
+        nounn.fakes.NetCtl.post_reply(.Done { body: r#"{"choices":[{"message":{"content":" Hello there. "}}]}"# })
         assert client.poll(42) == .Finished { text: .Some("Hello there.") }
         assert client.poll(42) is .Inactive
     }
 }
 
 test "500 timeout malformed empty and runaway responses fall back to raw" {
-    provide { vox.fakes.FakeNet } {
+    provide { nounn.fakes.FakeNet } {
         let client = Client {}
-        let failures: Vec<vox.contracts.PostEnd> = [
+        let failures: Vec<nounn.contracts.PostEnd> = [
             .Failed { code: 500 }, .Failed { code: 28 }, .Done { body: "!" },
             .Done { body: r#"{"choices":[]}"# },
             .Done { body: r#"{"choices":[{"message":{"content":"   "}}]}"# },
@@ -32,17 +32,17 @@ test "500 timeout malformed empty and runaway responses fall back to raw" {
         ]
         for failure in failures {
             assert client.start(1, settings(), "key", "hi")
-            vox.fakes.NetCtl.post_reply(failure)
+            nounn.fakes.NetCtl.post_reply(failure)
             assert client.poll(1) is .Finished { text: .None }
         }
         assert client.start(1, settings(), "key", "hi")
-        vox.fakes.NetCtl.fail_next(.DeviceLost)
+        nounn.fakes.NetCtl.fail_next(.DeviceLost)
         assert client.poll(1) is .Finished { text: .None }
     }
 }
 
 test "disabled invalid endpoint and injected credentials never reach Net" {
-    provide { vox.fakes.FakeNet } {
+    provide { nounn.fakes.FakeNet } {
         let client = Client {}
         let cfg = settings()
         cfg.enabled = false
@@ -53,19 +53,19 @@ test "disabled invalid endpoint and injected credentials never reach Net" {
             cfg.endpoint = url.clone()
             assert !client.start(1, cfg, "k", "hi")
         }
-        assert vox.fakes.NetCtl.calls().is_empty()
+        assert nounn.fakes.NetCtl.calls().is_empty()
     }
 }
 
 test "cancellation discards even a queued result for the matching session" {
-    provide { vox.fakes.FakeNet } {
+    provide { nounn.fakes.FakeNet } {
         let client = Client {}
         assert client.start(1, settings(), "k", "hi")
         client.cancel(2)
-        vox.fakes.NetCtl.post_reply(.Failed { code: 500 })
+        nounn.fakes.NetCtl.post_reply(.Failed { code: 500 })
         client.cancel(1)
         assert client.poll(1) is .Inactive
-        assert vox.fakes.NetCtl.calls() == ["post", "post_cancel"]
+        assert nounn.fakes.NetCtl.calls() == ["post", "post_cancel"]
     }
 }
 
@@ -82,18 +82,18 @@ test "plain HTTP is only for a server on this computer" {
                 "https://[::1]/v1", "localhost:11434/v1"] {
         assert !valid_endpoint(url)
     }
-    provide { vox.fakes.FakeNet } {
+    provide { nounn.fakes.FakeNet } {
         let client = Client {}
         let cfg = settings()
         cfg.endpoint = "http://localhost:11434/v1/chat/completions"
         assert client.start(1, cfg, "key", "hi")
-        assert vox.fakes.NetCtl.posts()[0].0 == cfg.endpoint
+        assert nounn.fakes.NetCtl.posts()[0].0 == cfg.endpoint
         client.cancel(1)
         // Only a server on this computer may do without a key, and a damaged one stays refused.
         assert client.start(2, cfg, "", "hi")
         client.cancel(2)
         assert !client.start(3, cfg, "a b", "hi")
         cfg.endpoint = "https://example.org/v1"
-        assert !client.start(3, cfg, "", "hi") && vox.fakes.NetCtl.posts().len() == 2
+        assert !client.start(3, cfg, "", "hi") && nounn.fakes.NetCtl.posts().len() == 2
     }
 }

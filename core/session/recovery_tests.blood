@@ -1,13 +1,13 @@
 /// Quiet, missing and silent microphones, and polish that fails.
-namespace vox.session
+namespace nounn.session
 
 /// Refuses to start with the given failure. `starts` keeps every device that was asked for.
 service RefusedMicCtl { fn starts() -> Vec<str> }
 
-layer RefusedMic(move error: vox.contracts.HostError): vox.contracts.Mic, RefusedMicCtl {
+layer RefusedMic(move error: nounn.contracts.HostError): nounn.contracts.Mic, RefusedMicCtl {
     let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
 
-    fn start(device: str) fails { vox.contracts.HostError } {
+    fn start(device: str) fails { nounn.contracts.HostError } {
         asked.with_mutex { mut a => a.push(device.clone()) }
         fail error
     }
@@ -21,10 +21,10 @@ test "quiet audio leaves Starting at once" {
     provide { Desk } {
         let s = session(false)?
         edge(mut s, .Down, 1_000)
-        assert s.pill.take() == .Some(vox.contracts.Pill { session_id: 1, face: .Listening, level: 0.0 })
+        assert s.pill.take() == .Some(nounn.contracts.Pill { session_id: 1, face: .Listening, level: 0.0 })
         for (at, amplitude) in [(1_020u64, 0.002f32), (1_040, 0.0)] {
             let quiet: Vec<f32> = Vec.filled(240, amplitude)
-            vox.fakes.MicCtl.push(quiet)
+            nounn.fakes.MicCtl.push(quiet)
             let _ = s.tick(at)
             assert s.phase() is .Recording && s.capture.level < LIVE
             let .Some(pill) = s.shown else { assert false; return }
@@ -40,25 +40,25 @@ test "a missing microphone falls back to the default one and is reported once" {
     provide { Desk } {
         let s = session(false)?
         for i in 0u64..2 {
-            vox.fakes.MicCtl.fail_next(.DeviceLost)
+            nounn.fakes.MicCtl.fail_next(.DeviceLost)
             dictate(mut s, 1_000 + i * 10_000)
             answer(mut s, "words", 2_100 + i * 10_000)
-            assert vox.fakes.NotifyCtl.messages().len() == 1
+            assert nounn.fakes.NotifyCtl.messages().len() == 1
         }
-        assert vox.fakes.MicCtl.devices() == ["", ""] && s.settings.device_id == "mic"
-        assert vox.fakes.InjectorCtl.sent() == ["Words", "Words"]
+        assert nounn.fakes.MicCtl.devices() == ["", ""] && s.settings.device_id == "mic"
+        assert nounn.fakes.InjectorCtl.sent() == ["Words", "Words"]
         // It came back, and went missing again.
         dictate(mut s, 21_000)
         answer(mut s, "words", 22_100)
-        vox.fakes.MicCtl.fail_next(.DeviceLost)
+        nounn.fakes.MicCtl.fail_next(.DeviceLost)
         dictate(mut s, 31_000)
-        assert vox.fakes.MicCtl.devices() == ["", "", "mic", ""]
-        assert vox.fakes.NotifyCtl.messages().len() == 2
+        assert nounn.fakes.MicCtl.devices() == ["", "", "mic", ""]
+        assert nounn.fakes.NotifyCtl.messages().len() == 2
     }
 }
 
 test "the fallback is tried once and only for a chosen microphone that is missing" {
-    let cases: Vec<(str, vox.contracts.HostError, Vec<str>)> = [
+    let cases: Vec<(str, nounn.contracts.HostError, Vec<str>)> = [
         ("mic", .DeviceLost, ["mic", ""]),
         ("", .DeviceLost, [""]),
         ("mic", .PermissionDenied, ["mic"]),
@@ -66,8 +66,8 @@ test "the fallback is tried once and only for a chosen microphone that is missin
     ]
     for (device, error, want) in cases {
         provide {
-            RefusedMic(error), vox.fakes.FakeAsrLink, vox.fakes.FakeInjector, vox.fakes.FakeNet,
-            vox.fakes.FakeSecrets, vox.fakes.FakeNotify, vox.fakes.FakeTray, vox.fakes.FakeHotkeys, FakeStore
+            RefusedMic(error), nounn.fakes.FakeAsrLink, nounn.fakes.FakeInjector, nounn.fakes.FakeNet,
+            nounn.fakes.FakeSecrets, nounn.fakes.FakeNotify, nounn.fakes.FakeTray, nounn.fakes.FakeHotkeys, FakeStore
         } {
             let chosen = settings(.Hold)
             chosen.device_id = device.clone()
@@ -76,8 +76,8 @@ test "the fallback is tried once and only for a chosen microphone that is missin
             s.control(.Start, 1_000)
             assert RefusedMicCtl.starts() == want
             assert s.phase() is .Idle && s.error_end == 2_500
-            assert vox.fakes.NotifyCtl.messages() == [("Vox", message(.Mic))]
-            assert count(vox.fakes.AsrLinkCtl.calls(), "warm") == 0
+            assert nounn.fakes.NotifyCtl.messages() == [("Nounn", message(.Mic))]
+            assert count(nounn.fakes.AsrLinkCtl.calls(), "warm") == 0
         }
     }
 }
@@ -90,8 +90,8 @@ test "a microphone that opens but never delivers fails at the deadline" {
         assert s.tick(5_999) == .Some(1) && s.phase() is .Arming
         let _ = s.tick(6_000)
         assert s.phase() is .Idle && s.error_end == 7_500
-        assert vox.fakes.NotifyCtl.messages() == [("Vox", message(.Mic))]
-        assert count(vox.fakes.MicCtl.calls(), "stop") == 1 && s.worker is .None
+        assert nounn.fakes.NotifyCtl.messages() == [("Nounn", message(.Mic))]
+        assert count(nounn.fakes.MicCtl.calls(), "stop") == 1 && s.worker is .None
     }
 }
 
@@ -100,19 +100,19 @@ test "samples before the deadline keep the recording, however long it lasts" {
         provide { Desk } {
             let s = session(false)?
             edge(mut s, .Down, 1_000)
-            vox.fakes.MicCtl.push([0.1])
+            nounn.fakes.MicCtl.push([0.1])
             let _ = s.tick(first)
             let _ = s.tick(60_000)
-            assert s.phase() is .Recording && vox.fakes.NotifyCtl.messages().is_empty()
+            assert s.phase() is .Recording && nounn.fakes.NotifyCtl.messages().is_empty()
         }
     }
 }
 
 /// One dictation whose polish gets `reply`, or none until it times out.
-fn polished(mut s: Session, reply: Option<vox.contracts.PostEnd>, at: u64) needs { Play, vox.fakes.NetCtl } {
+fn polished(mut s: Session, reply: Option<nounn.contracts.PostEnd>, at: u64) needs { Play, nounn.fakes.NetCtl } {
     dictate(mut s, at)
     answer(mut s, "um text", at + 1_100)
-    if reply is .Some(end) { vox.fakes.NetCtl.post_reply(end) }
+    if reply is .Some(end) { nounn.fakes.NetCtl.post_reply(end) }
     let _ = s.tick(at + 5_100)
     let _ = s.tick(at + 5_115)
     assert s.phase() is .Idle
@@ -122,7 +122,7 @@ test "each kind of polish failure is reported once until a success or new settin
     provide { Desk } {
         let s = polishing()?
         let good = r#"{"choices":[{"message":{"content":"Clean text."}}]}"#
-        let steps: Vec<(Option<vox.contracts.PostEnd>, u64)> = [
+        let steps: Vec<(Option<nounn.contracts.PostEnd>, u64)> = [
             (.Some(.Failed { code: 500 }), 1), (.Some(.Failed { code: 500 }), 1),
             (.None, 2), (.Some(.Done { body: "!" }), 2), (.None, 2),
             (.Some(.Done { body: good }), 2), (.None, 3), (.None, 3)
@@ -130,7 +130,7 @@ test "each kind of polish failure is reported once until a success or new settin
         let at: u64 = 1_000
         for (reply, told) in steps {
             polished(mut s, reply, at)
-            assert vox.fakes.NotifyCtl.messages().len() == told
+            assert nounn.fakes.NotifyCtl.messages().len() == told
             at += 10_000
         }
         let next = settings(.Hold)
@@ -138,8 +138,8 @@ test "each kind of polish failure is reported once until a success or new settin
         StoreCtl.put_settings(next)
         s.refresh(at)?
         polished(mut s, .None, at)
-        assert vox.fakes.NotifyCtl.messages().len() == 4
-        assert vox.fakes.InjectorCtl.sent().len() == 9 && StoreCtl.rows().len() == 9
+        assert nounn.fakes.NotifyCtl.messages().len() == 4
+        assert nounn.fakes.InjectorCtl.sent().len() == 9 && StoreCtl.rows().len() == 9
     }
 }
 
@@ -155,8 +155,8 @@ test "polish that cannot start says why once and delivers the raw text" {
                 answer(mut s, "words", 2_100 + i * 10_000)
             }
             let why = if case == 0 { PolishFailure.Refused } else { PolishFailure.NoKey }
-            assert vox.fakes.NotifyCtl.messages() == [("Vox", why.message())]
-            assert vox.fakes.InjectorCtl.sent() == ["Words", "Words"]
+            assert nounn.fakes.NotifyCtl.messages() == [("Nounn", why.message())]
+            assert nounn.fakes.InjectorCtl.sent() == ["Words", "Words"]
         }
     }
 }
@@ -169,8 +169,8 @@ test "polish on this computer needs no key" {
             StoreCtl.put_settings(chosen)
             let s = session(true)?
             polished(mut s, .Some(.Done { body: r#"{"choices":[{"message":{"content":"Clean text."}}]}"# }), 1_000)
-            assert vox.fakes.NetCtl.posts().len() == 1 && vox.fakes.NetCtl.posts()[0].0 == endpoint
-            assert vox.fakes.InjectorCtl.sent() == ["Clean text."] && vox.fakes.NotifyCtl.messages().is_empty()
+            assert nounn.fakes.NetCtl.posts().len() == 1 && nounn.fakes.NetCtl.posts()[0].0 == endpoint
+            assert nounn.fakes.InjectorCtl.sent() == ["Clean text."] && nounn.fakes.NotifyCtl.messages().is_empty()
         }
     }
 }

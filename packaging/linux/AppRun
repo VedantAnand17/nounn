@@ -1,9 +1,9 @@
 #!/bin/sh
-# Put the bundled workers and vox-ui on PATH. vox finds the bundled Silero model in ../share/vox
-# beside its own folder, and starts vox-asr and vox-qwen-asr there. The cd is the fallback for a worker
-# that vox starts without a folder.
+# Put the bundled workers and nounn-ui on PATH. nounn finds the bundled Silero model in ../share/nounn
+# beside its own folder, and starts nounn-asr and nounn-qwen-asr there. The cd is the fallback for a worker
+# that nounn starts without a folder.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 export PATH="$here/usr/bin:$PATH"
-cd "$here/usr/share/vox"
-exec "$here/usr/bin/vox" "$@"
+cd "$here/usr/share/nounn"
+exec "$here/usr/bin/nounn" "$@"

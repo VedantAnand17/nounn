@@ -1,0 +1,11 @@
+# Template, off by default. Copy to ~/.config/autostart/nounn.desktop to start Nounn at login.
+# Use this or nounn.service, not both.
+[Desktop Entry]
+Type=Application
+Name=Nounn
+Comment=Start Nounn dictation at login
+Exec=/usr/bin/nounn
+Icon=nounn
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

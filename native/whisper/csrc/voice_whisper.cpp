@@ -48,7 +48,7 @@ template <typename F> int32_t guarded(F body) {
     } catch (const std::bad_alloc &) {
         return VW_E_NOMEM;
     } catch (const std::exception &e) {
-        std::fprintf(stderr, "vox-whisper: %s\n", e.what());
+        std::fprintf(stderr, "nounn-whisper: %s\n", e.what());
         return VW_E_INFER;
     } catch (...) {
         return VW_E_INFER;
@@ -114,7 +114,7 @@ bool load(Model &m, const std::string &path, int gpu) {
     try {
         m.ctx.reset(whisper_init_from_file_with_params(path.c_str(), params));
     } catch (const std::exception &e) {
-        std::fprintf(stderr, "vox-whisper: %s\n", e.what());
+        std::fprintf(stderr, "nounn-whisper: %s\n", e.what());
     }
     return m.ctx != nullptr;
 }

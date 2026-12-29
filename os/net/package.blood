@@ -1,8 +1,8 @@
 Package {
-    name: "vox.net"
+    name: "nounn.net"
     caps: [.Clock, .Fs, .Process]
     deps: [
-        Dep { name: "vox.contracts" }
+        Dep { name: "nounn.contracts" }
     ]
     ffi: Ffi {
         symbols: ["vx_*"]

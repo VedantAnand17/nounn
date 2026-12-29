@@ -35,7 +35,9 @@ class PrivateCopy(unittest.TestCase):
             shutil.copytree(
                 ROOT / path,
                 path,
-                ignore=shutil.ignore_patterns("lib", "build", "miniaudio.h", "c-api.h"),
+                ignore=shutil.ignore_patterns(
+                    "lib", "build", "miniaudio.h", "c-api.h", ".*.blood-tmp-*"
+                ),
             )
         for path in ("gate", "owns.py", "cards.json", "boundaries.py"):
             Path("tools").mkdir(exist_ok=True)
@@ -52,10 +54,10 @@ class PrivateCopy(unittest.TestCase):
         engine = "core/engine/engine.blood"
         manifest = "core/engine/package.blood"
         for path, snippet, reason in [
-            (engine, "vox.\nstore.read()", "undeclared"),
-            (engine, "vox.unknown.F()", "undeclared"),
-            (engine, "vox.fakes.\n FakeMic", "undeclared"),
-            (engine, '"${vox.fakes.FakeMic}"', "undeclared"),
+            (engine, "nounn.\nstore.read()", "undeclared"),
+            (engine, "nounn.unknown.F()", "undeclared"),
+            (engine, "nounn.fakes.\n FakeMic", "undeclared"),
+            (engine, '"${nounn.fakes.FakeMic}"', "undeclared"),
             (engine, "extern\n service Bad {}", "FFI"),
             (engine, "provide { std.Unsafe } {}", "FFI"),
             (engine, "ui.View", "undeclared"),
@@ -83,10 +85,10 @@ class PrivateCopy(unittest.TestCase):
         original = target.read_text()
         for key, value, reason in [
             ("caps: []", "// caps: []", "explicit caps"),
-            ("vox.engine", "vox.mic", "duplicate"),
-            ("vox.contracts", "vox.asr", "production graph"),
-            ("vox.contracts", "vox.fakes", "production graph"),
-            ("vox.contracts", "ui", "production graph"),
+            ("nounn.engine", "nounn.mic", "duplicate"),
+            ("nounn.contracts", "nounn.asr", "production graph"),
+            ("nounn.contracts", "nounn.fakes", "production graph"),
+            ("nounn.contracts", "ui", "production graph"),
             ("test_deps:", "// test_deps:\n test_deps:", None),
         ]:
             with self.subTest(key=key, value=value):
@@ -97,10 +99,10 @@ class PrivateCopy(unittest.TestCase):
                 else:
                     boundaries.check()
         target.write_text(original)
-        Path("core/engine/extra_tests.blood").write_text("""namespace vox.engine
-        // _ => vox.asr
-        test "vox.asr ui.View" { provide { vox.fakes.FakeMic } {} }
-        fn harmless() { let _ = r#"vox.asr"# }
+        Path("core/engine/extra_tests.blood").write_text("""namespace nounn.engine
+        // _ => nounn.asr
+        test "nounn.asr ui.View" { provide { nounn.fakes.FakeMic } {} }
+        fn harmless() { let _ = r#"nounn.asr"# }
         fn propagate() { try {} catch { _ => ? } }
         """)
         boundaries.check()
@@ -125,8 +127,8 @@ class PrivateCopy(unittest.TestCase):
         git("add", ".")
         git("commit", "-qm", "foundation")
         base = git("rev-parse", "HEAD")
-        git("config", "branch.worker.vox-target", base)
-        git("config", "branch.worker.vox-card", "C3")
+        git("config", "branch.worker.nounn-target", base)
+        git("config", "branch.worker.nounn-card", "C3")
         test = Path("core/text/rules_tests.blood")
         test.write_text('test "example" {}')
         git("add", ".")
@@ -135,7 +137,7 @@ class PrivateCopy(unittest.TestCase):
         for bad in ("", base, "HEAD"):
             with self.assertRaises(ValueError):
                 owns.check(base, "C3", bad)
-        git("config", "branch.worker.vox-prep", prep)
+        git("config", "branch.worker.nounn-prep", prep)
         cmd = [sys.executable, "tools/owns.py", base, "C3"]
         subprocess.run(cmd, check=True, capture_output=True)
         for path in (
@@ -183,6 +185,29 @@ class PrivateCopy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "voice_bridge"):
             owns.check(base, "Main", "")
 
+    def test_main_rebrand_requires_exact_bytes(self):
+        git = owns.git
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "local@example.invalid")
+        git("config", "user.name", "test")
+        abi = Path("native/asr/abi_tests.blood")
+        abi.write_bytes(b"vox Vox VOX\r\n")
+        git("add", ".")
+        git("commit", "-qm", "before rename")
+        base = git("rev-parse", "HEAD")
+        abi.write_bytes(b"nounn Nounn NOUNN\r\n")
+        with self.assertRaisesRegex(ValueError, "abi_tests"):
+            owns.check(base, "Main", "")
+        with patch.object(owns, "REBRAND_BASE", base):
+            owns.check(base, "Main", "")
+            for data in (b"nounn Nounn NOUNN\n", b"nounn Nounn NOUNN\r\nedit", None):
+                if data is None:
+                    abi.unlink()
+                else:
+                    abi.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "abi_tests"):
+                    owns.check(base, "Main", "")
+
     def test_gate_rejects_drift_before_blood(self):
         git = owns.git
         git("init", "-q", "-b", "foundation")
@@ -190,8 +215,8 @@ class PrivateCopy(unittest.TestCase):
         git("config", "user.name", "test")
         git("add", ".")
         git("commit", "-qm", "foundation")
-        git("config", "branch.foundation.vox-target", git("rev-parse", "HEAD"))
-        git("config", "branch.foundation.vox-card", "F1")
+        git("config", "branch.foundation.nounn-target", git("rev-parse", "HEAD"))
+        git("config", "branch.foundation.nounn-card", "F1")
         Path("contracts/types.blood").write_text("// drift")
         result = subprocess.run(
             [sys.executable, "tools/gate"], check=False, capture_output=True, text=True
@@ -214,27 +239,27 @@ class PrivateCopy(unittest.TestCase):
 
     def test_link_inputs(self):
         for product, inputs, symbols, imports in [
-            ("vox", "", "vx_keys_supervise", ""),
-            ("vox-keys", "", "vx_mic_read", ""),
-            ("vox-keys", "LOAD libggml-vulkan.a", "", ""),
-            ("vox-keys", "", "vx_evdev_open", ""),
-            ("vox", "LOAD libSherpa-onnx-core.a", "", ""),
-            ("vox", "", "blood$vox.fakes_foo", ""),
-            ("vox", "discarded libwgpu_native.lib", "", ""),
-            ("vox-asr", "", "", "libonnxruntime.so.1"),
-            ("vox-ui", "", "_vx_mic_read", ""),
-            ("vox-ui", "vox.asr_client.o", "", ""),
-            ("vox-asr", "libvox.ui.pill.a", "", ""),
-            ("vox", "LOAD libggml-vulkan.a", "", ""),
-            ("vox", "", "vx_qwen_create", ""),
-            ("vox-ui", "", "vw_open", ""),
-            ("vox-asr", "", "whisper_full", ""),
-            ("vox-qwen-asr", "LOAD libwhisper.a", "", ""),
-            ("vox-qwen-asr", "", "", "libsherpa-onnx-c-api.so"),
-            ("vox-whisper", "LOAD libsherpa-onnx-core.a", "", ""),
-            ("vox-whisper", "", "vx_mic_read", ""),
-            ("vox-whisper", "", "", "libggml.so.0"),
-            ("vox", "", "", "libSomething.dylib -> libwgpu_native.dylib"),
+            ("nounn", "", "vx_keys_supervise", ""),
+            ("nounn-keys", "", "vx_mic_read", ""),
+            ("nounn-keys", "LOAD libggml-vulkan.a", "", ""),
+            ("nounn-keys", "", "vx_evdev_open", ""),
+            ("nounn", "LOAD libSherpa-onnx-core.a", "", ""),
+            ("nounn", "", "blood$nounn.fakes_foo", ""),
+            ("nounn", "discarded libwgpu_native.lib", "", ""),
+            ("nounn-asr", "", "", "libonnxruntime.so.1"),
+            ("nounn-ui", "", "_vx_mic_read", ""),
+            ("nounn-ui", "nounn.asr_client.o", "", ""),
+            ("nounn-asr", "libnounn.ui.pill.a", "", ""),
+            ("nounn", "LOAD libggml-vulkan.a", "", ""),
+            ("nounn", "", "vx_qwen_create", ""),
+            ("nounn-ui", "", "vw_open", ""),
+            ("nounn-asr", "", "whisper_full", ""),
+            ("nounn-qwen-asr", "LOAD libwhisper.a", "", ""),
+            ("nounn-qwen-asr", "", "", "libsherpa-onnx-c-api.so"),
+            ("nounn-whisper", "LOAD libsherpa-onnx-core.a", "", ""),
+            ("nounn-whisper", "", "vx_mic_read", ""),
+            ("nounn-whisper", "", "", "libggml.so.0"),
+            ("nounn", "", "", "libSomething.dylib -> libwgpu_native.dylib"),
         ]:
             with (
                 self.subTest(product=product, inputs=inputs),
@@ -242,21 +267,26 @@ class PrivateCopy(unittest.TestCase):
             ):
                 boundaries.audit(product, inputs, symbols, imports)
 
+    @patch.object(sys, "platform", "linux")
     def test_workers_need_their_engine(self):
         cpu, vulkan = "T whisper_full", "T whisper_full\nT ggml_backend_vk_init"
         for product, symbols, imports, reason in [
-            ("vox-keys", "", "libc.so.6", "supervisor"),
-            ("vox-whisper", cpu, "libvulkan.so.1", "Vulkan"),
-            ("vox-whisper", vulkan, "libc.so.6", "Vulkan"),
-            ("vox-qwen-asr", "T vx_asr_create", "libc.so.6", "Qwen"),
+            ("nounn-keys", "", "libc.so.6", "supervisor"),
+            ("nounn-whisper", cpu, "libvulkan.so.1", "Vulkan"),
+            ("nounn-whisper", vulkan, "libc.so.6", "Vulkan"),
+            ("nounn-qwen-asr", "T vx_asr_create", "libc.so.6", "Qwen"),
         ]:
             with (
                 self.subTest(product=product, symbols=symbols),
                 self.assertRaisesRegex(ValueError, reason),
             ):
                 boundaries.audit(product, "", symbols, imports)
-        boundaries.audit("vox-whisper", "", vulkan, "libvulkan.so.1")
-        boundaries.audit("vox-qwen-asr", "", "T vx_qwen_create", "libc.so.6")
+        boundaries.audit("nounn-whisper", "", vulkan, "libvulkan.so.1")
+        boundaries.audit("nounn-qwen-asr", "", "T vx_qwen_create", "libc.so.6")
+
+    @patch.object(sys, "platform", "darwin")
+    def test_whisper_on_macos_needs_no_linux_vulkan_library(self):
+        boundaries.audit("nounn-whisper", "", "T whisper_full", "Metal.framework")
 
     def test_unused_static_member(self):
         # A neutral library filename hides a forbidden symbol even from a linker map.
@@ -268,7 +298,7 @@ class PrivateCopy(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "vx_asr_decode"):
             gate["audit_link"](
-                "vox",
+                "nounn",
                 ["LOAD neutral.a", str(Path("neutral.a").resolve())],
                 "main",
                 "libc",
@@ -288,7 +318,7 @@ class PrivateCopy(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--skip-tag") + 1], "model")
             invoked.append(cmd)
             if "--list" in cmd:
-                return "vox.mic.hello world\nvox.text.hello world\nvox.linux.x11.test\n"
+                return "nounn.mic.hello world\nnounn.text.hello world\nnounn.linux.x11.test\n"
             return "ok executed=1"
 
         with (
@@ -307,7 +337,7 @@ class PrivateCopy(unittest.TestCase):
             )
             gate["tests"](["os/linux"], packages)
             self.assertEqual(invoked[-1][-1], "os/linux/x11")
-        for listing in ("", "vox.mic.test"):
+        for listing in ("", "nounn.mic.test"):
             with (
                 patch.dict(
                     gate["tests"].__globals__,

@@ -1,6 +1,6 @@
 /// Every test plays the desktop on the private bus of `dbus-run-session`. The host refuses a
 /// login session's bus, so none can put an icon or a notification on a real desktop.
-namespace vox.linux.tray
+namespace nounn.linux.tray
 
 extern service VxHost {
     fn address(mut out: [u8]) -> i64 = "vx_tray_host_address"
@@ -46,17 +46,17 @@ fn Host.log(h: Host) -> str needs { VxHost } {
 
 /// Runs both ends until neither has more to say, and returns the commands. Like the main loop, it
 /// polls only when the wake descriptor is ready, and that must fall silent in the end.
-fn settle(h: Host) -> Vec<vox.contracts.TrayCommand> needs { VxHost, vox.contracts.Tray } {
-    let commands: Vec<vox.contracts.TrayCommand> = []
+fn settle(h: Host) -> Vec<nounn.contracts.TrayCommand> needs { VxHost, nounn.contracts.Tray } {
+    let commands: Vec<nounn.contracts.TrayCommand> = []
     let quiet = 0u64
-    let .Some(fd) = vox.contracts.Tray.wake_fd() else { assert false; return commands }
+    let .Some(fd) = nounn.contracts.Tray.wake_fd() else { assert false; return commands }
     while quiet < 10 {
         VxHost.pump(h.handle)
         quiet += 1
         if !VxHost.ready(fd) { continue }
         quiet = 0
         while true {
-            let .Some(command) = vox.contracts.Tray.poll() else { break }
+            let .Some(command) = nounn.contracts.Tray.poll() else { break }
             commands.push(command)
         }
     }
@@ -64,7 +64,7 @@ fn settle(h: Host) -> Vec<vox.contracts.TrayCommand> needs { VxHost, vox.contrac
 }
 
 /// The tray's answer to a call that yields no command.
-fn ask(h: Host, path: str, interface: str, member: str, args: str) -> str needs { VxHost, vox.contracts.Tray } {
+fn ask(h: Host, path: str, interface: str, member: str, args: str) -> str needs { VxHost, nounn.contracts.Tray } {
     VxHost.call(h.handle, path, interface, member, args)
     assert settle(h).is_empty()
     let buf: Vec<u8> = Vec.filled(16384, 0)
@@ -72,11 +72,11 @@ fn ask(h: Host, path: str, interface: str, member: str, args: str) -> str needs 
     text(buf, n)
 }
 
-fn property(h: Host, name: str) -> str needs { VxHost, vox.contracts.Tray } {
+fn property(h: Host, name: str) -> str needs { VxHost, nounn.contracts.Tray } {
     ask(h, "/StatusNotifierItem", PROPERTIES, "Get", "$ITEM $name")
 }
 
-fn menu(h: Host, member: str, args: str) -> str needs { VxHost, vox.contracts.Tray } {
+fn menu(h: Host, member: str, args: str) -> str needs { VxHost, nounn.contracts.Tray } {
     ask(h, "/MenuBar", MENU, member, args)
 }
 
@@ -87,20 +87,20 @@ test "the item is listed and says what a panel needs" {
         VxHost.watch(host.handle, true)
         VxHost.panel(host.handle, true)
         provide { DbusTray(host.address) } {
-            assert vox.contracts.Tray.wake_fd() is .None
-            assert vox.contracts.Tray.poll() is .None
-            vox.contracts.Tray.show(.Idle)?
+            assert nounn.contracts.Tray.wake_fd() is .None
+            assert nounn.contracts.Tray.poll() is .None
+            nounn.contracts.Tray.show(.Idle)?
             assert !TrayStatus.visible()
             assert settle(host).is_empty()
             assert host.log() == "Register"
             assert TrayStatus.visible()
             assert property(host, "Category") == "ok:ApplicationStatus"
-            assert property(host, "Id") == "ok:vox"
-            assert property(host, "Title") == "ok:Vox"
+            assert property(host, "Id") == "ok:nounn"
+            assert property(host, "Title") == "ok:Nounn"
             assert property(host, "Status") == "ok:Active"
             assert property(host, "Menu") == "ok:/MenuBar"
             assert property(host, "ItemIsMenu") == "ok:1"
-            assert property(host, "ToolTip") == "ok:(,[],Vox,Ready)"
+            assert property(host, "ToolTip") == "ok:(,[],Nounn,Ready)"
             assert property(host, "Nonsense").starts_with("error:")
             let all = ask(host, "/StatusNotifierItem", PROPERTIES, "GetAll", ITEM)
             for name in ["(Category,ApplicationStatus)", "(IconPixmap,[(22,22,<1936:", "(64,64,<16384:", "(WindowId,0)"] {
@@ -119,25 +119,25 @@ test "each face changes the icon and tells the panel" {
         defer Host.close(move host)
         VxHost.watch(host.handle, true)
         provide { DbusTray(host.address) } {
-            vox.contracts.Tray.show(.Idle)?
+            nounn.contracts.Tray.show(.Idle)?
             let _ = settle(host)
             let seen: Vec<str> = [property(host, "IconPixmap")]
             assert host.log() == "Register"
-            let steps: [(vox.contracts.TrayFace, str, str); 3] = [
+            let steps: [(nounn.contracts.TrayFace, str, str); 3] = [
                 (.Listening, "NewIcon NewToolTip LayoutUpdated:2,0", "Listening")
                 (.Working, "NewIcon NewToolTip LayoutUpdated:3,0", "Transcribing")
                 (.Error, "NewIcon NewToolTip", "Something went wrong")
             ]
             for (face, signals, tip) in steps {
-                vox.contracts.Tray.show(face)?
-                vox.contracts.Tray.show(face)?
+                nounn.contracts.Tray.show(face)?
+                nounn.contracts.Tray.show(face)?
                 let icon = property(host, "IconPixmap")
                 assert host.log() == signals
-                assert property(host, "ToolTip") == "ok:(,[],Vox,$tip)"
+                assert property(host, "ToolTip") == "ok:(,[],Nounn,$tip)"
                 for old in seen { assert icon != old }
                 seen.push(icon)
             }
-            vox.contracts.Tray.show(.Idle)?
+            nounn.contracts.Tray.show(.Idle)?
             assert property(host, "IconPixmap") == seen[0]
         }
     }
@@ -149,16 +149,16 @@ test "a menu click yields its TrayCommand" {
         defer Host.close(move host)
         VxHost.watch(host.handle, true)
         provide { DbusTray(host.address) } {
-            vox.contracts.Tray.show(.Idle)?
+            nounn.contracts.Tray.show(.Idle)?
             let _ = settle(host)
-            let entries = "(1,[(label,Start dictation)],[]),(2,[(label,Settings)],[]),(4,[(type,separator)],[]),(3,[(label,Quit Vox)],[])"
+            let entries = "(1,[(label,Start dictation)],[]),(2,[(label,Settings)],[]),(4,[(type,separator)],[]),(3,[(label,Quit Nounn)],[])"
             assert menu(host, "GetLayout", "0 -1") == "ok:1,(0,[(children-display,submenu)],[$entries])"
-            assert menu(host, "GetLayout", "3 -1") == "ok:1,(3,[(label,Quit Vox)],[])"
+            assert menu(host, "GetLayout", "3 -1") == "ok:1,(3,[(label,Quit Nounn)],[])"
             assert menu(host, "GetLayout", "9 -1").starts_with("error:")
-            assert menu(host, "GetGroupProperties", "2 9 3") == "ok:[(2,[(label,Settings)]),(3,[(label,Quit Vox)])]"
+            assert menu(host, "GetGroupProperties", "2 9 3") == "ok:[(2,[(label,Settings)]),(3,[(label,Quit Nounn)])]"
             assert menu(host, "AboutToShow", "0") == "ok:0"
             assert menu(host, "Event.hovered", "1") == "ok:"
-            let expected: [(str, vox.contracts.TrayCommand); 3] = [("1", .Toggle), ("2", .OpenSettings), ("3", .Quit)]
+            let expected: [(str, nounn.contracts.TrayCommand); 3] = [("1", .Toggle), ("2", .OpenSettings), ("3", .Quit)]
             for (id, command) in expected {
                 VxHost.call(host.handle, "/MenuBar", MENU, "Event.clicked", id)
                 assert settle(host) == [command]
@@ -169,7 +169,7 @@ test "a menu click yields its TrayCommand" {
             // Panels that ignore ItemIsMenu send a click on the icon itself.
             VxHost.call(host.handle, "/StatusNotifierItem", ITEM, "Activate", "5 5")
             assert settle(host) == [.Toggle]
-            vox.contracts.Tray.show(.Listening)?
+            nounn.contracts.Tray.show(.Listening)?
             assert menu(host, "GetLayout", "1 0") == "ok:2,(1,[(label,Stop dictation)],[])"
         }
     }
@@ -180,7 +180,7 @@ test "the item registers again when the watcher starts late or restarts" {
         let host = Host.open()
         defer Host.close(move host)
         provide { DbusTray(host.address) } {
-            vox.contracts.Tray.show(.Listening)?
+            nounn.contracts.Tray.show(.Listening)?
             assert settle(host).is_empty()
             assert host.log() == "" && !TrayStatus.visible()
             VxHost.watch(host.handle, true)
@@ -196,7 +196,7 @@ test "the item registers again when the watcher starts late or restarts" {
             VxHost.watch(host.handle, true)
             assert settle(host).is_empty()
             assert host.log() == "Register" && TrayStatus.visible()
-            assert property(host, "ToolTip") == "ok:(,[],Vox,Listening)"
+            assert property(host, "ToolTip") == "ok:(,[],Nounn,Listening)"
             VxHost.panel(host.handle, false)
             assert settle(host).is_empty()
             assert !TrayStatus.visible()
@@ -235,24 +235,24 @@ test "a notification arrives with its text intact" {
         let host = Host.open()
         defer Host.close(move host)
         provide { DbusNotify(host.address) } {
-            vox.contracts.Notify.send("Zürich & <b>", "a < b && c > d 😀")?
-            vox.contracts.Notify.send("Copied", "")?
+            nounn.contracts.Notify.send("Zürich & <b>", "a < b && c > d 😀")?
+            nounn.contracts.Notify.send("Copied", "")?
             for _ in 0..10 { VxHost.pump(host.handle) }
-            assert host.log() == "Notify:Vox,0,audio-input-microphone,Zürich & <b>,a &lt; b &amp;&amp; c &gt; d 😀,[],[],-1 Notify:Vox,0,audio-input-microphone,Copied,,[],[],-1"
+            assert host.log() == "Notify:Nounn,0,audio-input-microphone,Zürich & <b>,a &lt; b &amp;&amp; c &gt; d 😀,[],[],-1 Notify:Nounn,0,audio-input-microphone,Copied,,[],[],-1"
         }
     }
 }
 
 test "no bus means unsupported" {
     provide { VxTray } {
-        for address in ["", "unix:path=/nonexistent/vox"] {
+        for address in ["", "unix:path=/nonexistent/nounn"] {
             provide { DbusTray(address), DbusNotify(address) } {
-                assert try { vox.contracts.Tray.show(.Idle)?; false } catch {
-                    vox.contracts.HostError.Unsupported => true, _ => ?
+                assert try { nounn.contracts.Tray.show(.Idle)?; false } catch {
+                    nounn.contracts.HostError.Unsupported => true, _ => ?
                 }
-                assert vox.contracts.Tray.poll() is .None
-                assert try { vox.contracts.Notify.send("a", "b")?; false } catch {
-                    vox.contracts.HostError.Unsupported => true, _ => ?
+                assert nounn.contracts.Tray.poll() is .None
+                assert try { nounn.contracts.Notify.send("a", "b")?; false } catch {
+                    nounn.contracts.HostError.Unsupported => true, _ => ?
                 }
             }
         }

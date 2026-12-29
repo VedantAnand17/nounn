@@ -1,5 +1,5 @@
 /// What every page is built from: keys, rows, wells and the few words around them.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 const RADIUS: f32 = 7.0
 /// How far a key stands off the panel, and how far it goes down.
@@ -150,7 +150,7 @@ fn btn<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: BtnKind, disabled: 
     v.button_box(key, label, w, .Fixed(CONTROL_H), id, move msg)
 }
 
-fn button(mut v: ui.View<TabMsg>, key: str, label: str, kind: BtnKind, move action: vox.contracts.CommandAction, w: ui.Sizing = .Hug) {
+fn button(mut v: ui.View<TabMsg>, key: str, label: str, kind: BtnKind, move action: nounn.contracts.CommandAction, w: ui.Sizing = .Hug) {
     btn(mut v, key, label, kind, false, .Submit { action: move action }, w)
 }
 
@@ -281,7 +281,7 @@ fn field_spec(mut v: ui.View<TabMsg>, text: str, w: ui.Sizing = .Fill) -> ui.Fie
 }
 
 /// The settings with one change, ready to send.
-fn changed(s: UiState, change: |mut vox.contracts.Settings| -> ()) -> TabMsg {
+fn changed(s: UiState, change: |mut nounn.contracts.Settings| -> ()) -> TabMsg {
     let settings = s.snapshot.settings.clone()
     change(mut settings)
     .Submit { action: .SetSettings { settings } }

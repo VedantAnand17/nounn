@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run from the workspace root. Set branch.<name>.vox-card, .vox-target and (Cheap) .vox-prep."""
+"""Run from the workspace root. Set branch.<name>.nounn-card, .nounn-target and (Cheap) .nounn-prep."""
 
 import hashlib
 import os
@@ -16,8 +16,8 @@ import owns
 HOST = boundaries.HOST
 TOOLS = Path(__file__).resolve().parent
 BLOOD = ["blood"]
-if os.getenv("VOX_DB"):
-    BLOOD.extend(["--db", os.environ["VOX_DB"]])
+if os.getenv("NOUNN_DB"):
+    BLOOD.extend(["--db", os.environ["NOUNN_DB"]])
 
 
 def run(*cmd, env=None, capture=False):
@@ -136,7 +136,7 @@ def tests(args, packages):
 def compiler(args):
     # Blood invokes the same driver for C compilation and the final response-file link.
     if "-c" not in args and "-o" in args and any(a.startswith("@") for a in args):
-        folder = Path(os.environ["VOX_EVIDENCE"])
+        folder = Path(os.environ["NOUNN_EVIDENCE"])
         linkmap = folder / "link.map"
         flags = {
             "linux": [f"-Wl,-Map,{linkmap}", "-Wl,-t"],
@@ -252,7 +252,7 @@ def build(folder, product, entry):
             f'#!/bin/sh\nexec "{sys.executable}" "{TOOLS / "gate"}" --cc "$@"\n'
         )
         driver.chmod(0o755)
-    env = dict(os.environ, BLOOD_CC=str(driver), VOX_EVIDENCE=str(folder))
+    env = dict(os.environ, BLOOD_CC=str(driver), NOUNN_EVIDENCE=str(folder))
     try:
         run(*BLOOD, "build", "--dev", "--symbols", entry, "-o", exe, env=env)
     except subprocess.CalledProcessError:
@@ -287,12 +287,12 @@ def main(args):
     if not args:
         with tempfile.TemporaryDirectory() as tmp:
             for name, path in [
-                ("vox", f"app/{HOST}"),
-                ("vox-asr", "native/asr"),
-                ("vox-whisper", "native/whisper"),
-                ("vox-qwen-asr", "native/qwen_asr"),
-                ("vox-ui", "ui/app"),
-                *([("vox-keys", "os/linux/keys")] if HOST == "linux" else []),
+                ("nounn", f"app/{HOST}"),
+                ("nounn-asr", "native/asr"),
+                ("nounn-whisper", "native/whisper"),
+                ("nounn-qwen-asr", "native/qwen_asr"),
+                ("nounn-ui", "ui/app"),
+                *([("nounn-keys", "os/linux/keys")] if HOST == "linux" else []),
             ]:
                 build(Path(tmp) / name, name, packages[path]["entry"])
     print("GATE OK")
@@ -300,7 +300,7 @@ def main(args):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--cc"] and os.getenv("VOX_EVIDENCE"):
+        if sys.argv[1:2] == ["--cc"] and os.getenv("NOUNN_EVIDENCE"):
             compiler(sys.argv[2:])
         else:
             main(sys.argv[1:])

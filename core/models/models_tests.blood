@@ -1,4 +1,4 @@
-namespace vox.models
+namespace nounn.models
 
 priv fn trusted(v02: bool = false) -> Inventory needs { std.sys.Fs } fails { StoreError, std.sys.IoError, std.Malformed } {
     inventory(std.sys.Fs.read_text("core/models/models.json")?,
@@ -80,7 +80,7 @@ priv fn pair() -> Inventory fails { StoreError } {
 }
 
 test "a damaged model does not hide later models and downloads again" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
         for damage in ["short", "missing", "renamed", "extra", "link"] {
             let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "damaged")?
             defer std.r#test.TempDir.close_quiet(move tmp)

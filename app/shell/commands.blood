@@ -1,0 +1,323 @@
+/// Commands from the settings window. Each gets one answer, after the snapshot that shows it.
+namespace nounn.app.shell
+
+const COPY_MS: u64 = 3_000
+/// The longest key that the network layer sends.
+const KEY_BYTES: u64 = 2_000
+const UNREADABLE: str = "Could not read the database."
+const TOO_LARGE: str = "That entry is too large to show."
+
+struct Fitted { bytes: Vec<u8>, rows: u64 }
+
+/// Drops the oldest rows until the snapshot fits one frame.
+fn fit(snapshot: nounn.contracts.Snapshot) -> Fitted {
+    let s = snapshot.clone()
+    loop {
+        let out = std.bytes.Bytes.new()
+        if (try { nounn.contracts.put_ui_message(mut out, .Snapshot(s.clone()))?; true } catch { std.Malformed { .. } => false }) {
+            return Fitted { bytes: std.bytes.Bytes.into_vec(move out), rows: s.history.len() }
+        }
+        let keep = s.history.len() / 2
+        if s.history.is_empty() { return Fitted { bytes: [], rows: 0 } }
+        s.history.truncate(keep)
+        if keep > 0 { s.next = .Some(nounn.contracts.Cursor { at_ms: s.history[keep - 1].at_ms, id: s.history[keep - 1].id }) }
+    }
+}
+
+fn refusal(code: nounn.contracts.ReplyCode, message: str) -> Option<nounn.contracts.ReplyError> {
+    .Some(nounn.contracts.ReplyError { code, message: message.clone() })
+}
+
+fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, request: nounn.contracts.UiRequest, now: u64)
+    needs { Machine, Services } {
+    match request {
+        .Cancel { session_id } => if session_id == app.session.id() { app.session.control(.Cancel, now) }
+        .Command(c) => {
+            let id = c.command_id
+            let error = match c.action {
+                .SetSettings { settings } => app.set_settings(shelf, settings, now)
+                .SetPolishKey { key } => app.set_key(shelf, key)
+                .Activate { id: model } => {
+                    let next = shelf.with_mutex { mut l => l.settings.clone() }
+                    next.active_model = .Some(model.clone())
+                    app.set_settings(shelf, next, now)
+                }
+                .Download { id: model } => app.download(shelf, model)
+                .CancelDownload { id: model } => app.cancel_download(model)
+                .DeleteModel { id: model } => {
+                    let refused = app.delete_model(shelf, model)
+                    if refused is .None {
+                        app.erasing = id
+                        return
+                    }
+                    refused
+                }
+                .ListHistory { before, limit } => app.list_history(shelf, before, limit)
+                .CopyHistory { id: row } => {
+                    let refused = app.copy_history(shelf, row, id, now)
+                    if refused is .None { return }
+                    refused
+                }
+                .DeleteHistory { id: row } => app.changed(records(shelf).delete_history(row) ?? false, now)
+                .DeleteRule { id: rule } => if V02 { app.changed_rules(shelf, records(shelf).delete_rule(rule) ?? false, now) } else { later() }
+                .SaveRule { rule } => if V02 { app.save_rule(shelf, rule, now) } else { later() }
+                .OpenPermission { kind } => app.ask_again(shelf, kind)
+            }
+            app.dirty = true
+            app.ui.reply(id, move error)
+        }
+    }
+}
+
+fn records(shelf: std.sync.Shared<std.sync.Mutex<Library>>) -> Records { shelf.with_mutex { mut l => l.records.clone() } }
+
+fn later() -> Option<nounn.contracts.ReplyError> { refusal(.Denied, "That is coming in 0.2.") }
+
+fn App.changed(mut app: App, ok: bool, now: u64) -> Option<nounn.contracts.ReplyError> needs { Machine, Services } {
+    if !ok { return refusal(.Invalid, "That entry is already gone.") }
+    app.session.refresh(now) ?? { return refusal(.Failed, UNREADABLE) }
+    .None
+}
+
+fn App.save_rule(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, rule: nounn.contracts.Rule, now: u64) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    if rule.from_text.trim().is_empty() { return refusal(.Invalid, "Say which word to replace.") }
+    let row = nounn.store.Rule { id: rule.id, from_text: rule.from_text.clone(), to_text: rule.to_text.clone(), enabled: rule.enabled }
+    records(shelf).save_rule(row) ?? { return refusal(.Failed, "Could not save the replacement.") }
+    app.changed_rules(shelf, true, now)
+}
+
+fn App.changed_rules(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, ok: bool, now: u64) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    if ok { shelf.with_mutex { mut l => l.write_prompt() } }
+    app.changed(ok, now)
+}
+
+fn has_key() -> bool needs { nounn.contracts.Secrets } {
+    (nounn.contracts.Secrets.get(nounn.session.POLISH_KEY) ?? Option.None) is .Some(_)
+}
+
+/// The key goes to the keyring only. The window learns that there is one, never which.
+fn App.set_key(app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, text: str) -> Option<nounn.contracts.ReplyError>
+    needs { nounn.contracts.Secrets } {
+    if !V02 { return later() }
+    // The keyring may take a moment that a recording does not have.
+    if !(app.session.phase() is .Idle) { return refusal(.Busy, "Finish dictating first.") }
+    let key = text.trim().clone()
+    if key != "" && (key.len() > KEY_BYTES || !nounn.polish.printable(key)) { return refusal(.Invalid, "That is not an API key.") }
+    nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, key) ?? { return refusal(.Failed, "Could not store the API key.") }
+    shelf.with_mutex { mut l => l.keyed = key != "" }
+    .None
+}
+
+/// What V0.1 lacks is refused even if someone asks for it directly.
+priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Settings, devices: Vec<nounn.contracts.Device>, keyed: bool, v02: bool)
+    -> Option<nounn.contracts.ReplyError> {
+    if !v02 && (next.mode is .Lock || next.polish || next.unload_ms != .Some(UNLOAD_MS)) { return later() }
+    if next.polish_endpoint != "" && !nounn.polish.valid_endpoint(next.polish_endpoint) {
+        return refusal(.Invalid, "The endpoint has to be an https:// address, or http://localhost for a local model.")
+    }
+    if next.polish && (next.polish_endpoint == "" || next.polish_model.trim().is_empty()) {
+        return refusal(.Invalid, "Polish needs an endpoint and a model first.")
+    }
+    // A key that went missing does not block other changes. Each new address still needs one, unless it is local.
+    let fresh = !old.polish || next.polish_endpoint != old.polish_endpoint
+    if next.polish && fresh && !keyed && !nounn.polish.local_endpoint(next.polish_endpoint) { return refusal(.Invalid, "Polish needs an API key first.") }
+    let known = next.device_id == "" || next.device_id == old.device_id || devices.any({ d => d.id == next.device_id })
+    if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
+}
+
+fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    let (old, devices, keyed) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone(), l.keyed) }
+    if !keyed && next.polish_endpoint != "" && next.polish_endpoint != old.polish_endpoint {
+        // One may be left from before, see `open_shelf`.
+        keyed = has_key()
+        shelf.with_mutex { mut l => l.keyed = keyed }
+    }
+    let refused = refuse_settings(next, old, devices, keyed, V02)
+    if refused is .Some(_) { return refused }
+    if app.work is .Some(w) && w.download is .None && next.active_model == .Some(w.id.clone()) {
+        return refusal(.Busy, "That model is being deleted.")
+    }
+    // A pending cancel must win over the stop that a new chord or mode implies.
+    if Desk.cancelled() { app.session.shortcut_lost(now) }
+    let to = Desk.listener(next.chord)
+    if next.chord != old.chord {
+        if to is .None { return refusal(.Invalid, Desk.advice()) }
+        if to == app.listener {
+            if rebind(next.chord) is .Some(e) { return .Some(e) }
+        } else if to is .Some(l) && Desk.barred(l) is .Some(why) { return refusal(.Denied, why) }
+    }
+    let saved: Option<nounn.contracts.HostError> = try { shelf.with_mutex { mut l => l.save(next)? }; .None } catch { e => .Some(e) }
+    if saved is .Some(e) {
+        if next.chord != old.chord && to == app.listener { let _ = rebind(old.chord) }
+        return if e is .PermissionDenied { refusal(.Denied, "That model is not installed.") } else {
+            refusal(.Failed, "Could not save the settings.")
+        }
+    }
+    if next.chord != old.chord {
+        app.rearm = Rearm {}
+        if to == app.listener { app.keys = .Waiting } else { app.relisten = true }
+        app.listener = to
+    }
+    // Replacing the tap can itself uncover an unread cancel.
+    if Desk.cancelled() { app.session.shortcut_lost(now) }
+    Desk.configure(next.paste)
+    app.session.refresh(now) ?? { return refusal(.Failed, UNREADABLE) }
+    .None
+}
+
+/// A chord that is refused leaves the old one working.
+fn rebind(chord: str) -> Option<nounn.contracts.ReplyError> needs { nounn.contracts.Hotkeys, Desk } {
+    try { nounn.contracts.Hotkeys.bind(chord)?; .None } catch {
+        nounn.contracts.HostError.Unsupported => refusal(.Invalid, Desk.advice())
+        nounn.contracts.HostError.PermissionDenied => refusal(.Denied, "The desktop did not allow that shortcut.")
+        nounn.contracts.HostError.DeviceLost => refusal(.Unavailable, "The desktop does not answer.")
+        nounn.contracts.HostError.Failed { .. } => refusal(.Unavailable, "Another program already uses that shortcut.")
+    }
+}
+
+/// A retry also explicitly rearms the filter after an emergency ungrab.
+fn App.ask_again(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, kind: nounn.contracts.Permission) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    let rebinds = match app.listener {
+        .Some(.Portal) | .Some(.Evdev) => true
+        // While it waits, only the user can help, in the settings of the system.
+        .Some(.EventTap) => app.keys is .Lost | .Denied | .Unavailable
+        .Some(.X11) | .None => false
+    }
+    if !(kind is .InputMonitoring) || !rebinds {
+        return if Desk.ask(kind) { .None } else { refusal(.Unavailable, "There is nothing to allow.") }
+    }
+    app.rearm = Rearm {}
+    let refused = rebind(shelf.with_mutex { mut l => l.settings.chord.clone() })
+    // The window says why. A notification on top would say it twice.
+    app.keys = if refused is .Some(_) && app.listener is .Some(.Evdev) { .Unavailable } else { .Waiting }
+    refused
+}
+
+fn App.list_history(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, before: Option<nounn.contracts.Cursor>, limit: u32) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    if limit == 0 { return refusal(.Invalid, "Ask for at least one entry.") }
+    let old = shelf.with_mutex { mut l => (std.mem.replace(mut l.before, before), std.mem.replace(mut l.limit, limit)) }
+    let error = match snapshot() {
+        .Some(s) => if !s.history.is_empty() && fit(s).rows == 0 { refusal(.TooLarge, TOO_LARGE) } else { Option.None }
+        .None => refusal(.Failed, UNREADABLE)
+    }
+    if error is .Some(_) {
+        shelf.with_mutex { mut l =>
+            l.before = old.0
+            l.limit = old.1
+        }
+    }
+    error
+}
+
+/// False if the thread did not start. The slot is free whenever this is called.
+fn App.begin(mut app: App, move next: Option<Work>) -> bool {
+    let .Some(w) = move next else { return false }
+    if std.mem.replace(mut app.work, .Some(move w)) is .Some(old) { let _ = old.join() }
+    true
+}
+
+fn App.download(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str) -> Option<nounn.contracts.ReplyError>
+    needs { Machine } {
+    if app.work is .Some(_) { return refusal(.Busy, "Another download or deletion is still running.") }
+    let root = shelf.with_mutex { mut l => l.root.clone() }
+    let prepared = shelf.with_mutex { mut l =>
+        let t = l.inventory.prepare(id) ?? return Option.None
+        .Some(move t)
+    }
+    let .Some(transfer) = move prepared else { return refusal(.Denied, "That model cannot be downloaded now.") }
+    if app.begin(Work.install(id, root, move transfer)) { return .None }
+    shelf.with_mutex { mut l => l.inventory.update(id, .Failed, 0, .Some(-1)) ?? () }
+    refusal(.Failed, "Could not start the download.")
+}
+
+fn App.cancel_download(app: App, id: str) -> Option<nounn.contracts.ReplyError> {
+    if app.work is .Some(w) && w.download is .Some(_) && w.id == id {
+        w.cancel()
+        return .None
+    }
+    refusal(.Invalid, "That model is not downloading.")
+}
+
+fn App.delete_model(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Gpu } {
+    if app.work is .Some(_) { return refusal(.Busy, "Another download or deletion is still running.") }
+    let (root, inventory) = shelf.with_mutex { mut l => (l.root.clone(), l.inventory.clone()) }
+    if !inventory.can_delete(id) { return refusal(.Denied, "That model is in use. Choose another one first.") }
+    if !Gpu.removed(id) { return refusal(.Busy, "That model is still being prepared. Try again.") }
+    if app.begin(Work.erase(id, root, inventory)) { .None } else { refusal(.Failed, "Could not start the deletion.") }
+}
+
+/// Follows the thread and, at its end, brings the inventory up to date.
+fn App.finish_work(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: u64) needs { Machine, Services } {
+    let .Some(w) = app.work.take() else { return }
+    let done = w.turn()
+    let id = w.id.clone()
+    if done || now >= app.progress_at {
+        app.progress_at = now + PROGRESS_MS
+        if w.progress() is .Some(row) {
+            let received: u64 = if row.progress is .Some(p) { p.received } else { 0 }
+            shelf.with_mutex { mut l => l.inventory.update(id, row.state, received, row.error) ?? () }
+            app.dirty = true
+        }
+    }
+    if !done {
+        let _ = app.begin(.Some(move w))
+        return
+    }
+    let download = w.download is .Some(_)
+    let wrong = w.join()
+    let ok = wrong == ""
+    if !ok { std.sys.Stdio.eprintln("nounn: $id: $wrong") }
+    if !download {
+        if ok { shelf.with_mutex { mut l => l.inventory.forget(id) ?? () } }
+        app.ui.reply(app.erasing, if ok { .None } else { refusal(.Failed, "Could not delete the model.") })
+        app.dirty = true
+    } else if ok {
+        let dir = shelf.with_mutex { mut l => l.on_gpu(id) }
+        if dir is .Some(d) { Gpu.installed(id, d) }
+        app.adopt(shelf, id, now)
+    }
+}
+
+/// The first model that arrives is the one to use.
+fn App.adopt(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str, now: u64) needs { Machine, Services } {
+    let next = shelf.with_mutex { mut l => l.settings.clone() }
+    if next.active_model is .Some(_) { return }
+    next.active_model = .Some(id.clone())
+    if app.set_settings(shelf, next, now) is .None { say("Ready. Use ${Desk.label(next.chord)} to dictate.") }
+}
+
+/// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.
+fn App.copy_history(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, row: i64, command_id: u64, now: u64) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    if app.copying is .Some(_) || app.session.phase() is .Injecting { return refusal(.Busy, "The clipboard is in use. Try again.") }
+    let page = shelf.with_mutex { mut l =>
+        let shown = l.shown() ?? return Option.None
+        .Some(shown.page)
+    }
+    let .Some(shown) = page else { return refusal(.Failed, UNREADABLE) }
+    let .Some(i) = shown.rows.find_index({ r => r.id == row }) else { return refusal(.Invalid, "That entry is already gone.") }
+    let text = if shown.rows[i].final == "" { shown.rows[i].raw.clone() } else { shown.rows[i].final.clone() }
+    match Desk.copy(text) {
+        .Began { job } => { app.copying = .Some(Copying { command_id, job, until: now + COPY_MS }); .None }
+        .Refused { why } => refusal(.Unavailable, why)
+    }
+}
+
+fn App.finish_copy(mut app: App, now: u64) needs { Desk } {
+    let .Some(c) = app.copying.take() else { return }
+    let ok = if Desk.copied(c.job) is .Some(done) { done } else {
+        if now < c.until {
+            app.copying = .Some(move c)
+            return
+        }
+        Desk.drop_copy(c.job)
+        false
+    }
+    app.ui.reply(c.command_id, if ok { .None } else { refusal(.Failed, "Could not copy the text.") })
+}

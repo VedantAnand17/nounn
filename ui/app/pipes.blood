@@ -1,6 +1,6 @@
 /// Stdin and stdout without blocking the windows. An end is touched only when poll says it is ready.
 /// An end that cannot be polled gets a thread, which may block: every pipe on Windows, files elsewhere.
-namespace vox.ui.app
+namespace nounn.ui.app
 
 const STDIN: u64 = 0
 const STDOUT: u64 = 1

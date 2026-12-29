@@ -1,10 +1,10 @@
-namespace vox.net
+namespace nounn.net
 
-priv fn archive_result() -> vox.contracts.ArchiveEnd needs { std.sys.Clock, vox.contracts.Archive }
-        fails { vox.contracts.HostError } {
+priv fn archive_result() -> nounn.contracts.ArchiveEnd needs { std.sys.Clock, nounn.contracts.Archive }
+        fails { nounn.contracts.HostError } {
     let timer = std.time.Timer.start()
     while timer.elapsed_ms() < 5000 {
-        if vox.contracts.Archive.poll()? is .Some(result) { return result }
+        if nounn.contracts.Archive.poll()? is .Some(result) { return result }
         std.sys.Clock.sleep(std.time.millis(2))
     }
     fail .DeviceLost
@@ -22,7 +22,7 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
         for name in cases { cmd.args.push(name.clone()) }
         let _ = std.sys.Process.run(cmd)?
         let stage = temp.join("stage")?
-        let job = vox.contracts.ArchiveJob {
+        let job = nounn.contracts.ArchiveJob {
             root: "root", archive: "", dest: stage.clone(),
             required: [.{ name: "model", bytes: 3 }], skip_directories: ["extra"],
             skip_files: [.{ name: "extra/readme", bytes: 3 }], max_entries: 8, max_expanded_bytes: 30
@@ -30,7 +30,7 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
         for name in cases {
             job.archive = temp.join(name)?
             std.sys.Fs.create_dir_mode(stage, 0o700)?
-            vox.contracts.Archive.start(job)?
+            nounn.contracts.Archive.start(job)?
             let result = archive_result()?
             if name == "good" {
                 assert result is .Done
@@ -53,11 +53,11 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
             if scenario == "size" { bad.required[0].bytes = 4 }
             if scenario == "missing" { bad.required.push(.{ name: "missing", bytes: 1 }) }
             if scenario == "nofollow" { std.sys.Fs.symlink("${root}/outside", "${stage}/model")? }
-            vox.contracts.Archive.start(bad)?
+            nounn.contracts.Archive.start(bad)?
             if scenario == "cancel" {
-                vox.contracts.Archive.cancel()
-                assert try { vox.contracts.Archive.start(bad)?; false } catch {
-                    vox.contracts.HostError.Failed { .. } => true, _ => ?
+                nounn.contracts.Archive.cancel()
+                assert try { nounn.contracts.Archive.start(bad)?; false } catch {
+                    nounn.contracts.HostError.Failed { .. } => true, _ => ?
                 }
                 assert archive_result()? is .Cancelled
             } else {
@@ -81,14 +81,14 @@ test "one listed folder is created inside the staging directory and nothing esca
         let _ = std.sys.Process.run(cmd)?
         let stage = temp.join("stage")?
         std.sys.Fs.create_dir_mode("${root}/outside", 0o700)?
-        let job = vox.contracts.ArchiveJob {
+        let job = nounn.contracts.ArchiveJob {
             root: "root", archive: "", dest: stage.clone(), required: [.{ name: "tokenizer/vocab", bytes: 3 }]
             skip_directories: ["tokenizer"], skip_files: [], max_entries: 8, max_expanded_bytes: 30
         }
         for name in cases {
             job.archive = temp.join(name)?
             std.sys.Fs.create_dir_mode(stage, 0o700)?
-            vox.contracts.Archive.start(job)?
+            nounn.contracts.Archive.start(job)?
             let result = archive_result()?
             if name == "folder" || name == "folder-late" {
                 assert result is .Done
@@ -108,7 +108,7 @@ test "one listed folder is created inside the staging directory and nothing esca
             if scenario == "climb" { bad.required[0].name = "../outside/vocab" }
             if scenario == "absolute" { bad.required[0].name = "/tokenizer/vocab" }
             if scenario == "planted" { std.sys.Fs.symlink("${root}/outside", "${stage}/tokenizer")? }
-            vox.contracts.Archive.start(bad)?
+            nounn.contracts.Archive.start(bad)?
             assert archive_result()? is .Failed { .. }
             std.sys.Fs.remove_tree(stage)?
         }

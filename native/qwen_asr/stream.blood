@@ -1,26 +1,26 @@
-namespace vox.qwen_asr
+namespace nounn.qwen_asr
 
-fn transcribe(mut u: vox.asr.Utterance, model: Model, n: u64) needs { Qwen } fails { vox.asr.NativeError } {
+fn transcribe(mut u: nounn.asr.Utterance, model: Model, n: u64) needs { Qwen } fails { nounn.asr.NativeError } {
     if n == 0 { return }
-    let out: Vec<u8> = Vec.filled(vox.contracts.MAX_FRAME - 8, 0)
+    let out: Vec<u8> = Vec.filled(nounn.contracts.MAX_FRAME - 8, 0)
     let count = Qwen.decode(model.handle, u.segment.view_of()[0..n], mut out)
-    if count < 0 { fail vox.asr.NativeError { code: count } }
+    if count < 0 { fail nounn.asr.NativeError { code: count } }
     let part = try { std.text.from_utf8_slice(out.view_of()[0..count.to_u64()])? } catch {
-        std.Malformed { .. } => fail vox.asr.NativeError { code: -7 }
+        std.Malformed { .. } => fail nounn.asr.NativeError { code: -7 }
     }
-    vox.asr.append_text(mut u, part)?
+    nounn.asr.append_text(mut u, part)?
     u.segment = u.segment.slice(n, u.segment.len())
 }
 
-fn window(mut u: vox.asr.Utterance, model: Model, d: vox.asr.Detector, samples: [f32]) needs { Qwen, vox.asr.VxAsr } fails { vox.asr.NativeError } {
-    let flag = vox.asr.VxAsr.vad_feed(d.handle, samples)
-    if flag < 0 { fail vox.asr.NativeError { code: flag } }
+fn window(mut u: nounn.asr.Utterance, model: Model, d: nounn.asr.Detector, samples: [f32]) needs { Qwen, nounn.asr.VxAsr } fails { nounn.asr.NativeError } {
+    let flag = nounn.asr.VxAsr.vad_feed(d.handle, samples)
+    if flag < 0 { fail nounn.asr.NativeError { code: flag } }
     if !u.speaking {
         if flag == 0 {
             u.history.push_overwrite(samples)
             return
         }
-        let n = std.num.min(vox.asr.LOOKBACK, u.history.len())
+        let n = std.num.min(nounn.asr.LOOKBACK, u.history.len())
         u.segment = Vec.filled(n, 0.0)
         let _ = u.history.snapshot_tail(n, mut u.segment)
         u.history.clear()
@@ -28,36 +28,36 @@ fn window(mut u: vox.asr.Utterance, model: Model, d: vox.asr.Detector, samples: 
     }
     for sample in samples { u.segment.push(sample) }
     if flag == 0 {
-        let end = std.u64.saturating_sub(u.segment.len(), vox.asr.TRIM)
+        let end = std.u64.saturating_sub(u.segment.len(), nounn.asr.TRIM)
         transcribe(mut u, model, end)?
-    } else if u.segment.len() >= vox.asr.SEGMENT {
-        transcribe(mut u, model, vox.asr.SEGMENT)?
+    } else if u.segment.len() >= nounn.asr.SEGMENT {
+        transcribe(mut u, model, nounn.asr.SEGMENT)?
         // sherpa only encourages a split at 20 s. Bound its own ring too.
-        vox.asr.VxAsr.vad_reset(d.handle)
+        nounn.asr.VxAsr.vad_reset(d.handle)
     } else { return }
     u.history.push_overwrite(u.segment)
     u.segment = []
     u.speaking = false
 }
 
-fn accept(mut u: vox.asr.Utterance, model: Model, d: vox.asr.Detector, samples: Vec<f32>) needs { Qwen, vox.asr.VxAsr } fails { vox.asr.NativeError } {
+fn accept(mut u: nounn.asr.Utterance, model: Model, d: nounn.asr.Detector, samples: Vec<f32>) needs { Qwen, nounn.asr.VxAsr } fails { nounn.asr.NativeError } {
     let buf = std.mem.replace(mut u.pending, [])
     buf.append_copy(samples)
     let at: u64 = 0
-    while at + vox.asr.WINDOW <= buf.len() {
-        window(mut u, model, d, buf.view_of()[at..at + vox.asr.WINDOW])?
-        at += vox.asr.WINDOW
+    while at + nounn.asr.WINDOW <= buf.len() {
+        window(mut u, model, d, buf.view_of()[at..at + nounn.asr.WINDOW])?
+        at += nounn.asr.WINDOW
     }
     u.pending = buf.slice(at, buf.len())
 }
 
-fn finish(mut u: vox.asr.Utterance, model: Model, d: vox.asr.Detector) needs { Qwen, vox.asr.VxAsr } fails { vox.asr.NativeError } {
+fn finish(mut u: nounn.asr.Utterance, model: Model, d: nounn.asr.Detector) needs { Qwen, nounn.asr.VxAsr } fails { nounn.asr.NativeError } {
     if u.pending.len() > 0 {
-        let pad: Vec<f32> = Vec.filled(vox.asr.WINDOW - u.pending.len(), 0.0)
+        let pad: Vec<f32> = Vec.filled(nounn.asr.WINDOW - u.pending.len(), 0.0)
         accept(mut u, model, d, pad)?
     }
     // Let the release delay elapse without adding a long tail to the decode.
-    let zeros: Vec<f32> = Vec.filled(vox.asr.WINDOW, 0.0)
+    let zeros: Vec<f32> = Vec.filled(nounn.asr.WINDOW, 0.0)
     for _ in 0..14 {
         if !u.speaking { break }
         window(mut u, model, d, zeros)?

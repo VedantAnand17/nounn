@@ -1,5 +1,5 @@
 /// Vocabulary of the pure state machine. No clock and no IO: time comes in, actions go out.
-namespace vox.engine
+namespace nounn.engine
 
 /// Results carry the session they belong to, so a stale one can be ignored.
 @derive(Eq, Show)
@@ -12,8 +12,8 @@ pub enum Event {
     Text { session_id: u64, text: str }
     Polished { session_id: u64, text: str }
     PolishFailed { session_id: u64 }
-    Injected { session_id: u64, delivery: vox.contracts.Delivery }
-    Failed { session_id: u64, stage: vox.contracts.Stage }
+    Injected { session_id: u64, delivery: nounn.contracts.Delivery }
+    Failed { session_id: u64, stage: nounn.contracts.Stage }
     WorkerExited
     /// The loaded model is no longer the chosen one.
     Unload
@@ -31,14 +31,14 @@ pub enum Action {
     CancelPolish { session_id: u64 }
     Inject { session_id: u64, text: str }
     CancelInject { session_id: u64 }
-    FlashError { stage: vox.contracts.Stage }
+    FlashError { stage: nounn.contracts.Stage }
 }
 
 @derive(Copy, Eq, Show)
 pub enum Worker { Absent, Loading, Ready }
 
 pub struct Engine {
-    pub phase: vox.contracts.Phase = .Idle
+    pub phase: nounn.contracts.Phase = .Idle
     pub session_id: u64 = 0
     pub raw: str = ""
     pub polish: bool = false
@@ -150,7 +150,7 @@ priv fn Engine.abort(mut e: Engine, now_ms: u64) -> Vec<Action> {
 }
 
 /// A stage can only fail the phases that depend on it. Later reports are stale.
-priv fn Engine.failed(mut e: Engine, stage: vox.contracts.Stage, now_ms: u64) -> Vec<Action> {
+priv fn Engine.failed(mut e: Engine, stage: nounn.contracts.Stage, now_ms: u64) -> Vec<Action> {
     match stage {
         .Mic | .Asr => {
             if !(e.phase is .Arming | .Recording | .Transcribing) { return [] }

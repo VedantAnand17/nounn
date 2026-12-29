@@ -87,8 +87,8 @@ int vx_keys_test_panic(void) {
 int vx_keys_test_identity(void) {
     struct input_id real = {.bustype = BUS_USB}, ours = MIRROR_ID;
     CHECK(!synthetic(real, "keyboard", "usb-1", "/sys/devices/pci/input"));
-    CHECK(synthetic(real, "Vox keyboard event3", "", ""));
-    CHECK(synthetic(real, "", "vox/keys/event4", ""));
+    CHECK(synthetic(real, "Nounn keyboard event3", "", ""));
+    CHECK(synthetic(real, "", "nounn/keys/event4", ""));
     CHECK(synthetic(real, "", "", "/sys/devices/virtual/input/input55/event10"));
     CHECK(synthetic(real, "ydotoold virtual device", "", ""));
     ours.bustype = BUS_USB;
@@ -253,7 +253,7 @@ static int desktop(const char *dir, bool wrapped, bool source, bool mirror) {
 }
 
 int vx_keys_test_desktop(void) {
-    char dir[] = "/tmp/vox-keys-XXXXXX";
+    char dir[] = "/tmp/nounn-keys-XXXXXX";
     CHECK(mkdtemp(dir));
     pid_t pid = fork(); /* the environment is for this test only */
     CHECK(pid >= 0);

@@ -1,33 +1,33 @@
-namespace vox.fakes
+namespace nounn.fakes
 
-priv fn slot(p: vox.contracts.Permission) -> u64 {
+priv fn slot(p: nounn.contracts.Permission) -> u64 {
     match p { .Microphone => 0, .InputMonitoring => 1, .Accessibility => 2 }
 }
 
 priv struct PermissionsState {
     calls: Calls = Calls {}
-    states: Vec<vox.contracts.PermissionState> = [.Unknown, .Unknown, .Unknown]
-    opened: Vec<vox.contracts.Permission> = []
+    states: Vec<nounn.contracts.PermissionState> = [.Unknown, .Unknown, .Unknown]
+    opened: Vec<nounn.contracts.Permission> = []
 }
 
 pub service PermissionsCtl {
     fn calls() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
-    fn set(p: vox.contracts.Permission, value: vox.contracts.PermissionState)
-    fn opened() -> Vec<vox.contracts.Permission>
+    fn fail_next(err: nounn.contracts.HostError)
+    fn set(p: nounn.contracts.Permission, value: nounn.contracts.PermissionState)
+    fn opened() -> Vec<nounn.contracts.Permission>
 }
 
-pub layer FakePermissions: vox.contracts.Permissions, PermissionsCtl {
+pub layer FakePermissions: nounn.contracts.Permissions, PermissionsCtl {
     let state: Shared<Mutex<PermissionsState>> = Shared.new_mutex(PermissionsState {})
 
-    fn status(p: vox.contracts.Permission) -> vox.contracts.PermissionState {
+    fn status(p: nounn.contracts.Permission) -> nounn.contracts.PermissionState {
         state.with_mutex { mut st =>
             st.calls.names.push("status")
             st.states[slot(p)]
         }
     }
 
-    fn open_settings(p: vox.contracts.Permission) fails { vox.contracts.HostError } {
+    fn open_settings(p: nounn.contracts.Permission) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "open_settings")?
             st.opened.push(p)
@@ -38,15 +38,15 @@ pub layer FakePermissions: vox.contracts.Permissions, PermissionsCtl {
         state.with_mutex { mut st => st.calls.names.clone() }
     }
 
-    fn fail_next(err: vox.contracts.HostError) {
+    fn fail_next(err: nounn.contracts.HostError) {
         state.with_mutex { mut st => st.calls.error = .Some(err) }
     }
 
-    fn set(p: vox.contracts.Permission, value: vox.contracts.PermissionState) {
+    fn set(p: nounn.contracts.Permission, value: nounn.contracts.PermissionState) {
         state.with_mutex { mut st => st.states[slot(p)] = value }
     }
 
-    fn opened() -> Vec<vox.contracts.Permission> {
+    fn opened() -> Vec<nounn.contracts.Permission> {
         state.with_mutex { mut st => st.opened.clone() }
     }
 }

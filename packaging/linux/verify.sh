@@ -1,7 +1,7 @@
 #!/bin/sh
 # Usage: verify.sh PACKAGE VERSION
 # Install a .deb, .rpm or .AppImage in a disposable container, check it and remove it again.
-# Does not cover the `vox-ui --headless-render` comparison: its approved image is not in fixtures/ui yet.
+# Does not cover the `nounn-ui --headless-render` comparison: its approved image is not in fixtures/ui yet.
 set -eu
 
 if [ "${1:-}" != --inside ]; then
@@ -45,11 +45,11 @@ case $kind in
     deb)
         quiet apt-get update
         quiet apt-get install -y --no-install-recommends /package/*.deb
-        dpkg -L vox > /tmp/files
+        dpkg -L nounn > /tmp/files
         ;;
     rpm)
         quiet dnf install -y --setopt=install_weak_deps=False diffutils /package/*.rpm
-        rpm -ql vox > /tmp/files
+        rpm -ql nounn > /tmp/files
         ;;
     appimage)
         # The libraries the image expects from the host.
@@ -63,7 +63,7 @@ case $kind in
         ;;
 esac
 
-for name in vox vox-keys vox-asr vox-whisper vox-qwen-asr vox-ui; do
+for name in nounn nounn-keys nounn-asr nounn-whisper nounn-qwen-asr nounn-ui; do
     check "$name is root:root 755" meta "/usr/bin/$name" 755
     if ldd "$prefix/usr/bin/$name" | grep 'not found'; then
         fail "$name libraries resolve"
@@ -72,27 +72,27 @@ for name in vox vox-keys vox-asr vox-whisper vox-qwen-asr vox-ui; do
     fi
 done
 
-run=vox
+run=nounn
 [ "$kind" != appimage ] || run=$prefix/AppRun
 if output=$(env -i PATH=/usr/bin:/bin timeout 10 "$run" --version 2>&1); then status=0; else status=$?; fi
 case " $output " in
-    *" $version "*) check "vox --version prints $version and exits 0" [ "$status" -eq 0 ] ;;
-    *) fail "vox --version prints $version (exit $status, got: $output)" ;;
+    *" $version "*) check "nounn --version prints $version and exits 0" [ "$status" -eq 0 ] ;;
+    *) fail "nounn --version prints $version (exit $status, got: $output)" ;;
 esac
 
-check "Silero model matches its pin" pinned /usr/share/vox/silero_vad.onnx
-check "models.json matches the source" same core/models/models.json /usr/share/vox/models.json
-check "the window font matches the source" same ui/fonts/FamiljenGrotesk-Regular.ttf /usr/share/vox/fonts/FamiljenGrotesk-Regular.ttf
+check "Silero model matches its pin" pinned /usr/share/nounn/silero_vad.onnx
+check "models.json matches the source" same core/models/models.json /usr/share/nounn/models.json
+check "the window font matches the source" same ui/fonts/FamiljenGrotesk-Regular.ttf /usr/share/nounn/fonts/FamiljenGrotesk-Regular.ttf
 check "archive-policy.json matches the source" \
-    same core/models/archive-policy.json /usr/share/vox/archive-policy.json
-for name in 70-vox-evdev.rules 71-vox-uinput.rules; do
-    check "$name matches the source" same "packaging/linux/$name" "/usr/share/vox/$name"
+    same core/models/archive-policy.json /usr/share/nounn/archive-policy.json
+for name in 70-nounn-evdev.rules 71-nounn-uinput.rules; do
+    check "$name matches the source" same "packaging/linux/$name" "/usr/share/nounn/$name"
 done
-for name in silero_vad.onnx models.json archive-policy.json 70-vox-evdev.rules 71-vox-uinput.rules; do
-    check "$name is root:root 644" meta "/usr/share/vox/$name" 644
+for name in silero_vad.onnx models.json archive-policy.json 70-nounn-evdev.rules 71-nounn-uinput.rules; do
+    check "$name is root:root 644" meta "/usr/share/nounn/$name" 644
 done
 
-licenses=/usr/share/licenses/vox
+licenses=/usr/share/licenses/nounn
 check "LICENSE matches the source" same LICENSE "$licenses/LICENSE"
 check "THIRD_PARTY.md matches the source" same THIRD_PARTY.md "$licenses/THIRD_PARTY.md"
 check "component licenses match the source" \
@@ -103,21 +103,21 @@ for name in blood/LICENSE blood/THIRD-PARTY-NOTICES.md blood/UNICODE-LICENSE.txt
 done
 
 if [ "$kind" = appimage ]; then
-    check "vox-asr fallback path reaches the Silero model" \
-        cmp "$prefix/usr/share/vox/fixtures/silero_vad.onnx" "$prefix/usr/share/vox/silero_vad.onnx"
+    check "nounn-asr fallback path reaches the Silero model" \
+        cmp "$prefix/usr/share/nounn/fixtures/silero_vad.onnx" "$prefix/usr/share/nounn/silero_vad.onnx"
     check "runtime license is bundled" [ -s "$prefix$licenses/appimage-runtime/LICENSE" ]
 else
     active=$(find /etc/udev /usr/lib/udev/rules.d /etc/xdg/autostart /etc/systemd /usr/lib/systemd \
-        -name '*vox*' ! -path /usr/lib/systemd/user/vox.service 2> /dev/null || true)
+        -name '*nounn*' ! -path /usr/lib/systemd/user/nounn.service 2> /dev/null || true)
     check "udev rule, autostart and service are off ($active)" [ -z "$active" ]
 
     case $kind in
-        deb) quiet apt-get purge -y vox ;;
-        rpm) quiet dnf remove -y vox ;;
+        deb) quiet apt-get purge -y nounn ;;
+        rpm) quiet dnf remove -y nounn ;;
     esac
     left=$(while IFS= read -r path; do
         case $path in
-            *vox*) gone "$path" || echo "$path" ;;
+            *nounn*) gone "$path" || echo "$path" ;;
         esac
     done < /tmp/files)
     check "uninstall leaves nothing ($left)" [ -z "$left" ]

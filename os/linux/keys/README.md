@@ -2,18 +2,18 @@
 
 On Wayland a bare modifier such as Right Alt uses exclusive keyboard forwarding.
 X11 grabs that one key itself and needs none of this.
-While armed, the key belongs to Vox even when idle, including taps and combinations such as AltGr.
+While armed, the key belongs to Nounn even when idle, including taps and combinations such as AltGr.
 Choose F8 for desktop shortcuts without keyboard forwarding.
 
 **Hold both Shift keys and press Escape to release every keyboard.**
 After that nothing is armed until you ask: use Advanced, Permissions, Input monitoring, Open settings.
 A lock, a suspend or a keyboard change also releases everything, but the shortcut then comes back by itself.
-The tray and `vox --toggle` remain available when the shortcut is off.
+The tray and `nounn --toggle` remain available when the shortcut is off.
 
 ## Requirements
 
 Use a local, unlocked logind session on seat0 with readable evdev keyboards, writable /dev/uinput and a kernel with pidfds.
-Install vox-keys beside vox.
+Install nounn-keys beside nounn.
 The package grants no privileges and changes no keymaps.
 Keyboard access exposes sensitive input and uinput allows arbitrary injection.
 Do not enable these permissions system-wide.

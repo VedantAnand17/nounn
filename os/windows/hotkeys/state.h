@@ -2,10 +2,10 @@
 /* Hold-to-talk state for one key. No Windows headers, so every transition can
  * be tested on any host. All functions except vx_state_was_altgr belong to the
  * hook thread. */
-#include "../../hotkey_queue.h"
+#include "hotkey_queue.h"
 #include <stdint.h>
 
-/* Injected keys carrying this dwExtraInfo are Vox's own and are ignored.
+/* Injected keys carrying this dwExtraInfo are Nounn's own and are ignored.
  * "VOXP", kept to 32 bits so it fits every ULONG_PTR. */
 #define VX_INJECT_TAG UINT32_C(0x564f5850)
 

@@ -1,9 +1,9 @@
 /// What the user sees of a session, and how long the loop may rest.
-namespace vox.session
+namespace nounn.session
 
 fn Session.show(mut s: Session, now: u64) needs { Effects } {
     if now >= s.error_end { s.error_end = 0 }
-    let look: (vox.contracts.Face, vox.contracts.TrayFace) = match s.phase() {
+    let look: (nounn.contracts.Face, nounn.contracts.TrayFace) = match s.phase() {
         .Arming | .Recording => (.Listening, .Listening)
         .Transcribing | .PostProcessing | .Injecting => (.Working, .Working)
         .Idle => if s.error_end != 0 { (.Error, .Error) } else { (.Hidden, .Idle) }
@@ -12,14 +12,14 @@ fn Session.show(mut s: Session, now: u64) needs { Effects } {
     if s.tray != .Some(tray) {
         s.tray = .Some(tray)
         // A desktop without a tray still has the pill.
-        vox.contracts.Tray.show(tray) ?? ()
+        nounn.contracts.Tray.show(tray) ?? ()
     }
     if s.id() == 0 { return }
     let level: f32 = match s.phase() {
         .Recording => std.f32.max(s.capture.level, LIVE)
         .Idle | .Arming | .Transcribing | .PostProcessing | .Injecting => 0.0
     }
-    let pill = vox.contracts.Pill { session_id: s.id(), face, level }
+    let pill = nounn.contracts.Pill { session_id: s.id(), face, level }
     if s.shown != .Some(pill) {
         s.shown = .Some(pill)
         s.pill = .Some(pill)

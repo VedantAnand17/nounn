@@ -3,9 +3,12 @@
 | File | Purpose |
 |---|---|
 | `state.h` | Key table, press state and recovery budget. No Apple headers. |
+| `hotkey_queue.h` | Queue between the tap and the app. A test keeps it equal to the copy for Windows. |
 | `state_test.c` | Every transition, on any host |
 | `hotkeys.c` | Event tap thread and Apple calls |
 | `test.c` | The native callback, without posting events |
+| `hotkeys.blood` | The binding: chord names, waiting for the permission, and cancels |
+| `hotkeys_tests.blood` | The binding's rules against a fake tap, on any host |
 
 Run the state test with `cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined state_test.c -o state_test && ./state_test`.
 On a Mac, build the adapter with `clang -std=c11 -Wall -Wextra -Werror -c hotkeys.c`.

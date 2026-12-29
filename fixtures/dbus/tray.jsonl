@@ -1,1 +1,1 @@
-{"path":"/StatusNotifierWatcher","interface":"org.kde.StatusNotifierWatcher","member":"StatusNotifierItemRegistered","signature":"s","body":["org.example.Vox/StatusNotifierItem"]}
+{"path":"/StatusNotifierWatcher","interface":"org.kde.StatusNotifierWatcher","member":"StatusNotifierItemRegistered","signature":"s","body":["org.example.Nounn/StatusNotifierItem"]}

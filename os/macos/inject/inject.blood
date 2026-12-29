@@ -1,0 +1,117 @@
+/// Text delivery on macOS: the pasteboard and Cmd+V, then the old pasteboard comes back.
+/// Without the Accessibility permission, or while a password field has the keyboard, the text only
+/// goes on the pasteboard.
+namespace nounn.macos.inject
+
+/// How long the app gets to read a paste. A guess: no real app has been measured yet.
+const RESTORE_NS: u64 = 500_000_000
+
+/// `Failed` codes. History still has the text in both cases.
+pub const E_BUSY: i32 = -5
+pub const E_CLIPBOARD: i32 = -20
+
+extern service VxMacBoard {
+    fn open(scratch: bool) -> u64 = "vx_mac_board_open"
+    fn save(board: u64) -> bool = "vx_mac_board_save"
+    fn write(board: u64, text: [u8], transient: bool) -> i64 = "vx_mac_board_write"
+    fn generation(board: u64) -> i64 = "vx_mac_board_generation"
+    fn restore(board: u64, generation: i64) -> i32 = "vx_mac_board_restore"
+    fn close(board: u64) = "vx_mac_board_close"
+    fn test_read(board: u64, mut out: [u8]) -> i64 = "vx_mac_board_test_read"
+    fn secure_input() -> bool = "vx_mac_secure_input"
+    fn may_post() -> bool = "vx_mac_may_post"
+    fn press_paste() -> bool = "vx_mac_press_paste"
+}
+
+/// The pasteboard and the keyboard, as far as delivery needs them.
+pub service Pasteboard {
+    /// Remembers what is there. False if nothing may come back, such as a copied password.
+    fn save() -> bool
+    /// Returns the generation that is now ours. Clipboard managers skip a `transient` text.
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError }
+    /// Puts back what `save` remembered, unless someone has written since `generation`.
+    fn restore(generation: i64)
+    /// Why a paste cannot reach the app in front: no permission, or a password field.
+    fn sealed() -> bool
+    /// False if no key went out.
+    fn press_paste() -> bool
+}
+
+priv fn open_board(scratch: bool) -> Mutex<u64> needs { VxMacBoard } { Mutex.new(VxMacBoard.open(scratch)) }
+
+priv fn close_board(move state: Mutex<u64>) needs { VxMacBoard } { VxMacBoard.close(Mutex.into_inner(move state)) }
+
+/// `scratch` is a private pasteboard for tests. `sealed` and `press_paste` are always the real ones.
+pub layer SystemPasteboard(scratch: bool): Pasteboard needs { VxMacBoard } {
+    let board: Mutex<u64> = open_board(scratch)
+    defer close_board(move board)
+
+    fn save() -> bool { board.with { mut b => VxMacBoard.save(b) } }
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
+        let generation = board.with { mut b => VxMacBoard.write(b, text, transient) }
+        if generation < 0 { fail .Failed { code: E_CLIPBOARD } }
+        generation
+    }
+    fn restore(generation: i64) { let _ = board.with { mut b => VxMacBoard.restore(b, generation) } }
+    fn sealed() -> bool { !VxMacBoard.may_post() || VxMacBoard.secure_input() }
+    fn press_paste() -> bool { VxMacBoard.press_paste() }
+}
+
+enum Step { Idle, Queued { session_id: u64, text: str }, Settling { generation: i64, until: u64 } }
+
+pub service PasteStatus {
+    fn settling() -> bool
+}
+
+/// Provide it on the main thread and call it from there: AppKit asks for that.
+pub layer PasteInjector: nounn.contracts.Injector, PasteStatus needs { Pasteboard, std.sys.Clock } {
+    let state: Mutex<Step> = Mutex.new(Step.Idle)
+
+    fn settling() -> bool { state.with { mut st => st is .Settling } }
+
+    /// Only queues. The first `poll` pastes.
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
+        state.with { mut st =>
+            if !(st is .Idle) { fail nounn.contracts.HostError.Failed { code: E_BUSY } }
+            st = .Queued { session_id, text: text.clone() }
+        }
+    }
+
+    /// Reports the paste at once. Later calls bring the old pasteboard back.
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
+        state.with { mut st =>
+            match std.mem.replace(mut st, .Idle) {
+                .Idle => .None
+                .Queued { text, .. } => {
+                    if Pasteboard.sealed() {
+                        let _ = Pasteboard.write(text, false)?
+                        return .Some(.ClipboardOnly)
+                    }
+                    let saved = Pasteboard.save()
+                    let generation = Pasteboard.write(text, saved)?
+                    if !Pasteboard.press_paste() {
+                        // It stays, so it is no longer transient.
+                        let _ = Pasteboard.write(text, false)?
+                        return .Some(.ClipboardOnly)
+                    }
+                    if saved { st = .Settling { generation, until: std.sys.Clock.now() + RESTORE_NS } }
+                    .Some(.Pasted)
+                }
+                .Settling { generation, until } => {
+                    if std.sys.Clock.now() < until {
+                        st = .Settling { generation, until }
+                    } else { Pasteboard.restore(generation) }
+                    .None
+                }
+            }
+        }
+    }
+
+    fn cancel(session_id: u64) -> bool {
+        state.with { mut st =>
+            let queued = if st is .Queued { session_id: id, .. } { id == session_id } else { false }
+            if queued { st = .Idle }
+            queued
+        }
+    }
+}

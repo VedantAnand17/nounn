@@ -1,5 +1,5 @@
 /// The optional polish step. Whatever goes wrong here, the raw transcript is delivered.
-namespace vox.session
+namespace nounn.session
 
 /// Name of the API key in `Secrets`.
 pub const POLISH_KEY: str = "polish"
@@ -19,7 +19,7 @@ fn PolishFailure.message(f: PolishFailure) -> str {
 }
 
 /// Each kind of failure is reported once, until a polish succeeds or the settings change.
-fn Session.tell_polish(mut s: Session, why: PolishFailure) needs { vox.contracts.Notify } {
+fn Session.tell_polish(mut s: Session, why: PolishFailure) needs { nounn.contracts.Notify } {
     if s.polish_told.contains(why) { return }
     s.polish_told.push(why)
     alert(why.message())
@@ -27,9 +27,9 @@ fn Session.tell_polish(mut s: Session, why: PolishFailure) needs { vox.contracts
 
 /// Returns why polish could not start.
 fn Session.start_polish(mut s: Session, session_id: u64, text: str, now: u64) -> Option<PolishFailure> needs { Effects } {
-    let token = (vox.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
-    if token == "" && !vox.polish.local_endpoint(s.settings.polish_endpoint) { return .Some(.NoKey) }
-    let polish = vox.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
+    let token = (nounn.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
+    if token == "" && !nounn.polish.local_endpoint(s.settings.polish_endpoint) { return .Some(.NoKey) }
+    let polish = nounn.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
     if !s.client.start(session_id, polish, token, text) { return .Some(.Refused) }
     s.polish_end = now + POLISH_MS
     .None

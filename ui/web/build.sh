@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the demo into ui/web/dist, or into $1. VOX_DB picks the Blood store, as in tools/gate.
+# Builds the demo into ui/web/dist, or into $1. NOUNN_DB picks the Blood store, as in tools/gate.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/dist}
@@ -20,7 +20,7 @@ pinned() {
 web=$(pinned ui.web)
 ui=$(pinned ui)
 
-blood ${VOX_DB:+--db "$VOX_DB"} build vox.ui.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/surface.wasm"
+blood ${NOUNN_DB:+--db "$NOUNN_DB"} build nounn.ui.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/surface.wasm"
 for file in abi editor host render trap window; do install -m 644 "$web/js/$file.js" "$out/"; done
 install -m 644 "$ui/linux/shaders.wgsl.inc" "$out/ui.wgsl"
 install -m 644 "$here/index.html" "$out/"

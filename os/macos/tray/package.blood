@@ -1,0 +1,15 @@
+Package {
+    name: "nounn.macos.tray"
+    caps: []
+    deps: [
+        Dep { name: "nounn.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        macos: Link {
+            c_sources: ["tray.m"]
+            c_flags: ["-std=gnu11", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "UserNotifications"]
+        }
+    }
+}

@@ -1,9 +1,9 @@
 /// Every test talks to a private socket in this process. None opens the session bus.
-namespace vox.linux.portal
+namespace nounn.linux.portal
 
-const APP: str = "org.example.Vox"
+const APP: str = "org.example.Nounn"
 const SESSION: str = "/org/freedesktop/portal/desktop/session/test"
-const HANDSHAKE: str = "Hello Register:org.example.Vox CreateSession ListShortcuts BindShortcuts:LOGO+v"
+const HANDSHAKE: str = "Hello Register:org.example.Nounn CreateSession ListShortcuts BindShortcuts:LOGO+v"
 
 @derive(std.Json)
 struct Signal { path: str, interface: str, member: str, signature: str }
@@ -37,8 +37,8 @@ fn Peer.signal(p: Peer, member: str) needs { VxPortal } {
 
 /// Runs both ends until neither has more to say. Like the main loop, it polls only when the wake
 /// descriptor is ready, and that must fall silent in the end.
-fn settle(peer: Peer, portal: Portal) -> Vec<vox.contracts.HotkeyEdge> needs { VxPortal } {
-    let edges: Vec<vox.contracts.HotkeyEdge> = []
+fn settle(peer: Peer, portal: Portal) -> Vec<nounn.contracts.HotkeyEdge> needs { VxPortal } {
+    let edges: Vec<nounn.contracts.HotkeyEdge> = []
     for _ in 0..40 {
         VxPortal.test_pump(peer.handle)
         if !VxPortal.test_ready(VxPortal.fd(portal.handle)) { continue }
@@ -51,7 +51,7 @@ fn settle(peer: Peer, portal: Portal) -> Vec<vox.contracts.HotkeyEdge> needs { V
     edges
 }
 
-fn ready(peer: Peer) -> Portal needs { VxPortal } fails { vox.contracts.HostError } {
+fn ready(peer: Peer) -> Portal needs { VxPortal } fails { nounn.contracts.HostError } {
     let portal = Portal.open(peer.address, APP, "LOGO+v")?
     assert portal.status() is .Connecting
     assert settle(peer, portal).is_empty()
@@ -60,12 +60,12 @@ fn ready(peer: Peer) -> Portal needs { VxPortal } fails { vox.contracts.HostErro
     portal
 }
 
-fn settle_service(peer: Peer) -> Vec<vox.contracts.HotkeyEdge> needs { VxPortal, vox.contracts.Hotkeys } {
-    let edges: Vec<vox.contracts.HotkeyEdge> = []
+fn settle_service(peer: Peer) -> Vec<nounn.contracts.HotkeyEdge> needs { VxPortal, nounn.contracts.Hotkeys } {
+    let edges: Vec<nounn.contracts.HotkeyEdge> = []
     for _ in 0..40 {
         VxPortal.test_pump(peer.handle)
         while true {
-            let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+            let .Some(edge) = nounn.contracts.Hotkeys.poll() else { break }
             edges.push(edge)
         }
     }
@@ -81,13 +81,13 @@ test "recorded signals yield Down, Up" {
         assert n > 0
         provide { PortalHotkeys(peer.address, APP) } {
             assert PortalStatus.status() is .Unbound
-            assert vox.contracts.Hotkeys.wake_fd() is .None
-            vox.contracts.Hotkeys.bind("super+v")?
-            assert vox.contracts.Hotkeys.wake_fd() is .Some(_)
+            assert nounn.contracts.Hotkeys.wake_fd() is .None
+            nounn.contracts.Hotkeys.bind("super+v")?
+            assert nounn.contracts.Hotkeys.wake_fd() is .Some(_)
             assert settle_service(peer).is_empty()
             assert PortalStatus.status() is .Ready
             assert PortalStatus.trigger() == "Press <Super>v"
-            let edges: Vec<vox.contracts.HotkeyEdge> = []
+            let edges: Vec<nounn.contracts.HotkeyEdge> = []
             for line in text(buf, n).lines() {
                 if line.is_empty() { continue }
                 let s = std.json.decode<Signal>(line)?
@@ -141,7 +141,7 @@ test "a portal restart while held yields Up and registers again on the same conn
         VxPortal.test_hurry(portal.handle)
         assert settle(peer, portal).is_empty()
         assert portal.status() is .Ready
-        assert peer.log() == "Register:org.example.Vox CreateSession ListShortcuts BindShortcuts:LOGO+v"
+        assert peer.log() == "Register:org.example.Nounn CreateSession ListShortcuts BindShortcuts:LOGO+v"
     }
 }
 
@@ -220,9 +220,9 @@ test "a desktop without the portal reports Unavailable" {
         defer Portal.close(move portal)
         assert settle(peer, portal).is_empty()
         assert portal.status() is .Unavailable
-        assert peer.log() == "Hello Register:org.example.Vox CreateSession"
-        assert try { Portal.close(Portal.open("unix:path=/nonexistent/vox", APP, "F8")?); false } catch {
-            vox.contracts.HostError.Unsupported => true, _ => ?
+        assert peer.log() == "Hello Register:org.example.Nounn CreateSession"
+        assert try { Portal.close(Portal.open("unix:path=/nonexistent/nounn", APP, "F8")?); false } catch {
+            nounn.contracts.HostError.Unsupported => true, _ => ?
         }
     }
 }
@@ -232,18 +232,18 @@ test "rebinding while held releases first and a bad chord keeps the old binding"
         let peer = Peer.open()
         defer Peer.close(move peer)
         provide { PortalHotkeys(peer.address, APP) } {
-            vox.contracts.Hotkeys.bind("super+v")?
+            nounn.contracts.Hotkeys.bind("super+v")?
             assert settle_service(peer).is_empty()
             peer.signal("Activated")
             assert settle_service(peer) == [.Down]
-            assert try { vox.contracts.Hotkeys.bind("Alt_R")?; false } catch {
-                vox.contracts.HostError.Unsupported => true, _ => ?
+            assert try { nounn.contracts.Hotkeys.bind("Alt_R")?; false } catch {
+                nounn.contracts.HostError.Unsupported => true, _ => ?
             }
             assert settle_service(peer).is_empty()
             assert PortalStatus.status() is .Ready
             let _ = peer.log()
             VxPortal.test_drop(peer.handle)
-            vox.contracts.Hotkeys.bind("F9")?
+            nounn.contracts.Hotkeys.bind("F9")?
             assert settle_service(peer) == [.Up]
             assert PortalStatus.status() is .Ready
             assert peer.log().ends_with("BindShortcuts:F9")

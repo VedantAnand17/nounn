@@ -1,6 +1,6 @@
 # Blood 0.0.25 cheat sheet
 
-For anyone, human or model, writing Blood for `vox`.
+For anyone, human or model, writing Blood for `nounn`.
 Every Blood block marked **ran** passed `blood test`; **checked** passed `blood check`.
 Both used the 0.0.25 release.
 
@@ -61,7 +61,7 @@ Every "wrong" entry was compiled here and refused.
 | `impl P { fn get(self) }` | `fn P.get(p: P) -> u64 { p.n }` | `impl is only for traits` |
 | `-> Result<T, E>` | `-> T needs { S } fails { E }` | (allowed, but not our style) |
 | `return Err(e)` | `fail .Variant` | |
-| `catch { .Denied => v }` | `catch { vox.contracts.HostError.PermissionDenied => v, _ => ? }` | `unsupported_pattern` |
+| `catch { .Denied => v }` | `catch { nounn.contracts.HostError.PermissionDenied => v, _ => ? }` | `unsupported_pattern` |
 | `async fn`, `.await` | `scope { let t = fork { work() } }` | `unsupported item` |
 | `/* note */` | `// note` | `no block comments` |
 | Dropping a handle | `defer Type.close(move h)` | `linear_not_consumed` |
@@ -92,10 +92,10 @@ Workspace {
 
 ```blood
 Package {
-    name: "vox.engine"
+    name: "nounn.engine"
     caps: []
-    deps: [Dep { name: "vox.contracts" }]
-    test_deps: [Dep { name: "vox.fakes" }]
+    deps: [Dep { name: "nounn.contracts" }]
+    test_deps: [Dep { name: "nounn.fakes" }]
 }
 ```
 
@@ -103,9 +103,9 @@ Package {
 
 ```blood
 Package {
-    name: "vox.mic"
+    name: "nounn.mic"
     caps: []
-    deps: [Dep { name: "vox.contracts" }]
+    deps: [Dep { name: "nounn.contracts" }]
     ffi: Ffi {
         symbols: ["vx_*"]
         common: Link {
@@ -168,36 +168,36 @@ Copy this shape for every fake.
 
 ```blood
 /// Records injected text. Steer it through `InjectorCtl`.
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct InjectorState {
     pending: Option<str>
     session_id: u64
     sent: Vec<str>
-    next_error: Option<vox.contracts.HostError>
+    next_error: Option<nounn.contracts.HostError>
 }
 
 pub service InjectorCtl {
     fn sent() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
+    fn fail_next(err: nounn.contracts.HostError)
 }
 
-pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
+pub layer FakeInjector: nounn.contracts.Injector, InjectorCtl {
     let state: Shared<Mutex<InjectorState>> = Shared.new_mutex(InjectorState { pending: .None, session_id: 0, sent: [], next_error: .None })
 
-    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
-            if st.pending is .Some(_) { fail vox.contracts.HostError.Failed { code: -5 } }
+            if st.pending is .Some(_) { fail nounn.contracts.HostError.Failed { code: -5 } }
             if st.next_error.take() is .Some(err) { fail err }
             st.session_id = session_id
             st.pending = .Some(text.clone())
         }
     }
-    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             if st.pending.take() is .Some(text) {
                 st.sent.push(text)
-                Option.Some(vox.contracts.Delivery.Typed)
+                Option.Some(nounn.contracts.Delivery.Typed)
             } else { Option.None }
         }
     }
@@ -208,25 +208,25 @@ pub layer FakeInjector: vox.contracts.Injector, InjectorCtl {
     }
 
     fn sent() -> Vec<str> { state.with_mutex { mut st => st.sent.clone() } }
-    fn fail_next(err: vox.contracts.HostError) { state.with_mutex { mut st => st.next_error = .Some(err) } }
+    fn fail_next(err: nounn.contracts.HostError) { state.with_mutex { mut st => st.next_error = .Some(err) } }
 }
 ```
 
 ```blood
 test "injection commits on poll and supports cancellation before dispatch" {
-    provide { vox.fakes.FakeInjector } {
-        vox.fakes.InjectorCtl.fail_next(.PermissionDenied)
-        assert try { vox.contracts.Injector.start(1, "lost")?; false } catch {
-            vox.contracts.HostError.PermissionDenied => true, _ => ?
+    provide { nounn.fakes.FakeInjector } {
+        nounn.fakes.InjectorCtl.fail_next(.PermissionDenied)
+        assert try { nounn.contracts.Injector.start(1, "lost")?; false } catch {
+            nounn.contracts.HostError.PermissionDenied => true, _ => ?
         }
-        vox.contracts.Injector.start(2, "cancelled")?
-        assert !vox.contracts.Injector.cancel(1)
-        assert vox.contracts.Injector.cancel(2)
-        assert vox.contracts.Injector.poll()? is .None
-        vox.contracts.Injector.start(3, "kept")?
-        assert vox.contracts.Injector.poll()? is .Some(.Typed)
-        assert !vox.contracts.Injector.cancel(3)
-        assert vox.fakes.InjectorCtl.sent() == ["kept"]
+        nounn.contracts.Injector.start(2, "cancelled")?
+        assert !nounn.contracts.Injector.cancel(1)
+        assert nounn.contracts.Injector.cancel(2)
+        assert nounn.contracts.Injector.poll()? is .None
+        nounn.contracts.Injector.start(3, "kept")?
+        assert nounn.contracts.Injector.poll()? is .Some(.Typed)
+        assert !nounn.contracts.Injector.cancel(3)
+        assert nounn.fakes.InjectorCtl.sent() == ["kept"]
     }
 }
 ```
@@ -281,7 +281,7 @@ Keep newer copies even if their text is identical.
 
 A `str` can be passed where `[u8]` is expected.
 A dynamic `CStr` needs `provide { std.mem.Arena }`.
-`vox` avoids it by passing pointer plus length.
+`nounn` avoids it by passing pointer plus length.
 
 **Extern service plus a linear handle** - ran, also under ASan
 
@@ -299,14 +299,14 @@ extern service VxMic {
 /// Owned native microphone. `linear`: forgetting to close it is a compile error.
 pub linear struct NativeMic { priv handle: u64 }
 
-pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { vox.contracts.HostError } {
+pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { nounn.contracts.HostError } {
     let handle: u64 = 0
     let rc = VxMic.open(device, mut handle)
     if rc != 0 { fail host_error(rc) }
     NativeMic { handle }
 }
 
-pub fn NativeMic.read(m: NativeMic, mut out: [f32]) -> u64 needs { VxMic } fails { vox.contracts.HostError } {
+pub fn NativeMic.read(m: NativeMic, mut out: [f32]) -> u64 needs { VxMic } fails { nounn.contracts.HostError } {
     let n = VxMic.read(m.handle, mut out)
     if n < 0 { fail host_error(n.to_i32()) }
     n.to_u64()
@@ -336,7 +336,7 @@ test "samples come back in order and overflow is counted" {
 }
 ```
 
-**Raw pointers** need `provide { std.Unsafe }` and are banned in `vox` outside a Strong card.
+**Raw pointers** need `provide { std.Unsafe }` and are banned in `nounn` outside a Strong card.
 The one-line form, which Report 1 ran:
 `std.ffi.Ptr.from_raw<u8>(Bridge.addr()).read()`.
 
@@ -356,7 +356,7 @@ The one-line form, which Report 1 ran:
 
 ## UI
 
-Only packages named `vox.ui.*` may depend on `ui`.
+Only packages named `nounn.ui.*` may depend on `ui`.
 The gate enforces it.
 Keys are stable strings.
 `draw` is pure.
@@ -370,7 +370,7 @@ Call reset for a new session or Hidden and push one level per Listening frame.
 
 ```blood
 /// The floating pill. A pure function of `Pill`: no services, no clock.
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 @derive(Copy, Eq, Show) pub enum Face { Hidden, Listening, Working, Error }
 
@@ -444,28 +444,28 @@ test "bars follow the level and hidden draws nothing" {
 **Scoped child messages** - checked
 
 U0 owns this pattern in `ui/main/main.blood`.
-F1 supplies `vox.contracts.Snapshot`, `Tab` and `CommandAction`.
+F1 supplies `nounn.contracts.Snapshot`, `Tab` and `CommandAction`.
 The first two blocks are the shared contract and one compiling U2 stub.
 Repeat the Settings pattern for Models, History, Dictionary and Permissions.
 The shell dispatches messages to the paired handler and assigns command IDs to returned actions.
 
 ```blood
-namespace vox.ui.main
+namespace nounn.ui.main
 
 pub struct UiState {
-    pub snapshot: vox.contracts.Snapshot
-    pub tab: vox.contracts.Tab
+    pub snapshot: nounn.contracts.Snapshot
+    pub tab: nounn.contracts.Tab
     pub drafts: Vec<str> = []
     pub error: str = ""
 }
 
 pub enum TabMsg {
     Edit { field: u64, text: str }
-    Submit { action: vox.contracts.CommandAction }
+    Submit { action: nounn.contracts.CommandAction }
 }
 
 pub enum UiMsg {
-    Select { tab: vox.contracts.Tab }
+    Select { tab: nounn.contracts.Tab }
     Settings { msg: TabMsg }
     Models { msg: TabMsg }
     History { msg: TabMsg }
@@ -481,13 +481,13 @@ pub fn draw_settings_scope(s: UiState, mut v: ui.View<UiMsg>) {
 ```
 
 ```blood
-namespace vox.ui.main
+namespace nounn.ui.main
 
 pub fn draw_settings(s: UiState, mut v: ui.View<TabMsg>) {
     v.label(s.error)
 }
 
-pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     match move msg {
         .Edit { field, text } => {
             if field < s.drafts.len() { s.drafts[field] = text }
@@ -498,7 +498,7 @@ pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.Com
 }
 ```
 
-**The `vox-ui` process**
+**The `nounn-ui` process**
 
 U0 builds the real shell and owns all framing and command routing.
 Use `ui.app.Runner` with explicit quit, a 25 ms timer and nonblocking stdin/stdout queues.
@@ -517,7 +517,7 @@ See U0 for the screenshot and lifecycle contract.
 
 ```blood
 pub fn open_hud() -> ui.Window needs { ui.WindowHost, ui.WaylandHost } {
-    ui.Window.open_layer(220.0, 40.0, "vox", .Dark, .OverlayHud { ignores_mouse: true },
+    ui.Window.open_layer(220.0, 40.0, "Nounn", .Dark, .OverlayHud { ignores_mouse: true },
         ui.WaylandOptions { bottom: .Some(48), keyboard: .None })
 }
 ```
@@ -537,8 +537,8 @@ Call `sh.frame()` only while recording: it redraws continuously.
 **Planned U0 screenshot CLI** (needs a GPU or software Vulkan)
 
 ```sh
-blood build --dev vox.ui.app.main -o vox-ui
-./vox-ui --headless-render out.png --frames 2
+blood build --dev nounn.ui.app.main -o nounn-ui
+./nounn-ui --headless-render out.png --frames 2
 ```
 
 ---
@@ -593,7 +593,7 @@ The pipe echo below uses blocking writes only for a tiny isolated test.
 Production uses `std.sys.IoChild.write_some`, retains the unwritten suffix across `WouldBlock` and calls `read_stdout_within` with zero timeout.
 Drain stderr too.
 Use the 15/25 ms tick, 480,000-sample PCM bound and control queue limits in PLAN.md section 2.
-The frame functions below belong to `vox.contracts`.
+The frame functions below belong to `nounn.contracts`.
 
 ```blood
 /// Runs a helper program and reports whether it worked.
@@ -647,7 +647,7 @@ Watch a descriptor: `std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, 
 ## Files and hashing - ran
 
 ```blood
-namespace vox.models
+namespace nounn.models
 
 @derive(Copy, Eq, Show) pub enum StoreError { BadHash, BadSize }
 
@@ -668,7 +668,7 @@ pub fn verify_part(part: str, bytes: u64, sha256: str) needs { std.sys.Fs } fail
 ```
 
 ```blood
-namespace vox.models
+namespace nounn.models
 
 test "verification never publishes a model" {
     provide { std.sys.MemFs } {
@@ -742,7 +742,7 @@ For a real file, provide `std.sys.Host, sql.sqlite.Open("history.db", .{})`.
 @derive(std.Json, Eq, Show)
 pub struct Rule { pub from: str, pub to: str, pub enabled: bool = true }
 
-let r = std.json.decode<Rule>("{\"from\":\"vox\",\"to\":\"Vox\"}")?
+let r = std.json.decode<Rule>("{\"from\":\"nounn\",\"to\":\"Nounn\"}")?
 let text = std.json.encode(r)
 ```
 
@@ -753,7 +753,7 @@ A missing key uses the field default, or fails if there is none.
 
 ## HTTP - ran against the stub
 
-`vox` uses the system `curl`, because Blood's TLS is unaudited.
+`nounn` uses the system `curl`, because Blood's TLS is unaudited.
 This is here for tests and local tools.
 
 ```blood
@@ -801,10 +801,10 @@ Handle it: `std.tasks.sleep(std.time.millis(20)) ?? ()`.
 
 | Trap | What happens | Do this |
 |---|---|---|
-| `$ORIGIN` in `ld_flags` | Refused on Linux, also when written `$$ORIGIN` | Link static, or use a fixed `-Wl,-rpath,/usr/lib/vox` |
+| `$ORIGIN` in `ld_flags` | Refused on Linux, also when written `$$ORIGIN` | Link static, or use a fixed `-Wl,-rpath,/usr/lib/nounn` |
 | Headers in a custom prefix | `outside package root` for fetched packages, even with `-isystem` | Install under `/usr/local/include` |
 | `?` in a layer | A service declaration alone does not propagate failures | Repeat `fails { ... }` on each fallible layer operation |
-| Parallel Blood commands in one store | One cancels another with "source was superseded" | Give each worktree its own `blood --db DIR` and set `VOX_DB=DIR` for the gate |
+| Parallel Blood commands in one store | One cancels another with "source was superseded" | Give each worktree its own `blood --db DIR` and set `NOUNN_DB=DIR` for the gate |
 | `blood check` as a boundary | Undeclared workspace packages still pass | `tools/boundaries.py` |
 | `caps: []` as a sandbox | A function with `needs { std.sys.Fs }` still passes | In review, question every `needs` naming a `std.sys` service |
 | Your `caps` and a dependency's | `blood pkg lock` refuses `audio` (needs `.Fs`) in a package with `caps: []` | Your own `caps` must cover every `Dep` cap |

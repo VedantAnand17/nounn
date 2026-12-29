@@ -1,16 +1,16 @@
 /// The worker owns the blocking side of both pipes. Only encoded events go to stdout.
-namespace vox.whisper
+namespace nounn.whisper
 
-fn send(e: vox.contracts.AsrEvent) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn send(e: nounn.contracts.AsrEvent) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let out = std.bytes.Bytes.new()
-    vox.contracts.put_asr_event(mut out, e)?
+    nounn.contracts.put_asr_event(mut out, e)?
     std.sys.Stdio.write_out(out.view_of())?
 }
 
-fn receive(mut buf: Vec<u8>) -> Option<vox.contracts.AsrCommand> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn receive(mut buf: Vec<u8>) -> Option<nounn.contracts.AsrCommand> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     loop {
-        if vox.contracts.take_frame(mut buf)? is .Some(frame) {
-            return .Some(vox.contracts.read_asr_command(frame)?)
+        if nounn.contracts.take_frame(mut buf)? is .Some(frame) {
+            return .Some(nounn.contracts.read_asr_command(frame)?)
         }
         let chunk = std.bytes.Bytes.new()
         if std.sys.Stdio.read_in(mut chunk)? == 0 {
@@ -21,13 +21,13 @@ fn receive(mut buf: Vec<u8>) -> Option<vox.contracts.AsrCommand> needs { std.sys
     }
 }
 
-fn run_model(w: vox.contracts.Warm, mut buf: Vec<u8>) -> Option<vox.contracts.Warm>
+fn run_model(w: nounn.contracts.Warm, mut buf: Vec<u8>) -> Option<nounn.contracts.Warm>
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, VxWhisper } fails { std.sys.IoError, std.Malformed, NativeError } {
     let r = Recognizer.open(w)?
     defer Recognizer.close(move r)
     let d = Detector.open()?
     defer Detector.close(move d)
-    std.sys.Stdio.eprintln("vox-whisper: ${r.device()?}")
+    std.sys.Stdio.eprintln("nounn-whisper: ${r.device()?}")
     let current = w.session_id
     let u = Utterance.new(read_prompt(w.dir))
     send(.Ready { session_id: current })?
@@ -90,7 +90,7 @@ fn serve() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, VxWhisper } fails { s
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     provide { VxWhisper } {
         if !abi_matches() {
-            std.sys.Stdio.eprintln("vox-whisper: whisper_bridge ABI mismatch")
+            std.sys.Stdio.eprintln("nounn-whisper: whisper_bridge ABI mismatch")
             return 1
         }
         if std.sys.Env.arg(0) == .Some(WARMUP_ARG) {

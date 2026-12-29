@@ -1,5 +1,5 @@
 /// Push-to-talk on X11 through passive key grabs. The app in front never sees the chord.
-namespace vox.linux.x11
+namespace nounn.linux.x11
 
 extern service VxX11 {
     fn keys_open(display: [u8]) -> u64 = "vx_x11_keys_open"
@@ -21,7 +21,7 @@ pub const E_TAKEN: i32 = -21
 pub const E_BUSY: i32 = -5
 pub const E_CLIPBOARD: i32 = -20
 
-priv fn host_error(code: i32) -> vox.contracts.HostError {
+priv fn host_error(code: i32) -> nounn.contracts.HostError {
     match code {
         -2 => .Unsupported
         -3 => .DeviceLost
@@ -109,12 +109,12 @@ priv fn close_keys(move state: Mutex<u64>) needs { VxX11 } { VxX11.keys_close(Mu
 /// Read `wake_fd` again and poll after every `bind`, and poll until `.None` on every wake.
 /// A held key is one `Down`, however often it repeats and whatever the caller does meanwhile.
 /// A lost display releases the key, and `wake_fd` turns `.None`.
-pub layer X11Hotkeys(display: str): vox.contracts.Hotkeys needs { VxX11 } {
+pub layer X11Hotkeys(display: str): nounn.contracts.Hotkeys needs { VxX11 } {
     // Zero until the first `bind`.
     let keys: Mutex<u64> = Mutex.new(0u64)
     defer close_keys(move keys)
 
-    fn bind(chord: str) fails { vox.contracts.HostError } {
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
         let .Some(c) = parse_chord(chord) else { fail .Unsupported }
         let rc = keys.with { mut k =>
             if k == 0 { k = VxX11.keys_open(display) }
@@ -123,7 +123,7 @@ pub layer X11Hotkeys(display: str): vox.contracts.Hotkeys needs { VxX11 } {
         if rc != 0 { fail host_error(rc) }
     }
 
-    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
         match keys.with({ mut k => VxX11.keys_next(k) }) {
             1 => .Some(.Down)
             2 => .Some(.Up)

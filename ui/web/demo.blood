@@ -1,12 +1,12 @@
-/// The demo's state: the real pill and main window, driven by a script in place of `vox`.
-namespace vox.ui.web
+/// The demo's state: the real pill and main window, driven by a script in place of `nounn`.
+namespace nounn.ui.web
 
 /// Lines the note keeps on screen.
 const NOTE_LINES: u64 = 3
 
 pub struct Demo {
-    pub main: vox.ui.main.UiState
-    pub pill: vox.ui.pill.Pill = vox.ui.pill.Pill {}
+    pub main: nounn.ui.main.UiState
+    pub pill: nounn.ui.pill.Pill = nounn.ui.pill.Pill {}
     pub note: Vec<str> = []
     pub session: u64 = 0
     pub step: u64 = 0
@@ -17,14 +17,14 @@ pub struct Demo {
 pub enum Msg {
     Play
     Stop
-    Pill { msg: vox.ui.pill.Msg }
-    Main { msg: vox.ui.main.UiMsg }
+    Pill { msg: nounn.ui.pill.Msg }
+    Main { msg: nounn.ui.main.UiMsg }
 }
 
 pub fn new_demo() -> Demo {
-    let s = Demo { main: vox.ui.main.new_state() }
-    vox.ui.main.take_snapshot(mut s.main, first_snapshot())
-    vox.ui.main.select(mut s.main, .History)
+    let s = Demo { main: nounn.ui.main.new_state() }
+    nounn.ui.main.take_snapshot(mut s.main, first_snapshot())
+    nounn.ui.main.select(mut s.main, .History)
     s
 }
 
@@ -34,12 +34,12 @@ pub fn on(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.session += 1
             s.step = 0
             s.playing = true
-            vox.ui.pill.reset(mut s.pill)
+            nounn.ui.pill.reset(mut s.pill)
         }
         .Stop => stop(mut s)
         .Pill { msg: child } => match child { .Cancel => stop(mut s) }
         .Main { msg: child } => {
-            if vox.ui.main.on(mut s.main, move child) is .Some(action) { answer(mut s, action) }
+            if nounn.ui.main.on(mut s.main, move child) is .Some(action) { answer(mut s, action) }
         }
     }
     cmds
@@ -47,7 +47,7 @@ pub fn on(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn stop(mut s: Demo) {
     s.playing = false
-    vox.ui.pill.reset(mut s.pill)
+    nounn.ui.pill.reset(mut s.pill)
 }
 
 /// Script levels arrive every 40 ms. Animation uses the browser's own frame clock.
@@ -60,17 +60,17 @@ fn Demo.advance(mut s: Demo, now: u64) {
                 finish(mut s)
                 break
             }
-            vox.ui.pill.apply(mut s.pill, f.face, f.level)
+            nounn.ui.pill.apply(mut s.pill, f.face, f.level)
             s.step += 1
         }
     }
-    vox.ui.pill.tick(mut s.pill, now)
-    s.playing = vox.ui.pill.visible(s.pill)
+    nounn.ui.pill.tick(mut s.pill, now)
+    s.playing = nounn.ui.pill.visible(s.pill)
 }
 
 fn finish(mut s: Demo) {
-    vox.ui.pill.apply(mut s.pill, .Hidden, 0.0)
-    vox.ui.pill.leave(mut s.pill, .Done)
+    nounn.ui.pill.apply(mut s.pill, .Hidden, 0.0)
+    nounn.ui.pill.leave(mut s.pill, .Done)
     let text = line(s.session)
     if s.note.len() == NOTE_LINES { let _ = s.note.remove(0) ?? "" }
     s.note.push(text.clone())
@@ -79,13 +79,13 @@ fn finish(mut s: Demo) {
     publish(mut s, move next)
 }
 
-fn publish(mut s: Demo, move next: vox.contracts.Snapshot) {
+fn publish(mut s: Demo, move next: nounn.contracts.Snapshot) {
     next.revision += 1
-    vox.ui.main.take_snapshot(mut s.main, move next)
+    nounn.ui.main.take_snapshot(mut s.main, move next)
 }
 
-/// Plays `vox`: keeps harmless changes in memory and refuses what a web page cannot do.
-fn answer(mut s: Demo, action: vox.contracts.CommandAction) {
+/// Plays `nounn`: keeps harmless changes in memory and refuses what a web page cannot do.
+fn answer(mut s: Demo, action: nounn.contracts.CommandAction) {
     let next = s.main.snapshot.clone()
     match action {
         .SetSettings { settings } => next.settings = settings.clone()
@@ -107,7 +107,7 @@ fn answer(mut s: Demo, action: vox.contracts.CommandAction) {
     publish(mut s, move next)
 }
 
-fn save_rule(mut rules: Vec<vox.contracts.Rule>, rule: vox.contracts.Rule) {
+fn save_rule(mut rules: Vec<nounn.contracts.Rule>, rule: nounn.contracts.Rule) {
     let top: i64 = 0
     for i in 0..rules.len() {
         if rules[i].id == rule.id {

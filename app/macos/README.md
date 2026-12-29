@@ -1,4 +1,4 @@
-# vox on macOS
+# Nounn on macOS
 
 > [!IMPORTANT]
 > **Overwrite any older or text-only overlay.**
@@ -20,59 +20,62 @@ It is a red key that is held down, with a pen that writes your voice.
 2. Find the old overlay: `git grep -n -e "Opening microphone" -e "Release Right Option" -e "Sent to app" -- ':!*.md'`.
 3. Delete its window, its drawing code and its labels.
    Keep working microphone, speech and text delivery code.
-4. Show the shared `vox-ui` pill as described in [Preferred: launch `vox-ui`](#preferred-launch-vox-ui).
-   Draw it natively only if `vox-ui` cannot run, and then match [the exact spec](#fallback-draw-the-same-pill-natively).
+4. Show the shared `nounn-ui` pill as described in [Preferred: launch `nounn-ui`](#preferred-launch-nounn-ui).
+   Draw it natively only if `nounn-ui` cannot run, and then match [the exact spec](#fallback-draw-the-same-pill-natively).
 5. Quit the running app and replace the installed files, or you will keep seeing the old overlay.
 6. Go through the [checklist](#before-you-call-it-done).
 
 ## What exists today
 
+The Blood code is checked on Linux and generates code for `aarch64-apple-darwin` there.
+**The C and Objective-C files have never been compiled, and nothing has been linked or run on a Mac.**
+
 | Part | State |
 | --- | --- |
-| [`ui/app`](../../ui/app) (`vox-ui`) | Runs on Linux. Not yet linked or run on a Mac. |
-| [`os/macos/hotkeys`](../../os/macos/hotkeys) | The adapter is written and its state tests pass on Linux. It has no Blood binding yet. |
-| `app/macos` | No program on `main` yet |
-| `os/macos/inject`, `os/macos/tray`, `os/macos/permissions` | Empty on `main`, drafted on `wip/wave4` |
+| [`app/macos`](.) | The `nounn` program: wiring, first key and file locations |
+| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux and macOS share. Its tests pass on Linux. |
+| [`os/macos/hotkeys`](../../os/macos/hotkeys) | Active event tap for one key. State and binding tests pass on Linux. |
+| [`os/macos/inject`](../../os/macos/inject) | Pasteboard, Cmd+V, then the old pasteboard comes back. Its rules are tested on Linux against a fake pasteboard. |
+| [`os/macos/tray`](../../os/macos/tray) | Menu bar icon, notifications and the wait of the main loop. Only its number mapping is tested on Linux. |
+| [`os/macos/permissions`](../../os/macos/permissions) | Microphone, Input Monitoring and Accessibility. Only its number mapping is tested on Linux. |
+| [`ui/app`](../../ui/app) (`nounn-ui`) | Runs on Linux. Not yet linked or run on a Mac. |
+| App bundle, signing and notarization | Missing. See card A2 in [`TASK_CARDS.md`](../../TASK_CARDS.md). |
 
-Cards M1 to M4 and A2 in [`TASK_CARDS.md`](../../TASK_CARDS.md) cover the missing parts.
+On a Mac, start here:
 
-### The `wip/wave4` branch
+```sh
+blood pkg fetch
+python3 tools/fetch-native
+python3 tools/boundaries.py
+blood check
+blood test os/macos app/macos app/shell
+blood build nounn.app.macos.main --release -o dist/macos-arm64/nounn
+```
 
-`wip/wave4` (commit `9239697`) holds an unfinished macOS app.
-As of December 29, 2026 it is a local branch that has not been pushed, so you may not have it.
-
-> [!WARNING]
-> **Do not merge `wip/wave4`.**
-> It brings back the old pill and the old default keys.
-> Copy single files from it instead.
-
-| On `wip/wave4` | Do |
+| Where | What |
 | --- | --- |
-| `ui/pill`: a dark capsule with a colored dot and 24 level bars | **Leave it.** Keep the pill from `main`. |
-| `app/shell/library.blood`: starts with `Right Ctrl` on Windows, `Right Option` on macOS | **Leave it.** Right Alt and Right Option are the defaults now. |
-| `ui/web/script.blood`: shows `Right Ctrl` | **Leave it** |
-| `os/macos/hotkeys`: a listen-only tap, which cannot keep the key from the app in front | **Leave it.** Use `hotkeys.c` from `main`. |
-| `app/shell`: moves shared code out of `app/linux` | Redo it on `main`. `app/linux` has changed since. |
-| `app/macos`, `os/macos/inject`, `os/macos/tray`, `os/macos/permissions` | Useful drafts. Port and test them one by one. |
+| `~/Library/Application Support/Nounn` | Database, models and command socket |
+| `secrets.kv` in that folder | The polish key, readable by its owner only. It is not in the Keychain yet. |
+| `Contents/Resources` | Must hold `models.json`, `archive-policy.json` and `silero_vad.onnx` |
 
-## Preferred: launch `vox-ui`
+## Preferred: launch `nounn-ui`
 
-`vox-ui` is the program in [`ui/app`](../../ui/app).
+`nounn-ui` is the program in [`ui/app`](../../ui/app).
 It draws both the pill and the settings window, so there is nothing to redraw.
 
 ```text
-vox (hotkey, microphone, text delivery)
- ├─ stdin  of vox-ui ◀─ 32 Pill, 33 OpenMain, 34 Snapshot, 35 Reply
- └─ stdout of vox-ui ─▶ 48 Cancel, 49 Command
+nounn (hotkey, microphone, text delivery)
+ ├─ stdin  of nounn-ui ◀─ 32 Pill, 33 OpenMain, 34 Snapshot, 35 Reply
+ └─ stdout of nounn-ui ─▶ 48 Cancel, 49 Command
 ```
 
 ```sh
 blood pkg fetch
-blood build vox.ui.app.main --release -o dist/macos-arm64/vox-ui
+blood build nounn.ui.app.main --release -o dist/macos-arm64/nounn-ui
 ```
 
 Use macOS 15 or later on Apple Silicon with Xcode Command Line Tools 16.3 or later.
-Sign `vox-ui` and the other helpers first and the app last, all with the same identity.
+Sign `nounn-ui` and the other helpers first and the app last, all with the same identity.
 
 ### Frames
 
@@ -82,19 +85,19 @@ The length does not count the five header bytes, and it is at most 1,048,576.
 
 | Tag | Message | To | Payload |
 | ---: | --- | --- | --- |
-| 32 | `Pill` | `vox-ui` | `{"session_id":1,"face":"Listening","level":0.5}` |
-| 33 | `OpenMain` | `vox-ui` | `{"tab":"Settings"}` |
-| 34 | `Snapshot` | `vox-ui` | JSON, every field of `Snapshot` in [`contracts/ui.blood`](../../contracts/ui.blood) |
-| 35 | `Reply` | `vox-ui` | `{"command_id":1,"error":null}` |
-| 48 | `Cancel` | `vox` | The session ID as eight bytes, `u64` little-endian. Not JSON. |
-| 49 | `Command` | `vox` | `{"command_id":1,"action":"Download","args":{"id":"..."}}` |
+| 32 | `Pill` | `nounn-ui` | `{"session_id":1,"face":"Listening","level":0.5}` |
+| 33 | `OpenMain` | `nounn-ui` | `{"tab":"Settings"}` |
+| 34 | `Snapshot` | `nounn-ui` | JSON, every field of `Snapshot` in [`contracts/ui.blood`](../../contracts/ui.blood) |
+| 35 | `Reply` | `nounn-ui` | `{"command_id":1,"error":null}` |
+| 48 | `Cancel` | `nounn` | The session ID as eight bytes, `u64` little-endian. Not JSON. |
+| 49 | `Command` | `nounn` | `{"command_id":1,"action":"Download","args":{"id":"..."}}` |
 
 - `face` is `Hidden`, `Listening`, `Working` or `Error`.
   `Starting` and `Done` are not on the wire.
 - `level` is 0 to 1.
 - Session IDs start at 1 and only grow.
 - Send every field, with `null` for an empty option.
-  Unknown and missing fields are refused, and `vox-ui` exits on a frame it cannot read.
+  Unknown and missing fields are refused, and `nounn-ui` exits on a frame it cannot read.
 - Stdout carries frames only.
   Diagnostics go to stderr.
 
@@ -115,10 +118,10 @@ With a quiet microphone the pill would stay on Starting for the whole recording.
 `LIVE = 0.01` in [`core/session/capture.blood`](../../core/session/capture.blood) prevents that, and [`display.blood`](../../core/session/display.blood) applies it.
 
 **Done needs proof.**
-`vox-ui` draws Done only if a snapshot with a higher history ID arrives while the pill says Transcribing.
+`nounn-ui` draws Done only if a snapshot with a higher history ID arrives while the pill says Transcribing.
 It must also have received an earlier snapshot to compare with, so send one right after it starts.
 
-`vox-ui` exits by itself after 10 seconds with nothing on screen.
+`nounn-ui` exits by itself after 10 seconds with nothing on screen.
 Start it again for the next session.
 
 ### Fonts
@@ -127,20 +130,21 @@ Ship all three files from [`ui/fonts`](../../ui/fonts): `FamiljenGrotesk-Regular
 Include [their license](../../docs/licenses/familjen-grotesk.txt).
 
 ```text
-Vox.app/Contents/
-├─ MacOS/              vox, vox-ui and the speech workers
-└─ Resources/fonts/    the three .ttf files
+Nounn.app/Contents/
+├─ MacOS/              nounn, nounn-ui and the speech workers
+└─ Resources/          models.json, archive-policy.json and silero_vad.onnx
+   └─ fonts/           the three .ttf files
 ```
 
-`vox-ui` looks in `Contents/Resources/fonts` by itself, so this layout needs no setup.
-If `VOX_DATA_DIR` is set, its `fonts` folder comes first.
+`nounn-ui` looks in `Contents/Resources/fonts` by itself, so this layout needs no setup.
+If `NOUNN_DATA_DIR` is set, its `fonts` folder comes first.
 
-`vox-ui` uses the first folder that has all three.
+`nounn-ui` uses the first folder that has all three.
 Without them it falls back to the system font, which is wrong.
 
 ### The settings window
 
-Send `OpenMain` and `vox-ui` opens the real window.
+Send `OpenMain` and `nounn-ui` opens the real window.
 Do not build another one.
 
 | | |
@@ -157,9 +161,9 @@ The window's code is in [`ui/main/main.blood`](../../ui/main/main.blood), [`them
 
 ## Fallback: draw the same pill natively
 
-Use this only if `vox-ui` cannot run.
+Use this only if `nounn-ui` cannot run.
 Use Core Graphics, Metal or `CALayer`.
-The result must match `vox-ui` one to one.
+The result must match `nounn-ui` one to one.
 
 | Reference | Use it for |
 | --- | --- |
@@ -213,7 +217,7 @@ Mix colors in sRGB, without converting to linear light.
 - Clicks in the halo must reach the app below.
   Set `ignoresMouseEvents = YES` on the panel that paints, and put a small non-activating panel over the × to take its clicks.
 
-The shared `vox-ui` already uses such a panel with this level.
+The shared `nounn-ui` already uses such a panel with this level.
 It takes the mouse so that × works, and its halo has not been tested for click-through.
 
 ### The key
@@ -379,10 +383,13 @@ It stays for 1,500 ms and fades for 180 ms, still yellow.
 ## The key: Right Option
 
 Right Option (`kVK_RightOption`, 61) is the default.
-Use [`hotkeys.c`](../../os/macos/hotkeys/hotkeys.c) and [`state.h`](../../os/macos/hotkeys/state.h), and read [their notes](../../os/macos/hotkeys/README.md).
+`app/macos` uses [`hotkeys.c`](../../os/macos/hotkeys/hotkeys.c) through [`hotkeys.blood`](../../os/macos/hotkeys/hotkeys.blood).
+There a `VX_CANCEL` arrives as `TapStatus.cancelled()`, never as an `Up`.
+Read [the notes](../../os/macos/hotkeys/README.md) before you call the C adapter from anywhere else:
 
 ```c
 VxTap *tap = vx_tap_open(kVK_RightOption);   /* NULL without the Accessibility permission */
+if (!tap) return;
 int fd = vx_tap_fd(tap);                     /* when readable, drain vx_tap_next to VX_EMPTY */
 ```
 
@@ -405,8 +412,8 @@ The adapter already handles these cases, so do not write another tap:
 - When `vx_tap_enabled` is false, close the tap.
   Open a new one once `vx_tap_trusted(false)` is true.
 - Call `vx_tap_trusted(true)` only when the user asks to set up Accessibility.
-- Set `kCGEventSourceUserData` to `VX_INJECTION_TAG` on every event vox sends.
-  Otherwise vox hears itself.
+- Set `kCGEventSourceUserData` to `VX_INJECTION_TAG` on every event Nounn sends.
+  Otherwise Nounn hears itself.
 - Store the chord as `Right Option`.
   `Alt_R` would show up as `Right Alt` in the settings window.
 - Left Option keeps typing special characters.
@@ -440,7 +447,7 @@ The adapter already handles these cases, so do not write another tap:
 ## Before you call it done
 
 - [ ] `git grep` finds none of the old overlay's labels outside Markdown files.
-- [ ] `vox-ui --headless-pill` prints `pill 220x40 pen 118x32`.
+- [ ] `nounn-ui --headless-pill` prints `pill 220x40 pen 118x32`.
 - [ ] Holding the key shows Starting, then the red key with the moving pen, even in a quiet room.
 - [ ] Louder speech makes bigger loops and a stronger glow.
 - [ ] Letting go shows Transcribing with the two small words, then Done.

@@ -25,20 +25,19 @@ fetch https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE 
 
 python3 "$here/stage.py" "$bins" "$app"
 
-# These name /usr/bin/vox, so they only suit a system package. The udev examples stay: nothing else
-# tells how to use a bare modifier on Wayland.
-rm -r "$app/usr/lib/systemd" "$app/usr/share/vox/autostart"
-install -Dm644 "$work/runtime-license" "$app/usr/share/licenses/vox/appimage-runtime/LICENSE"
+# The service and login template need a system install. Keep the udev examples for bare modifiers on Wayland.
+rm -r "$app/usr/lib/systemd" "$app/usr/share/nounn/autostart"
+install -Dm644 "$work/runtime-license" "$app/usr/share/licenses/nounn/appimage-runtime/LICENSE"
 install -m755 "$here/AppRun" "$app/AppRun"
-mkdir "$app/usr/share/vox/fixtures"
-ln -s ../silero_vad.onnx "$app/usr/share/vox/fixtures/silero_vad.onnx"
-ln -s usr/share/applications/vox.desktop "$app/vox.desktop"
-ln -s usr/share/icons/hicolor/scalable/apps/vox.svg "$app/vox.svg"
-ln -s vox.svg "$app/.DirIcon"
+mkdir "$app/usr/share/nounn/fixtures"
+ln -s ../silero_vad.onnx "$app/usr/share/nounn/fixtures/silero_vad.onnx"
+ln -s usr/share/applications/nounn.desktop "$app/nounn.desktop"
+ln -s usr/share/icons/hicolor/scalable/apps/nounn.svg "$app/nounn.svg"
+ln -s nounn.svg "$app/.DirIcon"
 
 # A type 2 AppImage is the runtime followed by a squashfs image.
 mksquashfs "$app" "$work/squashfs" -root-owned -noappend -comp zstd -quiet -no-progress
-image=$out/vox-$version-x86_64.AppImage
+image=$out/nounn-$version-x86_64.AppImage
 cat "$work/runtime" "$work/squashfs" > "$image"
 chmod 755 "$image"
 echo "built $image"

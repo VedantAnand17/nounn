@@ -1,0 +1,17 @@
+/// The numbers shared with permissions.m, and one look at the real system.
+namespace nounn.macos.permissions
+
+test "each state maps to its own" {
+    assert state_of(0) is .Unknown && state_of(1) is .Granted && state_of(2) is .Denied
+    assert index(.Microphone) == 0 && index(.InputMonitoring) == 1 && index(.Accessibility) == 2
+}
+
+@target(os: "macos")
+test "the system answers for every permission" {
+    provide { VxMacPermission } {
+        for kind in 0..3i32 {
+            let code = VxMacPermission.state(kind)
+            assert code >= 0 && code <= 2
+        }
+    }
+}

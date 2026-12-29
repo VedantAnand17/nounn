@@ -1,0 +1,49 @@
+/// The resident `nounn` program on macOS, and the commands that talk to it.
+namespace nounn.app.macos
+
+/// The shortcut of a first run.
+const FIRST_CHORD: str = "Right Option"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        if nounn.app.shell.errand(places()) is .Some(code) { return code }
+        let .Some(places) = places() else { return nounn.app.shell.complain("nounn: HOME is not set", 1) }
+        // Before any thread starts, because threads inherit the signal mask.
+        let opened = try { nounn.app.shell.open_doors(places)? } catch {
+            std.sys.IoError { path, kind } => return nounn.app.shell.complain("nounn: $path: $kind", 1)
+        }
+        let .Some(doors) = move opened else { return nounn.app.shell.report(nounn.app.shell.tell(places.socket, .Open)) }
+        defer nounn.app.shell.Doors.close(move doors)
+        try {
+            // C services can be provided nowhere but here.
+            provide {
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.macos.tray.VxMacTray, nounn.macos.tray.MenuBarTray, nounn.macos.tray.CentreNotify
+                nounn.macos.inject.VxMacBoard, nounn.macos.inject.SystemPasteboard(false), nounn.macos.inject.PasteInjector
+                nounn.macos.hotkeys.VxMacTap, nounn.macos.hotkeys.SystemTap, nounn.macos.hotkeys.TapHotkeys
+                nounn.macos.permissions.VxMacPermission, nounn.macos.permissions.SystemPermissions
+                nounn.asr_client.BackgroundReaper, nounn.app.shell.SharedGpu(places.program("nounn-whisper"))
+                nounn.app.shell.SecretStore("", "${places.data}/${nounn.app.shell.SECRETS_FILE}"), MacDesk
+            } {
+                if !nounn.mic.abi_matches() { return nounn.app.shell.complain("nounn: voice_bridge ABI mismatch", 1) }
+                let .Some(shelf) = nounn.app.shell.open_shelf(places, FIRST_CHORD) else { return 1 }
+                defer std.sync.Shared.release_mutex(move shelf)
+                let detector = places.detector()
+                if detector is .None { nounn.app.shell.say("The speech detector is missing or damaged. Install Nounn again.") }
+                provide { nounn.app.shell.AppStore(shelf), nounn.asr_client.WorkerAsr(places.workers(detector)), nounn.app.shell.SoleAsr } {
+                    let .Some(app) = nounn.app.shell.App.new(false, .Native, places.program("nounn-ui")) else {
+                        return nounn.app.shell.complain(nounn.app.shell.DATABASE, 1)
+                    }
+                    defer nounn.app.shell.App.close(move app)
+                    // The tap waits for the permission without a word, so say it once.
+                    if !nounn.macos.hotkeys.Tap.trusted() { nounn.app.shell.say(ALLOW) }
+                    // `Listen` follows a stored chord that no tap knew.
+                    while app.run(mut doors, shelf) is .Listen {}
+                }
+            }
+            0
+        } catch {
+            std.sys.IoError { path, kind } => nounn.app.shell.complain("nounn: $path: $kind", 1)
+        }
+    }
+}

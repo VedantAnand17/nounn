@@ -1,4 +1,4 @@
-# vox on Windows
+# Nounn on Windows
 
 > [!IMPORTANT]
 > **Overwrite any older or text-only overlay.**
@@ -20,8 +20,8 @@ It is a red key that is held down, with a pen that writes your voice.
 2. Find the old overlay: `git grep -n -e "Opening microphone" -e "Release Right Alt" -e "Sent to app" -- ':!*.md'`.
 3. Delete its window, its drawing code and its labels.
    Keep working microphone, speech and text delivery code.
-4. Show the shared `vox-ui` pill as described in [Preferred: launch `vox-ui`](#preferred-launch-vox-ui).
-   Draw it natively only if `vox-ui` cannot run, and then match [the exact spec](#fallback-draw-the-same-pill-natively).
+4. Show the shared `nounn-ui` pill as described in [Preferred: launch `nounn-ui`](#preferred-launch-nounn-ui).
+   Draw it natively only if `nounn-ui` cannot run, and then match [the exact spec](#fallback-draw-the-same-pill-natively).
 5. Quit the running app and replace the installed files, or you will keep seeing the old overlay.
 6. Go through the [checklist](#before-you-call-it-done).
 
@@ -29,7 +29,7 @@ It is a red key that is held down, with a pen that writes your voice.
 
 | Part | State |
 | --- | --- |
-| [`ui/app`](../../ui/app) (`vox-ui`) | Runs on Linux. Not yet linked or run on Windows. |
+| [`ui/app`](../../ui/app) (`nounn-ui`) | Runs on Linux. Not yet linked or run on Windows. |
 | [`os/windows/hotkeys`](../../os/windows/hotkeys) | The adapter is written and its state tests pass on Linux. It has no Blood binding yet. |
 | `app/windows` | No program in this repository yet |
 | `os/windows/inject`, `os/windows/tray` | Empty |
@@ -40,25 +40,25 @@ Blood's poller takes sockets on Windows but not pipes.
 [`ui/app/pipes.blood`](../../ui/app/pipes.blood) therefore gives stdin and stdout a thread each, so a quiet pipe does not stop the pill.
 Check that first on a real Windows machine.
 
-## Preferred: launch `vox-ui`
+## Preferred: launch `nounn-ui`
 
-`vox-ui` is the program in [`ui/app`](../../ui/app).
+`nounn-ui` is the program in [`ui/app`](../../ui/app).
 It draws both the pill and the settings window, so there is nothing to redraw.
 
 ```text
-vox (hotkey, microphone, text delivery)
- ├─ stdin  of vox-ui ◀─ 32 Pill, 33 OpenMain, 34 Snapshot, 35 Reply
- └─ stdout of vox-ui ─▶ 48 Cancel, 49 Command
+nounn (hotkey, microphone, text delivery)
+ ├─ stdin  of nounn-ui ◀─ 32 Pill, 33 OpenMain, 34 Snapshot, 35 Reply
+ └─ stdout of nounn-ui ─▶ 48 Cancel, 49 Command
 ```
 
 ```sh
 blood pkg fetch
-blood build vox.ui.app.main --release -o dist/windows-x64/vox-ui.exe
+blood build nounn.ui.app.main --release -o dist/windows-x64/nounn-ui.exe
 ```
 
 Use an x64 developer shell with LLVM and LLD, the MSVC C++ Build Tools and the Windows SDK.
 Blood 0.0.25 is still experimental on Windows.
-Start `vox-ui` with `CREATE_NO_WINDOW`, so no console appears.
+Start `nounn-ui` with `CREATE_NO_WINDOW`, so no console appears.
 
 ### Frames
 
@@ -68,19 +68,19 @@ The length does not count the five header bytes, and it is at most 1,048,576.
 
 | Tag | Message | To | Payload |
 | ---: | --- | --- | --- |
-| 32 | `Pill` | `vox-ui` | `{"session_id":1,"face":"Listening","level":0.5}` |
-| 33 | `OpenMain` | `vox-ui` | `{"tab":"Settings"}` |
-| 34 | `Snapshot` | `vox-ui` | JSON, every field of `Snapshot` in [`contracts/ui.blood`](../../contracts/ui.blood) |
-| 35 | `Reply` | `vox-ui` | `{"command_id":1,"error":null}` |
-| 48 | `Cancel` | `vox` | The session ID as eight bytes, `u64` little-endian. Not JSON. |
-| 49 | `Command` | `vox` | `{"command_id":1,"action":"Download","args":{"id":"..."}}` |
+| 32 | `Pill` | `nounn-ui` | `{"session_id":1,"face":"Listening","level":0.5}` |
+| 33 | `OpenMain` | `nounn-ui` | `{"tab":"Settings"}` |
+| 34 | `Snapshot` | `nounn-ui` | JSON, every field of `Snapshot` in [`contracts/ui.blood`](../../contracts/ui.blood) |
+| 35 | `Reply` | `nounn-ui` | `{"command_id":1,"error":null}` |
+| 48 | `Cancel` | `nounn` | The session ID as eight bytes, `u64` little-endian. Not JSON. |
+| 49 | `Command` | `nounn` | `{"command_id":1,"action":"Download","args":{"id":"..."}}` |
 
 - `face` is `Hidden`, `Listening`, `Working` or `Error`.
   `Starting` and `Done` are not on the wire.
 - `level` is 0 to 1.
 - Session IDs start at 1 and only grow.
 - Send every field, with `null` for an empty option.
-  Unknown and missing fields are refused, and `vox-ui` exits on a frame it cannot read.
+  Unknown and missing fields are refused, and `nounn-ui` exits on a frame it cannot read.
 - Stdout carries frames only.
   Diagnostics go to stderr.
 
@@ -101,10 +101,10 @@ With a quiet microphone the pill would stay on Starting for the whole recording.
 `LIVE = 0.01` in [`core/session/capture.blood`](../../core/session/capture.blood) prevents that, and [`display.blood`](../../core/session/display.blood) applies it.
 
 **Done needs proof.**
-`vox-ui` draws Done only if a snapshot with a higher history ID arrives while the pill says Transcribing.
+`nounn-ui` draws Done only if a snapshot with a higher history ID arrives while the pill says Transcribing.
 It must also have received an earlier snapshot to compare with, so send one right after it starts.
 
-`vox-ui` exits by itself after 10 seconds with nothing on screen.
+`nounn-ui` exits by itself after 10 seconds with nothing on screen.
 Start it again for the next session.
 
 ### Fonts
@@ -113,21 +113,21 @@ Ship all three files from [`ui/fonts`](../../ui/fonts): `FamiljenGrotesk-Regular
 Include [their license](../../docs/licenses/familjen-grotesk.txt).
 
 ```text
-vox\
-├─ vox.exe
-├─ vox-ui.exe
+nounn\
+├─ nounn.exe
+├─ nounn-ui.exe
 └─ fonts\          the three .ttf files
 ```
 
-`vox-ui` looks for `fonts` beside its own program, so this layout needs no setup.
-If `VOX_DATA_DIR` is set, its `fonts` folder comes first.
+`nounn-ui` looks for `fonts` beside its own program, so this layout needs no setup.
+If `NOUNN_DATA_DIR` is set, its `fonts` folder comes first.
 
-`vox-ui` uses the first folder that has all three.
+`nounn-ui` uses the first folder that has all three.
 Without them it falls back to the system font, which is wrong.
 
 ### The settings window
 
-Send `OpenMain` and `vox-ui` opens the real window.
+Send `OpenMain` and `nounn-ui` opens the real window.
 Do not build another one.
 
 | | |
@@ -144,9 +144,9 @@ The window's code is in [`ui/main/main.blood`](../../ui/main/main.blood), [`them
 
 ## Fallback: draw the same pill natively
 
-Use this only if `vox-ui` cannot run.
+Use this only if `nounn-ui` cannot run.
 Use Direct2D, or Win2D with a composition swap chain.
-The result must match `vox-ui` one to one.
+The result must match `nounn-ui` one to one.
 
 | Reference | Use it for |
 | --- | --- |
@@ -196,7 +196,7 @@ Mix colors in sRGB, without converting to linear light.
   `HTTRANSPARENT` only passes them to windows of the same thread, so it is not enough.
   Paint in a window that also has `WS_EX_TRANSPARENT`, and put a small `WS_EX_NOACTIVATE` window over the × to take its clicks.
 
-The shared `vox-ui` already sets no-activate, topmost and tool window.
+The shared `nounn-ui` already sets no-activate, topmost and tool window.
 It takes the mouse so that × works, and its halo has not been tested for click-through.
 
 ### The key
@@ -384,19 +384,19 @@ A test for the US layout `00000409` gets these wrong, so remove it.
 
 | Right Alt on this layout | What happens |
 | --- | --- |
-| A plain Alt | vox takes it |
+| A plain Alt | Nounn takes it |
 | AltGr, as on German, French, UK or the `ENG IN` layout that types `₹` | It passes through, so `₹`, `€` and `@` still work |
 
 When Right Alt turns out to be AltGr, tell the user once and offer two choices:
 
 1. Use **F8** instead.
-2. Give Right Alt to vox anyway, by opening the hook with `take_altgr` set to true.
+2. Give Right Alt to Nounn anyway, by opening the hook with `take_altgr` set to true.
    AltGr then no longer types characters.
 
 `Settings` has no field for `take_altgr` and its schema is frozen, so store that choice in the app.
 
-- Set `dwExtraInfo` to `VX_INJECT_TAG` on every key vox sends.
-  Otherwise vox hears itself.
+- Set `dwExtraInfo` to `VX_INJECT_TAG` on every key Nounn sends.
+  Otherwise Nounn hears itself.
 - Keep the `EVENT_SYSTEM_DESKTOPSWITCH` hook.
   A lock, a UAC prompt or Ctrl+Alt+Del hides the key release, and this event is what cancels the press.
 - Store the chord as `Alt_R`, which the settings window shows as `Right Alt`.
@@ -428,7 +428,7 @@ When Right Alt turns out to be AltGr, tell the user once and offer two choices:
 ## Before you call it done
 
 - [ ] `git grep` finds none of the old overlay's labels outside Markdown files.
-- [ ] `vox-ui --headless-pill` prints `pill 220x40 pen 118x32`.
+- [ ] `nounn-ui --headless-pill` prints `pill 220x40 pen 118x32`.
 - [ ] Holding the key shows Starting, then the red key with the moving pen, even in a quiet room.
 - [ ] Louder speech makes bigger loops and a stronger glow.
 - [ ] Letting go shows Transcribing with the two small words, then Done.
@@ -437,5 +437,5 @@ When Right Alt turns out to be AltGr, tell the user once and offer two choices:
 - [ ] A screenshot matches [`listening.png`](../../fixtures/ui/pill/listening.png), with the shadow and glow not cut off.
 - [ ] The settings window has its five keys and shows `Right Alt`.
 - [ ] `Win+L` during a dictation cancels it, and the key works again after unlocking.
-- [ ] On a German layout, Right Alt+Q still types `@` and vox offers F8.
+- [ ] On a German layout, Right Alt+Q still types `@` and Nounn offers F8.
 - [ ] It looks right at 100%, 150% and 200% scaling, and on a second monitor.

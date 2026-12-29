@@ -1,0 +1,195 @@
+/// The `nounn-ui` child: started when there is something to show, gone once it exits by itself.
+namespace nounn.app.shell
+
+/// `nounn-ui` outlives its last window by this long. A younger one that ends has crashed.
+const UI_GRACE_MS: u64 = 10_000
+/// A message this recent may have reached a `nounn-ui` that was already leaving.
+const UI_LOST_MS: u64 = 1_000
+/// Bound on the work of one tick.
+const UI_TURNS: u64 = 16
+
+@derive(Copy, Eq)
+pub enum PillBackend { Native, XWayland, Disabled }
+
+struct Window {
+    io: std.sys.IoChild
+    since: u64
+    inbox: Vec<u8> = []
+    last_id: u64 = 0
+}
+
+struct Ui {
+    program: str
+    backend: PillBackend
+    window: Option<Window> = .None
+    /// The frame being written. Nothing may be spliced into it.
+    frame: Vec<u8> = []
+    written: u64 = 0
+    open: Option<nounn.contracts.OpenMain> = .None
+    /// The last `open` that was sent, and when.
+    opened: Option<nounn.contracts.OpenMain> = .None
+    opened_at: u64 = 0
+    /// Newest unsent snapshot and pill. An older one is not worth sending.
+    snapshot: Option<Vec<u8>> = .None
+    pill: Option<nounn.contracts.Pill> = .None
+    replies: std.VecDeque<nounn.contracts.Reply>
+    /// What the pill shows, for a `nounn-ui` that has to start over.
+    face: Option<nounn.contracts.Pill> = .None
+    /// Session that a `nounn-ui` was last started for.
+    tried: u64 = 0
+    /// A new child knows nothing yet. The owner clears this and sends a snapshot.
+    fresh: bool = false
+    /// The settings window did not open. The owner clears this and tells the user.
+    refused: bool = false
+}
+
+fn Ui.new(program: str, backend: PillBackend = .Native) -> Ui {
+    Ui { program: program.clone(), backend, replies: std.VecDeque.new() }
+}
+
+fn Ui.alive(u: Ui) -> bool { u.window is .Some(_) }
+
+/// False if it cannot start.
+fn Ui.start(mut u: Ui, now: u64) -> bool needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    if u.alive() { return true }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Inherit
+    let cmd = std.sys.command(u.program)
+    if u.backend is .XWayland {
+        let env: Vec<str> = ["WAYLAND_DISPLAY="]
+        for (key, value) in std.sys.Env.vars() {
+            if key != "WAYLAND_DISPLAY" { env.push("$key=$value") }
+        }
+        cmd.env = .Some(env)
+    }
+    let io = std.sys.spawn_io(cmd, options) ?? return false
+    if std.mem.replace(mut u.window, .Some(Window { io: move io, since: now })) is .Some(old) { retire(move old, false) }
+    u.fresh = true
+    true
+}
+
+fn retire(move w: Window, wait: bool) needs { nounn.asr_client.Reaper } {
+    let Window { io, .. } = move w
+    nounn.asr_client.Reaper.retire(move io, wait)
+}
+
+/// On the way out. The closed pipe ends the child.
+fn Ui.close(move u: Ui) needs { nounn.asr_client.Reaper } {
+    let Ui { window, .. } = move u
+    if move window is .Some(w) { retire(move w, true) }
+}
+
+fn Ui.show_window(mut u: Ui, tab: nounn.contracts.Tab, now: u64) needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    if u.start(now) { u.open = .Some(nounn.contracts.OpenMain { tab }) } else { u.refused = true }
+}
+
+/// False if this session has to do without a pill. Only its first visible frame starts a child, so
+/// one that crashes is not started again with every change of the level.
+fn Ui.show_pill(mut u: Ui, pill: nounn.contracts.Pill, now: u64) -> bool needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    if u.backend is .Disabled { return false }
+    u.face = if pill.face is .Hidden { .None } else { .Some(pill) }
+    if u.face is .Some(_) && !u.alive() && u.tried != pill.session_id {
+        u.tried = pill.session_id
+        let _ = u.start(now)
+    }
+    if u.alive() { u.pill = .Some(pill) }
+    u.alive()
+}
+
+fn Ui.reply(mut u: Ui, command_id: u64, move error: Option<nounn.contracts.ReplyError>) {
+    u.replies.push_back(nounn.contracts.Reply { command_id, error })
+}
+
+/// The next frame. A snapshot goes before the replies that promise it.
+fn Ui.next_frame(mut u: Ui, now: u64) -> bool {
+    let out = std.bytes.Bytes.new()
+    if u.open.take() is .Some(open) {
+        u.opened = .Some(open)
+        u.opened_at = now
+        put(mut out, .OpenMain(open))
+    } else if u.snapshot.take() is .Some(bytes) {
+        out.push_bytes(bytes)
+    } else if u.replies.pop_front() is .Some(reply) {
+        put(mut out, .Reply(reply))
+    } else if u.pill.take() is .Some(pill) {
+        put(mut out, .Pill(pill))
+    }
+    u.frame = std.bytes.Bytes.into_vec(move out)
+    u.written = 0
+    !u.frame.is_empty()
+}
+
+fn put(mut out: std.bytes.Bytes, m: nounn.contracts.UiMessage) {
+    nounn.contracts.put_ui_message(mut out, m) ?? ()
+}
+
+/// Flush before Mic.start and AsrLink.warm. Leave incoming commands for the main loop.
+fn Ui.starting(mut u: Ui, session_id: u64, now: u64) needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    if u.show_pill(nounn.contracts.Pill { session_id, face: .Listening, level: 0.0 }, now) {
+        let _ = u.turn(now, false)
+    }
+}
+
+/// Moves what the pipes take now, and returns what the user asked for.
+fn Ui.turn(mut u: Ui, now: u64, receive: bool = true) -> Vec<nounn.contracts.UiRequest> needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    let .Some(w) = u.window.take() else { return [] }
+    let got: Vec<nounn.contracts.UiRequest> = []
+    let ok = u.replies.len() <= nounn.contracts.CONTROL_QUEUE && u.send(mut w, now) && (!receive || w.receive(mut got))
+    if ok {
+        if std.mem.replace(mut u.window, .Some(move w)) is .Some(old) { retire(move old, false) }
+        return got
+    }
+    let age = now - w.since
+    retire(move w, false)
+    u.lost(age, now)
+    got
+}
+
+fn Ui.send(mut u: Ui, mut w: Window, now: u64) -> bool {
+    for _ in 0..UI_TURNS {
+        if u.written >= u.frame.len() && !u.next_frame(now) { return true }
+        let n = try { w.io.write_some(u.frame.view_of()[u.written..u.frame.len()])? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => return true
+            std.sys.IoError { .. } => return false
+        }
+        u.written += n
+    }
+    true
+}
+
+/// False once the child is gone or no longer makes sense.
+fn Window.receive(mut w: Window, mut got: Vec<nounn.contracts.UiRequest>) -> bool {
+    let bytes = std.bytes.Bytes.new()
+    let n = try { w.io.read_stdout_within(mut bytes, 0)? } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return true
+        std.sys.IoError { .. } => return false
+    }
+    if n == 0 { return false }
+    w.inbox.push_bytes(bytes.view_of())
+    try {
+        while nounn.contracts.take_frame(mut w.inbox)? is .Some(frame) {
+            let request = nounn.contracts.read_ui_request(frame)?
+            if request is .Command(c) {
+                if !c.is_after(w.last_id) { continue }
+                w.last_id = c.command_id
+            }
+            got.push(request)
+        }
+        true
+    } catch { std.Malformed { .. } => false }
+}
+
+/// A child that leaves after its grace period may take a message with it. Then the next one shows it.
+fn Ui.lost(mut u: Ui, age: u64, now: u64) needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
+    u.frame = []
+    u.written = 0
+    u.snapshot = .None
+    u.replies.clear()
+    if u.open is .None && now <= u.opened_at + UI_LOST_MS { u.open = u.opened }
+    u.opened = .None
+    u.pill = u.face
+    if age >= UI_GRACE_MS && (u.open is .Some(_) || u.pill is .Some(_)) && u.start(now) { return }
+    u.refused = u.open is .Some(_)
+    u.open = .None
+    u.pill = .None
+}

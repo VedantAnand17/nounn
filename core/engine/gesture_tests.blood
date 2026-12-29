@@ -1,6 +1,6 @@
-namespace vox.engine
+namespace nounn.engine
 
-priv struct Row { edge: vox.contracts.HotkeyEdge, at: u64, want: Option<Event> }
+priv struct Row { edge: nounn.contracts.HotkeyEdge, at: u64, want: Option<Event> }
 
 priv fn down(at: u64, move want: Option<Event>) -> Row { Row { edge: .Down, at, want } }
 priv fn up(at: u64, move want: Option<Event>) -> Row { Row { edge: .Up, at, want } }
@@ -156,7 +156,7 @@ test "every short edge sequence opens and closes capture in turn" {
             let rest = code
             for _ in 0u64..4 {
                 now += gaps[(rest % 10) / 2]
-                let edge = if rest % 2 == 0 { vox.contracts.HotkeyEdge.Down } else { vox.contracts.HotkeyEdge.Up }
+                let edge = if rest % 2 == 0 { nounn.contracts.HotkeyEdge.Down } else { nounn.contracts.HotkeyEdge.Up }
                 rest = rest / 10
                 let .Some(event) = g.step(edge, now) else { continue }
                 in_turn = in_turn && (event is .KeyDown) != open && event is .KeyDown | .KeyUp | .Cancel

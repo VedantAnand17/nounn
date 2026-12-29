@@ -1,0 +1,28 @@
+/// Which keys macOS can listen for.
+namespace nounn.app.macos
+
+test "a first run gets a key that the tap knows" {
+    assert FIRST_CHORD == "Right Option" && listener(FIRST_CHORD) == .Some(.EventTap)
+    assert listener("Alt_R") == .Some(.EventTap) && listener("Cmd+Space") is .None && listener("A") is .None
+}
+
+/// What stands between `name` and the end of its line.
+fn defined(file: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for line in std.sys.Fs.read_text(file)?.lines() {
+        if line.starts_with("#define $name ") { return line.clone() }
+    }
+    file.clone()
+}
+
+test "the tap ignores exactly the keys that the injector sends" {
+    provide { std.sys.Host } {
+        let tag = "VX_INJECTION_TAG"
+        assert defined("os/macos/hotkeys/hotkeys.h", tag)? == defined("os/macos/inject/inject.m", tag)?
+    }
+}
+
+test "the key adapters of macOS and Windows carry the same queue" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("os/macos/hotkeys/hotkey_queue.h")? == std.sys.Fs.read_text("os/windows/hotkeys/hotkey_queue.h")?
+    }
+}

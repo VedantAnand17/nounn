@@ -1,53 +1,83 @@
 /// What each desktop backend offers beyond the frozen contracts, under one name.
-namespace vox.app.linux
+namespace nounn.app.linux
 
-/// Which package listens for the shortcut.
-@derive(Copy, Eq, Show)
-enum Listener { X11, Portal, Evdev }
-
-/// `Lost` may be bound again without asking. `Denied` needs the user.
-@derive(Copy, Eq, Show)
-enum KeyState { Waiting, Ready, Lost, Denied, Unavailable }
-
-service Desk {
-    /// Settings that the next delivery uses.
-    fn configure(paste: vox.contracts.PasteChord)
-    /// The clipboard of X11, which this process has to serve.
-    fn clipboard_fd() -> Option<i32>
-    /// How the last accepted `bind` turned out.
-    fn keys() -> KeyState
-}
-
-layer X11Desk: Desk needs { vox.linux.x11.X11Clipboard } {
-    fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.x11.X11Clipboard.configure(vox.linux.x11.Options { paste })
+layer LinuxDesk(display: Display): nounn.app.shell.Desk
+    needs { nounn.linux.inject.Process, nounn.linux.tray.TrayStatus, std.sys.Fs, std.sys.Poll } {
+    fn configure(_paste: nounn.contracts.PasteChord) {}
+    fn listener(chord: str) -> Option<nounn.app.shell.Listener> { listener(display, chord) }
+    fn barred(l: nounn.app.shell.Listener) -> Option<str> {
+        if !(l is .Evdev) || may_grab_keys(Devices {}) { return .None }
+        .Some("That key needs access to the keyboard and /dev/uinput. See 70-nounn-evdev.rules and 71-nounn-uinput.rules in /usr/share/nounn.")
     }
-    fn clipboard_fd() -> Option<i32> { vox.linux.x11.X11Clipboard.wake_fd() }
-    fn keys() -> KeyState { .Ready }
+    fn label(chord: str) -> str { chord_label(chord) }
+    fn advice() -> str { "That key cannot be a shortcut. Try F8 or Ctrl+Alt+D." }
+    fn remedy(state: nounn.app.shell.KeyState) -> Option<str> {
+        if !(state is .Denied | .Lost) { return .None }
+        .Some("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
+    }
+    fn keys() -> nounn.app.shell.KeyState { .Ready }
+    /// A helper that dies reports `Lost` instead.
+    fn cancelled() -> bool { false }
+    fn settling() -> bool { false }
+    fn permission(_kind: nounn.contracts.Permission) -> nounn.contracts.PermissionState { .NotNeeded }
+    fn ask(_kind: nounn.contracts.Permission) -> bool { false }
+    fn visible() -> bool { nounn.linux.tray.TrayStatus.visible() }
+    /// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.
+    fn copy(text: str) -> nounn.app.shell.CopyStart {
+        for (program, args) in copiers(display) {
+            let helper = nounn.linux.inject.Helper { program: program.clone(), args: args.clone(), input: text.clone() }
+            let job = nounn.linux.inject.Process.spawn(move helper) ?? continue
+            return .Began { job }
+        }
+        .Refused { why: if display is .X11 { "Install xclip to copy from here." } else { "Install wl-clipboard to copy from here." } }
+    }
+    fn copied(job: u64) -> Option<bool> {
+        if nounn.linux.inject.Process.poll(job) is .Some(end) { .Some(end.ok) } else { .None }
+    }
+    fn drop_copy(job: u64) { nounn.linux.inject.Process.kill(job) }
+    fn clipboard_fd() -> Option<i32> { .None }
+    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } { nounn.app.shell.wait(fds, timeout_ns)? }
 }
 
-fn wayland_options(paste: vox.contracts.PasteChord) -> vox.linux.inject.Options {
+fn copiers(display: Display) -> Vec<(str, Vec<str>)> {
+    match display {
+        .Wayland => [("wl-copy", ["--type", "text/plain"])]
+        .X11 => [("xclip", ["-selection", "clipboard"]), ("xsel", ["--clipboard", "--input"])]
+    }
+}
+
+layer X11Desk: nounn.app.shell.Desk needs { nounn.app.shell.Desk, nounn.linux.x11.X11Clipboard } {
+    fn configure(paste: nounn.contracts.PasteChord) {
+        nounn.linux.x11.X11Clipboard.configure(nounn.linux.x11.Options { paste })
+    }
+    fn clipboard_fd() -> Option<i32> { nounn.linux.x11.X11Clipboard.wake_fd() }
+    fn keys() -> nounn.app.shell.KeyState { .Ready }
+    ..
+}
+
+fn wayland_options(paste: nounn.contracts.PasteChord) -> nounn.linux.inject.Options {
     // No restore: that needs a delay measured on real apps. No focus: Wayland does not tell it.
-    vox.linux.inject.Options { paste }
+    nounn.linux.inject.Options { paste }
 }
 
-layer PortalDesk: Desk needs { vox.linux.inject.InjectorOptions, vox.linux.portal.PortalStatus } {
-    fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.inject.InjectorOptions.configure(wayland_options(paste))
+layer PortalDesk: nounn.app.shell.Desk needs { nounn.app.shell.Desk, nounn.linux.inject.InjectorOptions, nounn.linux.portal.PortalStatus } {
+    fn configure(paste: nounn.contracts.PasteChord) {
+        nounn.linux.inject.InjectorOptions.configure(wayland_options(paste))
     }
     fn clipboard_fd() -> Option<i32> { .None }
-    fn keys() -> KeyState {
-        match vox.linux.portal.PortalStatus.status() {
+    fn keys() -> nounn.app.shell.KeyState {
+        match nounn.linux.portal.PortalStatus.status() {
             .Unbound | .Connecting | .Asking => .Waiting
             .Ready => .Ready
             .Denied => .Denied
             .Unavailable => .Unavailable
         }
     }
+    ..
 }
 
-fn exclusive_state() -> KeyState needs { vox.linux.evdev.ExclusiveStatus } {
-    match vox.linux.evdev.ExclusiveStatus.status() {
+fn exclusive_state() -> nounn.app.shell.KeyState needs { nounn.linux.evdev.ExclusiveStatus } {
+    match nounn.linux.evdev.ExclusiveStatus.status() {
         .Waiting => .Waiting
         .Ready => .Ready
         .Lost => .Lost
@@ -55,35 +85,37 @@ fn exclusive_state() -> KeyState needs { vox.linux.evdev.ExclusiveStatus } {
     }
 }
 
-layer ExclusiveX11Desk: Desk needs { vox.linux.x11.X11Clipboard, vox.linux.evdev.ExclusiveStatus } {
-    fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.x11.X11Clipboard.configure(vox.linux.x11.Options { paste })
+layer ExclusiveX11Desk: nounn.app.shell.Desk needs { nounn.app.shell.Desk, nounn.linux.x11.X11Clipboard, nounn.linux.evdev.ExclusiveStatus } {
+    fn configure(paste: nounn.contracts.PasteChord) {
+        nounn.linux.x11.X11Clipboard.configure(nounn.linux.x11.Options { paste })
     }
-    fn clipboard_fd() -> Option<i32> { vox.linux.x11.X11Clipboard.wake_fd() }
-    fn keys() -> KeyState { exclusive_state() }
+    fn clipboard_fd() -> Option<i32> { nounn.linux.x11.X11Clipboard.wake_fd() }
+    fn keys() -> nounn.app.shell.KeyState { exclusive_state() }
+    ..
 }
 
-layer EvdevDesk: Desk needs { vox.linux.inject.InjectorOptions, vox.linux.evdev.ExclusiveStatus } {
-    fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.inject.InjectorOptions.configure(wayland_options(paste))
+layer EvdevDesk: nounn.app.shell.Desk needs { nounn.app.shell.Desk, nounn.linux.inject.InjectorOptions, nounn.linux.evdev.ExclusiveStatus } {
+    fn configure(paste: nounn.contracts.PasteChord) {
+        nounn.linux.inject.InjectorOptions.configure(wayland_options(paste))
     }
     fn clipboard_fd() -> Option<i32> { .None }
-    fn keys() -> KeyState { exclusive_state() }
+    fn keys() -> nounn.app.shell.KeyState { exclusive_state() }
+    ..
 }
 
 /// X11 grabs one key without any permission, and Wayland leaves keys to the portal. A key that neither
-/// can take, such as a bare Right Alt on Wayland, is the only thing that makes `vox` ask for
+/// can take, such as a bare Right Alt on Wayland, is the only thing that makes `nounn` ask for
 /// `/dev/input`. `.None` fits nobody.
-fn listener(display: Display, chord: str) -> Option<Listener> {
-    if display is .X11 && vox.linux.x11.parse_chord(chord) is .Some(_) { return .Some(.X11) }
-    let portal = vox.linux.portal.trigger_of(chord) is .Some(_)
+fn listener(display: Display, chord: str) -> Option<nounn.app.shell.Listener> {
+    if display is .X11 && nounn.linux.x11.parse_chord(chord) is .Some(_) { return .Some(.X11) }
+    let portal = nounn.linux.portal.trigger_of(chord) is .Some(_)
     if display is .Wayland && portal { return .Some(.Portal) }
-    if !portal && vox.linux.evdev.key_code(chord) is .Some(_) { .Some(.Evdev) } else { .None }
+    if !portal && nounn.linux.evdev.key_code(chord) is .Some(_) { .Some(.Evdev) } else { .None }
 }
 
 /// What the user calls the key. Combinations and F-keys already read well.
 fn chord_label(chord: str) -> str {
-    match vox.linux.evdev.key_code(chord) ?? 0 {
+    match nounn.linux.evdev.key_code(chord) ?? 0 {
         100 => "Right Alt"
         56 => "Left Alt"
         97 => "Right Ctrl"
@@ -103,7 +135,7 @@ const LAYOUT_NS: u64 = 500_000_000
 
 /// What the system says about its keyboard. Tests have files of their own.
 struct Devices {
-    inputs: str = vox.linux.evdev.INPUT_DIR
+    inputs: str = nounn.linux.evdev.INPUT_DIR
     uinput: str = "/dev/uinput"
     /// The first that names a layout counts: Debian's, then systemd's.
     layouts: Vec<str> = ["/etc/default/keyboard", "/etc/vconsole.conf"]
@@ -122,7 +154,7 @@ fn may_read_keys(dir: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// `vox-keys` takes one key and hands on all others, which needs both ends. Opening creates no device.
+/// `nounn-keys` takes one key and hands on all others, which needs both ends. Opening creates no device.
 fn may_grab_keys(d: Devices) -> bool needs { std.sys.Fs } {
     if !may_read_keys(d.inputs) { return false }
     let fd = std.sys.Fs.open(d.uinput, .WriteOnly) ?? return false
@@ -133,7 +165,7 @@ fn may_grab_keys(d: Devices) -> bool needs { std.sys.Fs } {
 /// The shortcut of a first run. Right Alt is easy to hold, but on many layouts it types, and on
 /// Wayland it needs access to the keyboard. Unless both are known to be fine, it is a key that works anywhere.
 fn default_chord(display: Display, d: Devices = Devices {}) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    if frees_right_alt(display, d) && (display is .X11 || may_grab_keys(d)) { "Alt_R" } else { FIRST_CHORD }
+    if frees_right_alt(display, d) && (display is .X11 || may_grab_keys(d)) { "Alt_R" } else { nounn.app.shell.FIRST_CHORD }
 }
 
 /// True only for the plain US layout, with a language that needs no other letters. Unknown is false.
@@ -175,7 +207,7 @@ priv fn session_keymap(display: Display, d: Devices) -> Option<Keymap> needs { s
         if gnome_keymap(sources, printed(d.gsettings, ["get", schema, "xkb-options"])) is .Some(k) { return .Some(k) }
     }
     if desktop.contains("kde") {
-        let config = folder("XDG_CONFIG_HOME") ?? "${folder("HOME") ?? ""}/.config"
+        let config = nounn.app.shell.folder("XDG_CONFIG_HOME") ?? "${nounn.app.shell.folder("HOME") ?? ""}/.config"
         let text = std.sys.Fs.read_text("$config/kxkbrc") ?? ""
         if keymap(text, layout: "LayoutList=", variant: "VariantList=", options: "Options=") is .Some(k) { return .Some(k) }
     }

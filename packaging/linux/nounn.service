@@ -1,0 +1,14 @@
+# Off by default. Enable with: systemctl --user enable --now nounn.service
+# Use this or the autostart template, not both.
+[Unit]
+Description=Nounn push-to-talk dictation
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/nounn
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

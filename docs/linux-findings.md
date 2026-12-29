@@ -145,7 +145,7 @@ $ zgrep 'Require a valid AppID.*Global Shortcuts' /usr/share/doc/xdg-desktop-por
 An unsandboxed app can already have a valid inferred ID.
 For reliable terminal launches, install a matching desktop file and call [Registry.Register](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.host.portal.Registry.html) once with its basename minus `.desktop` and an empty options dictionary.
 Use the same D-Bus connection before any other portal call, including property queries.
-A separate `busctl` invocation cannot register Vox.
+A separate `busctl` invocation cannot register Nounn.
 Repeat registration after portal restart.
 This probe did not register an identity or test the launcher's inference.
 

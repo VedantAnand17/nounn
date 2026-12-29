@@ -1,5 +1,5 @@
 /// The main window: five keys on a grey panel, the open page beside them, and the state behind both.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 pub const W: f32 = 760.0
 pub const H: f32 = 520.0
@@ -11,8 +11,8 @@ const NAV_PAD: f32 = 12.0
 pub const V02: bool = true
 
 pub struct UiState {
-    pub snapshot: vox.contracts.Snapshot
-    pub tab: vox.contracts.Tab
+    pub snapshot: nounn.contracts.Snapshot
+    pub tab: nounn.contracts.Tab
     /// The open tab's text fields. `load_drafts` lists what each index holds.
     pub drafts: Vec<str> = []
     pub error: str = ""
@@ -23,12 +23,12 @@ pub struct UiState {
 @derive(Eq, Show)
 pub enum TabMsg {
     Edit { field: u64, text: str }
-    Submit { action: vox.contracts.CommandAction }
+    Submit { action: nounn.contracts.CommandAction }
 }
 
 @derive(Eq, Show)
 pub enum UiMsg {
-    Select { tab: vox.contracts.Tab }
+    Select { tab: nounn.contracts.Tab }
     Settings { msg: TabMsg }
     Models { msg: TabMsg }
     History { msg: TabMsg }
@@ -36,15 +36,15 @@ pub enum UiMsg {
     Permissions { msg: TabMsg }
 }
 
-const TABS: [vox.contracts.Tab; 5] = [.Settings, .Models, .Dictionary, .History, .Permissions]
+const TABS: [nounn.contracts.Tab; 5] = [.Settings, .Models, .Dictionary, .History, .Permissions]
 const TAB_NAMES: [str; 5] = ["General", "Models", "Dictionary", "History", "Advanced"]
-/// The state before `vox` sends its first snapshot, which revision 0 marks.
+/// The state before `nounn` sends its first snapshot, which revision 0 marks.
 pub fn new_state() -> UiState {
     UiState {
         tab: .Settings
-        snapshot: vox.contracts.Snapshot {
+        snapshot: nounn.contracts.Snapshot {
             revision: 0
-            settings: vox.contracts.Settings {
+            settings: nounn.contracts.Settings {
                 chord: "", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV, active_model: .None
             }
             devices: [], permissions: [], models: [], history: [], next: .None, rules: []
@@ -52,7 +52,7 @@ pub fn new_state() -> UiState {
     }
 }
 
-pub fn select(mut s: UiState, tab: vox.contracts.Tab) {
+pub fn select(mut s: UiState, tab: nounn.contracts.Tab) {
     s.tab = tab
     s.error = ""
     load_drafts(mut s)
@@ -71,7 +71,7 @@ fn load_drafts(mut s: UiState) {
 }
 
 /// Replaces the snapshot unless it is older than the shown one. Unsaved text survives.
-pub fn take_snapshot(mut s: UiState, move next: vox.contracts.Snapshot) {
+pub fn take_snapshot(mut s: UiState, move next: nounn.contracts.Snapshot) {
     if next.revision < s.snapshot.revision { return }
     let untouched = match s.tab {
         .Settings => s.drafts.is_empty() || s.drafts[0] == s.snapshot.settings.chord
@@ -86,7 +86,7 @@ pub fn take_snapshot(mut s: UiState, move next: vox.contracts.Snapshot) {
 }
 
 /// Runs one message. The caller numbers and sends the returned action.
-pub fn on(mut s: UiState, move msg: UiMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on(mut s: UiState, move msg: UiMsg) -> Option<nounn.contracts.CommandAction> {
     match move msg {
         .Select { tab } => { select(mut s, tab); .None }
         .Settings { msg: child } => on_settings(mut s, move child)
@@ -98,8 +98,8 @@ pub fn on(mut s: UiState, move msg: UiMsg) -> Option<vox.contracts.CommandAction
 }
 
 /// What every tab does. Settings change at once, so a second quick click builds on the first.
-/// The shell puts the old ones back if `vox` refuses.
-fn on_tab(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+/// The shell puts the old ones back if `nounn` refuses.
+fn on_tab(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     match move msg {
         .Edit { field, text } => {
             if field < s.drafts.len() { s.drafts[field] = text }
@@ -129,7 +129,7 @@ pub fn draw(s: UiState, mut v: ui.View<UiMsg>) {
                 let title = v.style(text_style(INK, 24.0, FACE_TITLE))
                 v.text("title", TAB_NAMES[tab_index(s.tab)], title)
                 if s.snapshot.revision == 0 {
-                    empty(mut v, "waiting", "Waiting for vox", "Your settings appear as soon as it answers.")
+                    empty(mut v, "waiting", "Waiting for Nounn", "Your settings appear as soon as it answers.")
                 } else { draw_tab(s, mut v) }
             }
         }
@@ -169,7 +169,7 @@ fn draw_nav_key(index: u64, down: bool, mut v: ui.View<UiMsg>) {
     }
 }
 
-/// The black display: whether vox can hear you, and which key to hold.
+/// The black display: whether Nounn can hear you, and which key to hold.
 fn draw_readout(s: UiState, mut v: ui.View<UiMsg>) {
     let glass = v.style(ui.Style { bg: .Some(solid(SCREEN)), radius: 9.0, pad: ui.Insets.xy(12.0, 10.0) })
     let first = v.style(text_style(0xffffff, 13.0, FACE_STRONG))
@@ -182,7 +182,7 @@ fn draw_readout(s: UiState, mut v: ui.View<UiMsg>) {
 }
 
 fn readout(s: UiState) -> (str, str) {
-    if s.snapshot.revision == 0 { return ("Waiting for vox", "") }
+    if s.snapshot.revision == 0 { return ("Waiting for Nounn", "") }
     let now = s.snapshot.settings
     for m in s.snapshot.models {
         if m.state is .Downloading && m.progress is .Some(p) { return ("Downloading ${(fraction(p) * 100.0).to_u64()}%", m.name.clone()) }
@@ -193,7 +193,7 @@ fn readout(s: UiState) -> (str, str) {
     ("Ready", "$how ${chord_label(now.chord)}")
 }
 
-fn tab_index(tab: vox.contracts.Tab) -> u64 {
+fn tab_index(tab: nounn.contracts.Tab) -> u64 {
     for i in 0..TABS.len() { if TABS[i] == tab { return i } }
     0
 }

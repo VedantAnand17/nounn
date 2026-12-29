@@ -1,4 +1,4 @@
-namespace vox.whisper
+namespace nounn.whisper
 
 test "the native library matches the header version" {
     provide { VxWhisper } { assert abi_matches() }

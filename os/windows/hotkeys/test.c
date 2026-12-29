@@ -19,7 +19,7 @@ int main(void) {
     assert(h.wake);
     current = &h;
 
-    /* Vox's own injection is ignored. Other injected keys count. */
+    /* Nounn's own injection is ignored. Other injected keys count. */
     assert(vx_state_init(&h.state, VK_F8, false));
     feed(VK_F8, 0, LLKHF_INJECTED, VX_INJECT_TAG);
     assert(!woken() && vx_hook_next(&h) == VX_EMPTY);

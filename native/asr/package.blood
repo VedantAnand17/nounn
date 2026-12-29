@@ -1,9 +1,9 @@
 Package {
-    name: "vox.asr"
-    entry: "vox.asr.main"
+    name: "nounn.asr"
+    entry: "nounn.asr.main"
     caps: [.Fs, .Stdio]
     deps: [
-        Dep { name: "vox.contracts" }
+        Dep { name: "nounn.contracts" }
         Dep { name: "audio", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi {

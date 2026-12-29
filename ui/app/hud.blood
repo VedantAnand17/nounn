@@ -1,11 +1,11 @@
 /// The pill's own window. `ui.app.Runner` sets no layer-shell anchors, so it would sit mid-screen.
-namespace vox.ui.app
+namespace nounn.ui.app
 
 const BOTTOM: f32 = 48.0
 
 pub struct Hud {
     sh: ui.Window
-    scene: ui.Scene<vox.ui.pill.Msg>
+    scene: ui.Scene<nounn.ui.pill.Msg>
     events: Vec<ui.engine.HostEvent>
 }
 
@@ -14,17 +14,17 @@ pub struct Hud {
 /// On GNOME the daemon selects XWayland for this child.
 pub fn open_hud(fonts: Option<str>) -> Option<Hud> needs { ui.WindowHost, ui.WaylandHost } {
     // The shadow needs room around the pill.
-    let (w, h) = (vox.ui.pill.W + 2.0 * vox.ui.pill.HALO, vox.ui.pill.H + 2.0 * vox.ui.pill.HALO)
+    let (w, h) = (nounn.ui.pill.W + 2.0 * nounn.ui.pill.HALO, nounn.ui.pill.H + 2.0 * nounn.ui.pill.HALO)
     // The Cancel button needs the mouse. A HUD still never takes the keyboard.
-    let sh = ui.Window.open_layer(w, h, "vox", .Light, .OverlayHud { start_hidden: true, ignores_mouse: false },
-        ui.WaylandOptions { bottom: .Some((BOTTOM - vox.ui.pill.HALO).to_i32()), keyboard: .None })
+    let sh = ui.Window.open_layer(w, h, "Nounn", .Light, .OverlayHud { start_hidden: true, ignores_mouse: false },
+        ui.WaylandOptions { bottom: .Some((BOTTOM - nounn.ui.pill.HALO).to_i32()), keyboard: .None })
     let placed = sh.is_open() && (sh.uses_layer_shell() || sit_at_bottom(mut sh))
     if !placed {
         sh.close()
         return .None
     }
     if fonts is .Some(dir) { for font in FONTS { let _ = sh.font(font.0, font_file(dir, font.1), 0) } }
-    let scene = ui.Scene.open<vox.ui.pill.Msg>(64, w, h)
+    let scene = ui.Scene.open<nounn.ui.pill.Msg>(64, w, h)
     sh.set_visible(true)
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     .Some(Hud { sh, scene, events: Vec.filled(32, none) })
@@ -37,13 +37,13 @@ fn sit_at_bottom(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     if at is .None { at = sh.window_display() }
     let .Some(d) = at else { return false }
     let (x, y) = bottom_center(d.frame_rect(), d.visible_rect(), d.top_left_origin())
-    sh.set_panel_origin(x - vox.ui.pill.HALO, y - vox.ui.pill.HALO)
+    sh.set_panel_origin(x - nounn.ui.pill.HALO, y - nounn.ui.pill.HALO)
 }
 
 /// A side dock must not move the center. A bottom dock still needs clearance.
 fn bottom_center(frame: ui.Rect, area: ui.Rect, y_down: bool) -> (f32, f32) {
-    let y = if y_down { area.y + area.h - vox.ui.pill.H - BOTTOM } else { area.y + BOTTOM }
-    (frame.x + (frame.w - vox.ui.pill.W) / 2.0, y)
+    let y = if y_down { area.y + area.h - nounn.ui.pill.H - BOTTOM } else { area.y + BOTTOM }
+    (frame.x + (frame.w - nounn.ui.pill.W) / 2.0, y)
 }
 
 /// One turn: clicks in, one frame out.
@@ -58,8 +58,8 @@ pub fn Hud.refresh(mut hud: Hud) { hud.scene.invalidate() }
 
 pub fn Hud.close(mut hud: Hud) needs { ui.WindowHost } { hud.sh.close() }
 
-fn draw_hud(s: Shell, mut v: ui.View<vox.ui.pill.Msg>) {
-    v.col("halo", ui.Box { pad: ui.Insets.xy(vox.ui.pill.HALO, vox.ui.pill.HALO) }) { mut v => vox.ui.pill.draw(s.pill, mut v) }
+fn draw_hud(s: Shell, mut v: ui.View<nounn.ui.pill.Msg>) {
+    v.col("halo", ui.Box { pad: ui.Insets.xy(nounn.ui.pill.HALO, nounn.ui.pill.HALO) }) { mut v => nounn.ui.pill.draw(s.pill, mut v) }
 }
 
-fn draw_pill(s: Shell, mut v: ui.View<vox.ui.pill.Msg>) { vox.ui.pill.draw(s.pill, mut v) }
+fn draw_pill(s: Shell, mut v: ui.View<nounn.ui.pill.Msg>) { nounn.ui.pill.draw(s.pill, mut v) }

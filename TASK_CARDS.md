@@ -1,4 +1,4 @@
-# vox task cards
+# Nounn task cards
 
 How to use this file:
 
@@ -50,7 +50,7 @@ No file passes 400 lines.
 ## Repository tree
 
 ```text
-vox/
+nounn/
 ├─ workspace.blood        toolchain 0.0.25, members, grants
 ├─ blood-lint.json        { "allow": ["unwired_export"] }  removed by A1
 ├─ AGENTS.md  CONTRACTS.md  contracts.lock
@@ -61,25 +61,26 @@ vox/
 │  ├─ boundaries.py       vertical isolation
 │  ├─ owns.py             rejects files outside a card
 │  └─ fetch-native        pinned downloads into vendor folders
-├─ contracts/             vox.contracts   FROZEN: types, services, wire
-├─ fakes/                 vox.fakes       one file per service
+├─ contracts/             nounn.contracts   FROZEN: types, services, wire
+├─ fakes/                 nounn.fakes       one file per service
 ├─ core/                  no C, no OS names
 │  ├─ engine/  text/  session/
 │  └─ store/  models/  polish/
 ├─ native/                the C ABI lives here
-│  ├─ mic/                vox.mic         csrc/{voice_bridge.h, voice_mic.c, miniaudio.h}
-│  ├─ asr/                vox.asr         the vox-asr program, lib/ holds sherpa
-│  └─ asr_client/         vox.asr_client  spawns vox-asr
+│  ├─ mic/                nounn.mic         csrc/{voice_bridge.h, voice_mic.c, miniaudio.h}
+│  ├─ asr/                nounn.asr         the nounn-asr program, lib/ holds sherpa
+│  └─ asr_client/         nounn.asr_client  spawns nounn-asr
 ├─ os/
-│  ├─ net/                vox.net         system curl
+│  ├─ net/                nounn.net         system curl
 │  ├─ linux/              portal/ evdev/ x11/ inject/ tray/
 │  ├─ macos/              hotkeys/ inject/ tray/ permissions/
 │  └─ windows/            hotkeys/ inject/ tray/ probe/
 ├─ ui/                    only place that may depend on Blood's ui
 │  ├─ pill/  main/        views, no services
-│  ├─ app/                the vox-ui program
+│  ├─ app/                the nounn-ui program
 │  └─ web/                Wasm demo
 ├─ app/                   linux/ macos/ windows/   only place layers are wired
+│  └─ shell/              nounn.app.shell   the main loop that every app shares
 ├─ fixtures/              wav/  events/  dbus/
 ├─ docs/                  findings from spike cards
 └─ packaging/             linux/ macos/ windows/
@@ -136,7 +137,7 @@ Print `GATE OK` only after all applicable checks pass.
    Use the base revision's policy and checker in CI, with reviewed bootstrap configuration for F0 through F2.
    Never accept branch-provided globs or a worker-selected tier in CI.
    In CI, a push to `main` without an assignment runs under the `Main` card, and a pull request without one fails.
-   Assignments live in the `VOX_ASSIGNMENTS` repository variable, as `{"<PR number or push SHA>": {"card": "<card-id>", "prep": "<commit, prepared cards only>"}}`.
+   Assignments live in the `NOUNN_ASSIGNMENTS` repository variable, as `{"<PR number or push SHA>": {"card": "<card-id>", "prep": "<commit, prepared cards only>"}}`.
    For prepared cards verify the trusted Strong preparation commit descends from the merge base and is an ancestor of HEAD.
    Check base to preparation against the Strong allowlist and preparation to HEAD plus local edits against the worker allowlist.
    Reject missing or untrusted preparation IDs.
@@ -161,15 +162,15 @@ Print `GATE OK` only after all applicable checks pass.
 Validate unique package names, explicit caps, declared source references and the exact production graph in F1.
 Parse manifest structure, keeping test dependencies out of the production closure.
 Only test sources may use test dependencies.
-Reject undeclared workspace references, FFI or Unsafe outside designated FFI packages, renderer dependencies outside `vox.ui.*`, function pointers in either header, engine wildcard matches and source files over 400 lines.
+Reject undeclared workspace references, FFI or Unsafe outside designated FFI packages, renderer dependencies outside `nounn.ui.*`, function pointers in either header, engine wildcard matches and source files over 400 lines.
 Allow propagation in catch clauses.
 Exercise comments, strings, multiline declarations and transitive violations in negative tests.
 
 | Product | Reject direct and transitive inputs |
 |---|---|
-| `vox` | `vox.fakes`, `vox.asr`, UI packages, wgpu, sherpa, ONNX Runtime |
-| `vox-ui` | `vox.fakes`, mic, ASR client and worker, sherpa, ONNX Runtime |
-| `vox-asr` | `vox.fakes`, mic, UI packages, wgpu, dynamic sherpa or ONNX Runtime |
+| `nounn` | `nounn.fakes`, `nounn.asr`, UI packages, wgpu, sherpa, ONNX Runtime |
+| `nounn-ui` | `nounn.fakes`, mic, ASR client and worker, sherpa, ONNX Runtime |
+| `nounn-asr` | `nounn.fakes`, mic, UI packages, wgpu, dynamic sherpa or ONNX Runtime |
 
 Check unstripped build inputs and linker maps for static archives, objects and symbols, plus dynamic imports via `readelf -d`, `otool -L` or `dumpbin /dependents`.
 Include transitive native libraries and normalize platform prefixes and suffixes.
@@ -284,37 +285,42 @@ Skipping a hash check.
 
 | Package | Path | `caps` | Depends on |
 |---|---|---|---|
-| `vox.contracts` | `contracts` | `[]` | |
-| `vox.fakes` | `fakes` | `[]` | contracts |
-| `vox.engine` | `core/engine` | `[]` | contracts, test: fakes |
-| `vox.text` | `core/text` | `[]` | |
-| `vox.session` | `core/session` | `[.Fs]`, required by audio | contracts, engine, text, polish, audio, test: fakes |
-| `vox.store` | `core/store` | `[.Clock, .Fs, .Stdio]` | sql, sql.sqlite |
-| `vox.models` | `core/models` | `[.Fs, .Process]` | contracts, test: fakes |
-| `vox.polish` | `core/polish` | `[]` | contracts, test: fakes |
-| `vox.mic` | `native/mic` | `[]` | contracts |
-| `vox.asr` | `native/asr` | `[.Fs, .Stdio]` | contracts, audio. Entry `vox.asr.main`. |
-| `vox.asr_client` | `native/asr_client` | `[.Process, .Clock]` | contracts |
-| `vox.net` | `os/net` | `[.Fs, .Process, .Clock]` | contracts, libarchive |
-| `vox.linux.portal`, `vox.linux.tray` | `os/linux/portal`, `os/linux/tray` | `[]` | contracts, libdbus |
-| `vox.linux.evdev`, `vox.linux.x11` | `os/linux/evdev`, `os/linux/x11` | `[]` | contracts, X11 and Xtst for x11 only |
-| `vox.linux.inject` | `os/linux/inject` | `[.Process, .Clock]` | contracts |
-| `vox.ui.pill`, `vox.ui.main` | `ui/pill`, `ui/main` | `[]` | ui, contracts |
-| `vox.ui.app` | `ui/app` | `[.Stdio, .Clock, .Fs, .Env]` | ui, ui.app, contracts, ui.pill, ui.main. Entry `vox.ui.app.main`. |
+| `nounn.contracts` | `contracts` | `[]` | |
+| `nounn.fakes` | `fakes` | `[]` | contracts |
+| `nounn.engine` | `core/engine` | `[]` | contracts, test: fakes |
+| `nounn.text` | `core/text` | `[]` | |
+| `nounn.session` | `core/session` | `[.Fs]`, required by audio | contracts, engine, text, polish, audio, test: fakes |
+| `nounn.store` | `core/store` | `[.Clock, .Fs, .Stdio]` | sql, sql.sqlite |
+| `nounn.models` | `core/models` | `[.Fs, .Process]` | contracts, test: fakes |
+| `nounn.polish` | `core/polish` | `[]` | contracts, test: fakes |
+| `nounn.mic` | `native/mic` | `[]` | contracts |
+| `nounn.asr` | `native/asr` | `[.Fs, .Stdio]` | contracts, audio. Entry `nounn.asr.main`. |
+| `nounn.asr_client` | `native/asr_client` | `[.Process, .Clock]` | contracts |
+| `nounn.net` | `os/net` | `[.Fs, .Process, .Clock]` | contracts, libarchive |
+| `nounn.linux.portal`, `nounn.linux.tray` | `os/linux/portal`, `os/linux/tray` | `[]` | contracts, libdbus |
+| `nounn.linux.evdev`, `nounn.linux.x11` | `os/linux/evdev`, `os/linux/x11` | `[]` | contracts, X11 and Xtst for x11 only |
+| `nounn.linux.inject` | `os/linux/inject` | `[.Process, .Clock]` | contracts |
+| `nounn.ui.pill`, `nounn.ui.main` | `ui/pill`, `ui/main` | `[]` | ui, contracts |
+| `nounn.ui.app` | `ui/app` | `[.Stdio, .Clock, .Fs, .Env]` | ui, ui.app, contracts, ui.pill, ui.main. Entry `nounn.ui.app.main`. |
+
+`nounn.app.shell` in `app/shell` holds what every resident app shares: the main loop, settings, history, models and command line.
+It depends on `nounn.contracts`, `nounn.session`, `nounn.store`, `nounn.models`, `nounn.polish`, `nounn.mic`, `nounn.asr_client` and `sql.sqlite`, plus `nounn.fakes` in tests.
+It names no operating system service.
+Each app answers its `Desk` service instead.
 
 Each resident app uses the union of its dependencies' caps and its own host services.
 Its complete production dependency list is the common list plus exactly one platform row.
 
 | App | Direct production dependencies |
 |---|---|
-| Common | `vox.contracts`, `vox.engine`, `vox.session`, `vox.text`, `vox.store`, `vox.models`, `vox.polish`, `vox.mic`, `vox.asr_client`, `vox.net`, `sql.sqlite` |
-| `vox.app.linux` in `app/linux` | `vox.linux.portal`, `vox.linux.evdev`, `vox.linux.x11`, `vox.linux.inject`, `vox.linux.tray` |
-| `vox.app.macos` in `app/macos` (M1) | `vox.macos.hotkeys`, `vox.macos.inject`, `vox.macos.tray`, `vox.macos.permissions` |
-| `vox.app.windows` in `app/windows` (W0) | `vox.windows.hotkeys`, `vox.windows.inject`, `vox.windows.tray` |
+| Common | `nounn.app.shell`, `nounn.contracts`, `nounn.engine`, `nounn.session`, `nounn.text`, `nounn.store`, `nounn.models`, `nounn.polish`, `nounn.mic`, `nounn.asr_client`, `nounn.net`, `sql.sqlite` |
+| `nounn.app.linux` in `app/linux` | `nounn.linux.portal`, `nounn.linux.evdev`, `nounn.linux.x11`, `nounn.linux.inject`, `nounn.linux.tray` |
+| `nounn.app.macos` in `app/macos` (M1) | `nounn.macos.hotkeys`, `nounn.macos.inject`, `nounn.macos.tray`, `nounn.macos.permissions` |
+| `nounn.app.windows` in `app/windows` (W0) | `nounn.windows.hotkeys`, `nounn.windows.inject`, `nounn.windows.tray` |
 
-Platform services depend on `vox.contracts` and native OS libraries only.
-No app links `vox.asr`, `vox.fakes`, the Windows probe or the renderer.
-Only test dependencies may reference `vox.fakes`.
+Platform services depend on `nounn.contracts` and native OS libraries only.
+No app links `nounn.asr`, `nounn.fakes`, the Windows probe or the renderer.
+Only test dependencies may reference `nounn.fakes`.
 The resident starts both child executables by path.
 
 **Change rule after F1:** a contract change is its own pull request touching only `contracts/`, `fakes/`, the headers and the lock.
@@ -330,7 +336,7 @@ Service methods that block.
 
 ```blood
 /// Frozen vocabulary shared by every vertical. Data only: no IO, no logic.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// Sample rate every buffer crossing a contract uses (mono f32).
 pub const SAMPLE_RATE: u32 = 16_000
@@ -394,7 +400,7 @@ pub enum PostEnd { Done { body: str }, Failed { code: i32 } }
 
 ```blood
 /// Frozen OS and hardware boundaries. Nothing here blocks longer than one frame.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// Microphone. `read` never blocks and returns the number of samples written.
 pub service Mic {
@@ -404,7 +410,7 @@ pub service Mic {
     fn stop()
 }
 
-/// The ASR worker, seen from `vox`. `poll` never blocks. `kill` is cancel and unload.
+/// The ASR worker, seen from `nounn`. `poll` never blocks. `kill` is cancel and unload.
 pub service AsrLink {
     fn warm(session_id: u64, model: ModelRef) fails { HostError }
     fn feed(session_id: u64, pcm: [f32]) fails { HostError }
@@ -464,8 +470,8 @@ pub service Secrets {
 #### `contracts/wire.blood`
 
 ```blood
-/// Pipe frames between `vox`, `vox-asr` and `vox-ui`: u32 LE payload length, u8 tag, payload.
-namespace vox.contracts
+/// Pipe frames between `nounn`, `nounn-asr` and `nounn-ui`: u32 LE payload length, u8 tag, payload.
+namespace nounn.contracts
 
 pub const MAX_FRAME: u64 = 1_048_576
 
@@ -493,7 +499,7 @@ pub fn take_frame(mut buf: Vec<u8>) -> Option<Frame> fails { std.Malformed } {
 #### `contracts/wire_tests.blood`
 
 ```blood
-namespace vox.contracts
+namespace nounn.contracts
 
 test "frames survive a split read" {
     let out = std.bytes.Bytes.new()
@@ -536,7 +542,7 @@ test "oversized frames fail in both directions" {
 - One fake per service: `FakeMic`, `FakeAsrLink`, `FakeHotkeys`, `FakeInjector`, `FakeTray`, `FakeNotify`, `FakePermissions`, `FakeNet`, `FakeSecrets`, `FakeArchive`.
 - Copy the `FakeInjector` shape from the cheat sheet.
   Each fake records its calls, can fail on request through its `...Ctl` service, and is fed events by tests.
-- `tools/test_gate.py` plants each violation in a temporary copy and asserts the gate fails: lock drift, undeclared package, fake used in production code, C outside an FFI package, `ui` outside `vox.ui.*`, missing `caps`, a wildcard in the engine, a 401-line file, a function pointer in the header.
+- `tools/test_gate.py` plants each violation in a temporary copy and asserts the gate fails: lock drift, undeclared package, fake used in production code, C outside an FFI package, `ui` outside `nounn.ui.*`, missing `caps`, a wildcard in the engine, a 401-line file, a function pointer in the header.
 
 **Gate:** `tools/gate fakes contracts && python3 tools/test_gate.py && ruff check tools && ruff format --check tools && ty check tools`
 
@@ -629,11 +635,11 @@ Any `_ =>`.
 
 | Input | Ordered rules or function | Output |
 |---|---|---|
-| `VOX!` | vox → Vox | `Vox!` |
-| `voxel vox2 _vox vox_` | vox → X | `voxel vox2 _vox vox_` |
-| `vox-vox's` | vox → X | `X-X's` |
-| `😀vox😀` | vox → X | `😀X😀` |
-| `猫vox` | vox → X | `猫vox` |
+| `NOUNN!` | nounn → Nounn | `Nounn!` |
+| `nounnel nounn2 _nounn nounn_` | nounn → X | `nounnel nounn2 _nounn nounn_` |
+| `nounn-nounn's` | nounn → X | `X-X's` |
+| `😀nounn😀` | nounn → X | `😀X😀` |
+| `猫nounn` | nounn → X | `猫nounn` |
 | `ZÜRICH` | Zürich → Z | `Z` |
 | `STRASSE` | straße → road | `STRASSE` |
 | `café` (e + U+0301) | café → coffee | `café` |
@@ -675,7 +681,7 @@ Any `_ =>`.
   Share the producer with `vx_test_push` on a stopped test device only.
 - `vx_mic_devices` returns JSON `[{"id","name","default"}]`.
   Copy device IDs before the next enumeration.
-- `NativeMic` as a `linear struct`, and `layer MiniaudioMic: vox.contracts.Mic`.
+- `NativeMic` as a `linear struct`, and `layer MiniaudioMic: nounn.contracts.Mic`.
 - Device removal returns `VX_E_LOST`.
 
 **Acceptance tests:** ABI version matches.
@@ -691,7 +697,7 @@ Changing the header.
 
 ---
 
-### U0 - Overlay spike and `vox-ui` shell
+### U0 - Overlay spike and `nounn-ui` shell
 
 | | |
 |---|---|
@@ -708,7 +714,7 @@ Changing the header.
 - Try GNOME, KDE and Sway.
   A nested or VM session is fine.
 - Record for each: position, stacking, focus kept by the target app, first-frame time, RSS.
-- Build the real `vox-ui` executable now.
+- Build the real `nounn-ui` executable now.
   Decode partial stdin frames for Pill, OpenMain, Snapshot and Reply.
   Emit session-bound Cancel and numbered Command frames on stdout, keeping diagnostics on stderr.
   Wait for a matching Hidden frame before hiding the pill after a Cancel request.
@@ -719,7 +725,7 @@ Changing the header.
   Own the tab bar, child scopes, draft initialization, response handling and the command counter.
   Use `View.scope` and a typed move wrapper for every child.
   Deliver compiling U1 and U2 stubs with the final signatures so later cards only replace their own files.
-- Own `vox-ui --headless-render out.png --frames 2`.
+- Own `nounn-ui --headless-render out.png --frames 2`.
   Feed a deterministic session and 24 known levels through the real frame decoder, render the listening pill and exit without a display.
   Own screenshot scripts, reference images and dimensions under `fixtures/ui/`.
   Record renderer, fonts, scale and comparison tolerances.
@@ -776,7 +782,7 @@ L1 to L5 cite it.
 **Public API** - F2 declares `Mode` with Hold, Toggle and Lock, plus these pure functions.
 
 - `pub fn Gesture.new(mode: Mode) -> Gesture`
-- `pub fn Gesture.step(mut g: Gesture, edge: vox.contracts.HotkeyEdge, now_ms: u64) -> Option<Event>`
+- `pub fn Gesture.step(mut g: Gesture, edge: nounn.contracts.HotkeyEdge, now_ms: u64) -> Option<Event>`
 - `pub fn Gesture.reset(mut g: Gesture)`
 
 Use monotonic milliseconds.
@@ -887,7 +893,7 @@ Hide and reject Whisper before V0.2.
 C5S alone performs network and filesystem mutations.
 
 ```blood
-namespace vox.models
+namespace nounn.models
 
 @derive(std.Json, Eq, Show) pub struct Download { pub url: str, pub bytes: u64, pub sha256: str, pub format: str }
 @derive(std.Json, Eq, Show) pub struct Model {
@@ -981,7 +987,7 @@ Any failure, empty reply, or reply over three times the input length returns `.N
 **Scope**
 
 - The asr half of the header over the sherpa-onnx C API: Parakeet, Moonshine, Silero VAD.
-- `vox-asr` reads frames on stdin and writes frames on stdout.
+- `nounn-asr` reads frames on stdin and writes frames on stdout.
   Send native logs to stderr only.
 - Load the model while PCM is still arriving.
   Queue it in the client per PLAN.md section 2, retaining partial writes.
@@ -991,7 +997,7 @@ Any failure, empty reply, or reply over three times the input length returns `.N
   Use 16,000 for live speech and the source rate for direct downmixed WAV tests.
   VAD accepts only 16 kHz mono.
 - VAD trims silence, keeps 200 ms before and 150 ms after speech, and splits at 20 s.
-- `layer WorkerAsr: vox.contracts.AsrLink` spawns the program.
+- `layer WorkerAsr: nounn.contracts.AsrLink` spawns the program.
   Run `IoChild.abort` and reaping off the capture loop.
   `wake_fd` returns `.None`.
 - Explain the `MonoResampler` "1." and "2." artifact noted in PLAN.md section 4, or keep passing native rates.
@@ -1007,7 +1013,7 @@ Tests that need a model use `@tag("model")`.
 
 **Gate:** `tools/gate native/asr native/asr_client`, the model lane and a link audit showing no dynamic sherpa or ONNX Runtime dependency.
 
-**Forbidden:** linking sherpa into `vox`.
+**Forbidden:** linking sherpa into `nounn`.
 Writing anything but frames to stdout.
 
 ---
@@ -1052,7 +1058,7 @@ Text fits at the longest status.
 | **Size** | S each |
 
 **Scope** - use the exact Settings stub in the cheat sheet with the lowercase tab name substituted.
-Keep `pub fn draw_settings(s: UiState, mut v: ui.View<TabMsg>)` and `pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction>` as the signature pattern.
+Keep `pub fn draw_settings(s: UiState, mut v: ui.View<TabMsg>)` and `pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction>` as the signature pattern.
 Use U0's scoped child messages, return typed actions and leave shell state, IPC and goldens to U0.
 Hide or disable V0.2 features in V0.1.
 
@@ -1084,7 +1090,7 @@ Tab handlers return actions to U0 for Command framing.
 | **Read-only** | `docs/linux-findings.md`, `contracts/services.blood` |
 | **Size** | M |
 
-**Scope:** `layer PortalHotkeys: vox.contracts.Hotkeys` over libdbus: create session, bind, map `Activated` to `Down` and `Deactivated` to `Up`.
+**Scope:** `layer PortalHotkeys: nounn.contracts.Hotkeys` over libdbus: create session, bind, map `Activated` to `Down` and `Deactivated` to `Up`.
 `wake_fd` returns the connection's descriptor.
 Reconnect when the portal restarts.
 
@@ -1165,7 +1171,7 @@ Follow F1 start/poll/cancel, track selection owner and timestamps, and skip rest
 | **Start from** | `paste_keys` in the cheat sheet |
 | **Size** | M |
 
-**Scope:** `layer DesktopInjector: vox.contracts.Injector`.
+**Scope:** `layer DesktopInjector: nounn.contracts.Injector`.
 Own Wayland only.
 A1 selects L3 on X11.
 Use F1's nonblocking start/poll/cancel contract.
@@ -1258,7 +1264,7 @@ Return `.None` only at deep idle, with A1 taking the minimum across UI, session,
 | | |
 |---|---|
 | **Model** | Strong, with a human to dictate |
-| **Owns** | `app/linux/*.blood`, `workspace.blood`, `package.lock`, `blood-lint.json`, `docs/linux-alpha.md` |
+| **Owns** | `app/linux/*.blood`, `app/shell/*.blood`, `workspace.blood`, `package.lock`, `blood-lint.json`, `docs/linux-alpha.md` |
 | **Read-only** | Everything else |
 | **Size** | S |
 
@@ -1269,11 +1275,11 @@ Return `.None` only at deep idle, with A1 taking the minimum across UI, session,
   Wire C5 and C5S inventory, CurlNet, Archive and deletion, plus C6 through C7 with the V0.2 switch off.
   Keep Secrets unavailable in V0.1 and require an OS keychain before enabling polish.
   Keep the 25 ms tick during UI-only, download, injection and polish work.
-- Implement `vox --version` before opening the socket or starting children.
+- Implement `nounn --version` before opening the socket or starting children.
   Print the packaged version and exit zero without a desktop.
 - Single instance over a socket in `$XDG_RUNTIME_DIR`.
-  `vox --toggle`, `--start`, `--stop`, `--cancel` talk to it.
-- Starts and stops `vox-ui` and `vox-asr`.
+  `nounn --toggle`, `--start`, `--stop`, `--cancel` talk to it.
+- Starts and stops `nounn-ui` and `nounn-asr`.
   Remove the `unwired_export` allowance and wire missing callers.
   Return unrelated unused exports to their owning card.
 
@@ -1282,7 +1288,7 @@ Record in `docs/linux-alpha.md`:
 
 | Measure | Target |
 |---|---|
-| `vox` RSS after 5 minutes idle, no children | 30 MiB or less |
+| `nounn` RSS after 5 minutes idle, no children | 30 MiB or less |
 | Key down to first captured sample | 100 ms or less |
 | Key up to text, 5 s clip, warm Parakeet | 1 s or less |
 | CPU while idle | 0% over 60 s |
@@ -1304,14 +1310,14 @@ Reporting a target as met without a measurement.
 | **Size** | M |
 
 **Scope:** `.deb` and `.rpm` with the three programs, desktop file, icons, licenses, and an opt-in udev rule for evdev.
-Install verified `fixtures/silero_vad.onnx`, `core/models/models.json` and `core/models/archive-policy.json` read-only under `/usr/share/vox/`.
+Install verified `fixtures/silero_vad.onnx`, `core/models/models.json` and `core/models/archive-policy.json` read-only under `/usr/share/nounn/`.
 Ship `THIRD_PARTY.md`, Silero's MIT notice, Blood/runtime and transitive library notices, and NVIDIA source, CC-BY-4.0 and sherpa conversion credits as specified in PLAN.md section 1.
 Depend on `curl`, the distribution's libarchive runtime, `wl-clipboard` and required dynamic libraries.
 Recommend `ydotool` and `wtype`.
-Install `libwgpu_native.so` in `/usr/lib/vox` and set that path on `vox-ui` with `patchelf`: Blood's `ui` hard-codes `/usr/local/lib`.
+Install `libwgpu_native.so` in `/usr/lib/nounn` and set that path on `nounn-ui` with `patchelf`: Blood's `ui` hard-codes `/usr/local/lib`.
 
 **Gate:** `tools/gate` and the prewritten container smoke tests for both formats.
-Verify installed asset hashes, licenses and catalog permissions, run A1's `vox --version`, compare U0's `vox-ui --headless-render out.png --frames 2` to the approved golden and uninstall with no packaged files left.
+Verify installed asset hashes, licenses and catalog permissions, run A1's `nounn --version`, compare U0's `nounn-ui --headless-render out.png --frames 2` to the approved golden and uninstall with no packaged files left.
 
 **Forbidden:** enabling the udev rule by default.
 Adding users to `input`.
@@ -1343,14 +1349,15 @@ Recover a held key on tap loss or queue overflow.
 **Gate:** `python3 tools/gate os/macos/<name>`
 
 **Forbidden:** signing with more than one identity.
-Event taps that can modify input.
+A tap that consumes or changes anything but the one configured key and its modifier flag.
+Turning a cancelled press into `Up`.
 
 ### A2 - macOS app
 
 | | |
 |---|---|
 | **Model** | Strong, with a human |
-| **Owns** | `app/macos/*`, `workspace.blood`, `package.lock`, `packaging/macos/**`, `docs/macos-alpha.md` |
+| **Owns** | `app/macos/*`, `app/shell/*.blood`, `workspace.blood`, `package.lock`, `packaging/macos/**`, `docs/macos-alpha.md` |
 | **Read-only** | Everything else |
 | **Size** | S |
 
@@ -1379,7 +1386,7 @@ Use an x64 developer shell.
 Create the app and platform members with compiling stubs and F1's production dependencies.
 Does `ui.checklist` run on 0.0.25?
 Does static sherpa (`win-x64-static-MD-Release-lib`) link?
-Set up `vox-win-probe.exe`, a console program for W1.
+Set up `nounn-win-probe.exe`, a console program for W1.
 
 **Gate:** `py -3 tools/gate os/windows/probe` and each answer in `docs/windows-findings.md` with its command and output.
 
@@ -1408,12 +1415,12 @@ Slow work in the hook: Windows drops slow hooks silently.
 | | |
 |---|---|
 | **Model** | Strong, with a human |
-| **Owns** | `app/windows/*`, `workspace.blood`, `package.lock`, `ui/app/main.blood`, `ui/app/ipc.blood`, `packaging/windows/**`, `docs/windows-alpha.md` |
+| **Owns** | `app/windows/*`, `app/shell/*.blood`, `workspace.blood`, `package.lock`, `ui/app/main.blood`, `ui/app/ipc.blood`, `packaging/windows/**`, `docs/windows-alpha.md` |
 | **Read-only** | Everything else |
 | **Size** | S |
 
 **Scope:** wire the layers.
-`Shell.fd` is unsupported on Windows, so `vox-ui` polls stdin with `Shell.every`.
+`Shell.fd` is unsupported on Windows, so `nounn-ui` polls stdin with `Shell.every`.
 Adapt `ui/app` while preserving U0 framing and lifecycle tests.
 Use the W1a wake event and a deadline-aware Windows wait loop.
 Label the build experimental.
@@ -1446,7 +1453,7 @@ No microphone and no model.
 Paste this, then the card, then `BLOOD_CHEATSHEET.md`.
 
 ```text
-You are implementing one task card in the `vox` repository, written in Blood 0.0.25.
+You are implementing one task card in the `nounn` repository, written in Blood 0.0.25.
 Blood is a new language. It looks like Rust and is not Rust. Your memory of it is wrong.
 
 Before writing code:

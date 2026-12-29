@@ -253,7 +253,7 @@ static bool rig_path(const Rig *r, uint32_t device, char out[48]) {
 uint64_t vx_evdev_test_open(uint8_t *path, size_t cap) {
     Rig *r = calloc(1, sizeof *r);
     if (!r) return 0;
-    strcpy(r->dir, "/tmp/vox-evdev-XXXXXX");
+    strcpy(r->dir, "/tmp/nounn-evdev-XXXXXX");
     if (cap < strlen(r->dir) || !mkdtemp(r->dir)) {
         free(r);
         return 0;
@@ -312,7 +312,7 @@ int64_t vx_evdev_test_fixture(const uint8_t *name, size_t n, uint8_t *out, size_
     return (int64_t)got;
 }
 
-/* A shell script in place of vox-keys. It has the socket on its standard input. */
+/* A shell script in place of nounn-keys. It has the socket on its standard input. */
 int32_t vx_evdev_test_helper(uint64_t rig, const uint8_t *script, size_t n) {
     const Rig *r = (const Rig *)(uintptr_t)rig;
     char path[48];

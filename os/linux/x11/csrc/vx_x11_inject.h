@@ -321,7 +321,7 @@ static void disconnect(Injector *j) {
 
 static bool connect_injector(Injector *j) {
     char *names[ATOMS] = {"CLIPBOARD", "TARGETS", "TIMESTAMP", "UTF8_STRING", "text/plain;charset=utf-8",
-                          "x-kde-passwordManagerHint", "VOX_TRANSFER", "VOX_CLOCK"};
+                          "x-kde-passwordManagerHint", "NOUNN_TRANSFER", "NOUNN_CLOCK"};
     int event, error, major, minor;
     if (!dial(&j->link)) return false;
     Display *dpy = j->link.dpy;

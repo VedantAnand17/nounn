@@ -1,0 +1,15 @@
+Package {
+    name: "nounn.macos.hotkeys"
+    caps: []
+    deps: [
+        Dep { name: "nounn.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        macos: Link {
+            c_sources: ["hotkeys.c"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["ApplicationServices", "Carbon", "CoreFoundation"]
+        }
+    }
+}

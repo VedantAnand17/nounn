@@ -5,7 +5,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 
-#define LOCK_NAME "org.example.vox.test.Lock"
+#define LOCK_NAME "org.example.nounn.test.Lock"
 
 typedef struct {
     DBusConnection *bus;

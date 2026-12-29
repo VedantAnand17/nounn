@@ -1,6 +1,6 @@
 /// Colors and type for the window: a pale grey panel, printed keys, one vermilion. See docs/brand/BRAND.md.
 /// `ui/pill/pill.blood` repeats the few it needs, because the two packages share nothing.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 // The panel the keys sit in, the sheet the settings are printed on, and a well cut into the sheet.
 const PLATE: u32 = 0xd9d9d5
@@ -26,7 +26,7 @@ const FAULT: u32 = 0xf2b417
 const SCREEN: u32 = 0x171615
 const SCREEN_DIM: u32 = 0xa8a5a0
 
-/// Slots `vox-ui` fills with Familjen Grotesk. An empty slot falls back to the system sans.
+/// Slots `nounn-ui` fills with Familjen Grotesk. An empty slot falls back to the system sans.
 pub const FACE_TEXT: u8 = ui.FACE_USER
 pub const FACE_STRONG: u8 = ui.FACE_USER + 1
 pub const FACE_TITLE: u8 = ui.FACE_USER + 2

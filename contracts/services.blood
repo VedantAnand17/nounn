@@ -1,5 +1,5 @@
 /// Frozen OS and hardware boundaries. Nothing here blocks longer than one frame.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// Microphone. `read` never blocks and returns the number of samples written.
 pub service Mic {
@@ -9,7 +9,7 @@ pub service Mic {
     fn stop()
 }
 
-/// The ASR worker, seen from `vox`. `poll` never blocks. `kill` is cancel and unload.
+/// The ASR worker, seen from `nounn`. `poll` never blocks. `kill` is cancel and unload.
 /// PCM and `finish` queue in order from `warm` on and are sent once the matching Ready arrives.
 /// `feed` fails, and the session with it, when unsent PCM would pass `PCM_QUEUE` samples.
 /// A short pipe write keeps its suffix for a later `poll`. `kill` drops everything queued.

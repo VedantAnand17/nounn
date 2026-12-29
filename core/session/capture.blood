@@ -1,4 +1,4 @@
-namespace vox.session
+namespace nounn.session
 
 /// 200 ms at 16 kHz.
 const PRE_ROLL: u64 = 3_200
@@ -15,7 +15,7 @@ struct Capture {
 }
 
 fn new_capture() -> Capture {
-    Capture { ring: audio.Ring.new(PRE_ROLL), chunk: Vec.filled(vox.contracts.PCM_CHUNK, 0.0) }
+    Capture { ring: audio.Ring.new(PRE_ROLL), chunk: Vec.filled(nounn.contracts.PCM_CHUNK, 0.0) }
 }
 
 fn Capture.reset(mut c: Capture) {
@@ -29,18 +29,18 @@ fn Capture.heard(c: Capture) -> bool { !c.ring.is_empty() }
 /// Moves everything captured so far to the worker and returns the stage that failed.
 /// Forwarding starts at the first sample and the worker trims silence, so the pre-roll is
 /// already sent. The ring keeps the newest 200 ms for the meter.
-fn Capture.read(mut c: Capture, id: u64) -> Option<vox.contracts.Stage>
-    needs { vox.contracts.Mic, vox.contracts.AsrLink } {
+fn Capture.read(mut c: Capture, id: u64) -> Option<nounn.contracts.Stage>
+    needs { nounn.contracts.Mic, nounn.contracts.AsrLink } {
     let read = false
-    for _ in 0..vox.contracts.PCM_QUEUE / vox.contracts.PCM_CHUNK {
-        let n = vox.contracts.Mic.read(mut c.chunk) ?? return .Some(.Mic)
+    for _ in 0..nounn.contracts.PCM_QUEUE / nounn.contracts.PCM_CHUNK {
+        let n = nounn.contracts.Mic.read(mut c.chunk) ?? return .Some(.Mic)
         if n == 0 { break }
         let pcm = c.chunk.view_of()[0..n]
-        vox.contracts.AsrLink.feed(id, pcm) ?? return .Some(.Asr)
+        nounn.contracts.AsrLink.feed(id, pcm) ?? return .Some(.Asr)
         c.ring.push_overwrite(pcm)
         read = true
     }
-    if vox.contracts.Mic.dropped() > 0 { return .Some(.Mic) }
+    if nounn.contracts.Mic.dropped() > 0 { return .Some(.Mic) }
     if read {
         let n = c.ring.snapshot_tail(PRE_ROLL, mut c.chunk)
         c.level = meter(audio.measure_chunk(c.chunk.view_of()[0..n]).rms)

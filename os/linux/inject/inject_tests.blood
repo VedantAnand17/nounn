@@ -1,18 +1,18 @@
 /// Delivery against a simulated desktop. No test runs a real helper.
-namespace vox.linux.inject
+namespace nounn.linux.inject
 
 const MS: i64 = 1_000_000
 
 fn advance(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.Duration { ns: ms * MS }) }
 
-fn poll() -> Option<vox.contracts.Delivery> needs { vox.contracts.Injector } fails { vox.contracts.HostError } {
-    vox.contracts.Injector.poll()?
+fn poll() -> Option<nounn.contracts.Delivery> needs { nounn.contracts.Injector } fails { nounn.contracts.HostError } {
+    nounn.contracts.Injector.poll()?
 }
 
-fn busy() -> bool needs { vox.contracts.Injector } {
-    try { vox.contracts.Injector.start(99, "x")?; false } catch {
-        vox.contracts.HostError.Failed { code } => code == E_BUSY
-        vox.contracts.HostError.PermissionDenied | vox.contracts.HostError.Unsupported | vox.contracts.HostError.DeviceLost => false
+fn busy() -> bool needs { nounn.contracts.Injector } {
+    try { nounn.contracts.Injector.start(99, "x")?; false } catch {
+        nounn.contracts.HostError.Failed { code } => code == E_BUSY
+        nounn.contracts.HostError.PermissionDenied | nounn.contracts.HostError.Unsupported | nounn.contracts.HostError.DeviceLost => false
     }
 }
 
@@ -24,7 +24,7 @@ const INSERT: str = "ydotool key 42:1 110:1 110:0 42:0"
 
 test "a compositor that lets wtype type gets the text from stdin and leaves the clipboard alone" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        vox.contracts.Injector.start(1, "hello Zürich 😀")?
+        nounn.contracts.Injector.start(1, "hello Zürich 😀")?
         assert Desk.log().is_empty()
         assert poll()? is .Some(.Typed)
         assert Desk.log() == ["wtype"]
@@ -37,17 +37,17 @@ test "a compositor that lets wtype type gets the text from stdin and leaves the 
 test "each missing helper falls back to the next: typing, paste, clipboard, failure" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.lacks("wtype")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.Pasted)
         assert Desk.log() == ["wl-copy", PASTE]
         assert Desk.delivered() == ["pasted:hello"]
         Desk.lacks("ydotool")
-        vox.contracts.Injector.start(2, "hello again")?
+        nounn.contracts.Injector.start(2, "hello again")?
         assert poll()? is .Some(.ClipboardOnly)
         assert Desk.clipboard() == "hello again"
         Desk.lacks("wl-copy")
-        vox.contracts.Injector.start(3, "hello lost")?
-        assert try { let _ = poll()?; false } catch { vox.contracts.HostError.Unsupported => true, _ => ? }
+        nounn.contracts.Injector.start(3, "hello lost")?
+        assert try { let _ = poll()?; false } catch { nounn.contracts.HostError.Unsupported => true, _ => ? }
         assert Desk.clipboard() == "hello again"
         assert !busy()
     }
@@ -61,7 +61,7 @@ test "GNOME and KDE refuse wtype once, then paste at once, and never touch the o
             InjectorOptions.configure(Options { restore_after_ns: .Some(1) })
             Desk.breaks("wtype", refusal)
             for (id, text) in [(1u64, "hello"), (2, "hello two"), (3, "hello three")] {
-                vox.contracts.Injector.start(id, text)?
+                nounn.contracts.Injector.start(id, text)?
                 assert poll()? is .Some(.Pasted)
                 assert Desk.clipboard() == text
                 // New settings are no reason to try again.
@@ -76,24 +76,24 @@ test "GNOME and KDE refuse wtype once, then paste at once, and never touch the o
 test "a failed probe is not repeated, but wtype that has worked before is" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.breaks("wtype", "Segmentation fault\n")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         // Part of it may have been typed, so this text is not pasted on top.
         assert poll()? is .Some(.ClipboardOnly)
-        vox.contracts.Injector.start(2, "hello two")?
+        nounn.contracts.Injector.start(2, "hello two")?
         assert poll()? is .Some(.Pasted)
         assert Desk.log() == ["wtype", "wl-copy", "wl-copy", PASTE]
         assert Desk.delivered() == ["pasted:hello two"]
     }
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.Typed)
         Desk.holds("wtype")
-        vox.contracts.Injector.start(2, "hello two")?
+        nounn.contracts.Injector.start(2, "hello two")?
         assert poll()? is .None
         advance(2_000 + 20 * 9)
         assert poll()? is .Some(.ClipboardOnly)
         Desk.resume("wtype")
-        vox.contracts.Injector.start(3, "hello three")?
+        nounn.contracts.Injector.start(3, "hello three")?
         assert poll()? is .Some(.Typed)
         assert Desk.log() == ["wtype", "wtype", "wl-copy", "wtype"]
         assert Desk.delivered() == ["typed:hello", "typed:hello three"]
@@ -103,7 +103,7 @@ test "a failed probe is not repeated, but wtype that has worked before is" {
 test "wtype without the protocol pastes, but a broken-off wtype never sends text twice" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.breaks("wtype", NO_PROTOCOL)
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.Pasted)
         assert Desk.log() == ["wtype", "wl-copy", PASTE]
         assert Desk.delivered() == ["pasted:hello"]
@@ -111,12 +111,12 @@ test "wtype without the protocol pastes, but a broken-off wtype never sends text
     for worked_before in [false, true] {
         provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
             if worked_before {
-                vox.contracts.Injector.start(1, "hello")?
+                nounn.contracts.Injector.start(1, "hello")?
                 assert poll()? is .Some(.Typed)
             }
             let before = (Desk.log().len(), Desk.delivered().len())
             Desk.breaks("wtype", "Broken pipe\n")
-            vox.contracts.Injector.start(2, "hello two")?
+            nounn.contracts.Injector.start(2, "hello two")?
             assert poll()? is .Some(.ClipboardOnly)
             assert Desk.clipboard() == "hello two"
             assert Desk.log()[before.0..Desk.log().len()] == ["wtype", "wl-copy"] && Desk.delivered().len() == before.1
@@ -128,13 +128,13 @@ test "a failed or stuck paste leaves the text on the clipboard and sends no seco
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.lacks("wtype")
         Desk.breaks(PASTE, "failed to connect socket")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.ClipboardOnly)
         InjectorOptions.configure(Options { paste: .CtrlShiftV })
         Desk.holds(PASTE_SHIFT)
-        vox.contracts.Injector.start(2, "hello two")?
+        nounn.contracts.Injector.start(2, "hello two")?
         assert poll()? is .None
-        assert !vox.contracts.Injector.cancel(2)
+        assert !nounn.contracts.Injector.cancel(2)
         advance(1_999)
         assert poll()? is .None
         advance(1)
@@ -146,7 +146,7 @@ test "a failed or stuck paste leaves the text on the clipboard and sends no seco
 }
 
 test "terminals get Ctrl+Shift+V and an explicit chord always wins" {
-    let table: [(Option<str>, vox.contracts.PasteChord, str); 6] = [
+    let table: [(Option<str>, nounn.contracts.PasteChord, str); 6] = [
         (.None, .CtrlV, PASTE), (.Some("firefox"), .CtrlV, PASTE)
         (.Some("org.gnome.Terminal"), .CtrlV, PASTE_SHIFT), (.Some("com.mitchellh.ghostty"), .CtrlV, PASTE_SHIFT)
         (.Some("firefox"), .CtrlShiftV, PASTE_SHIFT), (.Some("kitty"), .ShiftInsert, INSERT)
@@ -155,7 +155,7 @@ test "terminals get Ctrl+Shift+V and an explicit chord always wins" {
         provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
             Desk.lacks("wtype")
             InjectorOptions.configure(Options { focused: focused.clone(), paste })
-            vox.contracts.Injector.start(1, "hello")?
+            nounn.contracts.Injector.start(1, "hello")?
             assert poll()? is .Some(.Pasted)
             assert Desk.log()[Desk.log().len() - 1] == want
             assert Desk.delivered() == ["pasted:hello"]
@@ -168,7 +168,7 @@ test "Shift+Insert never pastes a stale primary selection" {
         Desk.lacks("wtype")
         InjectorOptions.configure(Options { paste: .ShiftInsert })
         Desk.breaks("wl-copy --primary", "")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.ClipboardOnly)
         assert Desk.log() == ["wl-copy", "wl-copy --primary"]
         assert Desk.clipboard() == "hello"
@@ -179,10 +179,10 @@ test "the old clipboard returns after the delay and not before" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         InjectorOptions.configure(restoring())
         Desk.lacks("wtype")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .None
         assert Desk.delivered() == ["pasted:hello"]
-        assert busy() && !vox.contracts.Injector.cancel(1)
+        assert busy() && !nounn.contracts.Injector.cancel(1)
         advance(299)
         assert poll()? is .None
         assert Desk.clipboard() == "hello"
@@ -199,7 +199,7 @@ test "a newer copy is never replaced, even with identical bytes" {
         provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
             InjectorOptions.configure(restoring())
             Desk.lacks("wtype")
-            vox.contracts.Injector.start(1, "hello")?
+            nounn.contracts.Injector.start(1, "hello")?
             assert poll()? is .None
             Desk.copy(newer)
             let before = Desk.log().len()
@@ -218,7 +218,7 @@ test "passwords, images and an empty clipboard are not saved or restored" {
             InjectorOptions.configure(restoring())
             Desk.lacks("wtype")
             Desk.offers(types)
-            vox.contracts.Injector.start(1, "hello")?
+            nounn.contracts.Injector.start(1, "hello")?
             assert poll()? is .Some(.Pasted)
             assert Desk.log() == ["wl-paste --list-types", "wl-copy", PASTE]
         }
@@ -228,17 +228,17 @@ test "passwords, images and an empty clipboard are not saved or restored" {
 test "cancel before anything ran or while copying delivers nothing" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.lacks("wtype")
-        assert !vox.contracts.Injector.cancel(1)
-        vox.contracts.Injector.start(1, "hello")?
-        assert !vox.contracts.Injector.cancel(2)
-        assert vox.contracts.Injector.cancel(1)
-        assert !vox.contracts.Injector.cancel(1)
+        assert !nounn.contracts.Injector.cancel(1)
+        nounn.contracts.Injector.start(1, "hello")?
+        assert !nounn.contracts.Injector.cancel(2)
+        assert nounn.contracts.Injector.cancel(1)
+        assert !nounn.contracts.Injector.cancel(1)
         assert poll()? is .None
         assert Desk.log().is_empty()
         Desk.holds("wl-copy")
-        vox.contracts.Injector.start(2, "hello")?
+        nounn.contracts.Injector.start(2, "hello")?
         assert poll()? is .None
-        assert vox.contracts.Injector.cancel(2)
+        assert nounn.contracts.Injector.cancel(2)
         assert Desk.running() == 0
         assert poll()? is .None
         assert Desk.delivered().is_empty() && Desk.clipboard() == "old"
@@ -249,16 +249,16 @@ test "cancel before anything ran or while copying delivers nothing" {
 test "cancel after the first key or paste is refused and the result survives" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
         Desk.holds("wtype")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .None
-        assert !vox.contracts.Injector.cancel(1)
+        assert !nounn.contracts.Injector.cancel(1)
         Desk.resume("wtype")
         assert poll()? is .Some(.Typed)
         Desk.lacks("wtype")
         Desk.holds(PASTE)
-        vox.contracts.Injector.start(2, "hello")?
+        nounn.contracts.Injector.start(2, "hello")?
         assert poll()? is .None
-        assert !vox.contracts.Injector.cancel(2)
+        assert !nounn.contracts.Injector.cancel(2)
         Desk.resume(PASTE)
         assert poll()? is .Some(.Pasted)
     }
@@ -272,11 +272,11 @@ test "cancel with our text on the clipboard restores the old one, unless a newer
             InjectorOptions.configure(move o)
             Desk.lacks("wtype")
             Desk.holds("wl-copy --primary")
-            vox.contracts.Injector.start(1, "hello")?
+            nounn.contracts.Injector.start(1, "hello")?
             assert poll()? is .None
             assert Desk.clipboard() == "hello"
             if user_copies { Desk.copy("hello") }
-            assert vox.contracts.Injector.cancel(1)
+            assert nounn.contracts.Injector.cancel(1)
             assert busy()
             assert poll()? is .None
             assert Desk.clipboard() == (if user_copies { "hello" } else { "old" })
@@ -291,9 +291,9 @@ test "cancel while the clipboard is still being claimed waits for the claim, the
         InjectorOptions.configure(restoring())
         Desk.lacks("wtype")
         Desk.holds("wl-copy --foreground")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .None
-        assert vox.contracts.Injector.cancel(1)
+        assert nounn.contracts.Injector.cancel(1)
         assert poll()? is .None
         assert busy() && Desk.clipboard() == "old"
         Desk.resume("wl-copy --foreground")
@@ -311,12 +311,12 @@ test "a copy made between claim and paste is neither pasted nor replaced" {
         InjectorOptions.configure(move o)
         Desk.lacks("wtype")
         Desk.holds("wl-copy --primary")
-        vox.contracts.Injector.start(1, "hello")?
+        nounn.contracts.Injector.start(1, "hello")?
         assert poll()? is .None
         Desk.copy("newer")
         Desk.resume("wl-copy --primary")
         assert try { let _ = poll()?; false } catch {
-            vox.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
+            nounn.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
         }
         assert Desk.delivered().is_empty() && Desk.clipboard() == "newer"
         assert !busy()
@@ -329,11 +329,11 @@ test "a clipboard helper that stalls is killed and reported" {
             InjectorOptions.configure(if label == "wl-copy" { Options {} } else { restoring() })
             Desk.lacks("wtype")
             Desk.holds(label)
-            vox.contracts.Injector.start(1, "hello")?
+            nounn.contracts.Injector.start(1, "hello")?
             assert poll()? is .None
             advance(2_000)
             assert try { let _ = poll()?; false } catch {
-                vox.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
+                nounn.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
             }
             assert Desk.running() == 0 && Desk.delivered().is_empty() && Desk.clipboard() == "old"
             assert !busy()

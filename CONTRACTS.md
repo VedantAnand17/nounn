@@ -15,25 +15,25 @@ The source is authoritative: this page only says who owns what.
 
 ## Services
 
-Every service is called from the main loop of `vox` and never blocks it.
+Every service is called from the main loop of `nounn` and never blocks it.
 The last column says where the slow work happens.
 
 | Service | Implementer | Fake | Work runs on |
 |---|---|---|---|
-| `Mic` | `vox.mic` `MiniaudioMic` (N1) | `FakeMic` | Audio callback thread, through the C ring |
-| `AsrLink` | `vox.asr_client` `WorkerAsr` (N2) | `FakeAsrLink` | One `vox-asr`, `vox-whisper` or `vox-qwen-asr` process, chosen by the model's backend. Abort and reaping off the main loop. |
-| `Hotkeys` | `PortalHotkeys` (L1), `EvdevHotkeys` (L2), `X11Hotkeys` (L3), `vox.macos.hotkeys` (M1), `vox.windows.hotkeys` (W1a) | `FakeHotkeys` | Main loop on Linux and macOS. Hook thread on Windows. |
-| `Injector` | `DesktopInjector` (L4), `X11Injector` (L3), `vox.macos.inject` (M2), `vox.windows.inject` (W1b) | `FakeInjector` | Main loop, helper programs as children |
-| `Tray` | `DbusTray` (L5), `vox.macos.tray` (M3), `vox.windows.tray` (W1c) | `FakeTray` | Main loop |
-| `Notify` | `DbusNotify` (L5), `vox.macos.tray` (M3), `vox.windows.tray` (W1c) | `FakeNotify` | Main loop |
-| `Permissions` | `vox.macos.permissions` (M4) | `FakePermissions` | Main loop |
-| `Net` | `vox.net` `CurlNet` (C5S) | `FakeNet` | `curl` child and a background worker |
-| `Archive` | `vox.net` `LibArchive` (C5S) | `FakeArchive` | Background worker |
-| `Secrets` | `vox.app.linux` `SecretStore` | `FakeSecrets` | Main loop for at most 2 s when a key is first read or changed. `secret-tool` as a child, else a file with mode 0600. |
+| `Mic` | `nounn.mic` `MiniaudioMic` (N1) | `FakeMic` | Audio callback thread, through the C ring |
+| `AsrLink` | `nounn.asr_client` `WorkerAsr` (N2) | `FakeAsrLink` | One `nounn-asr`, `nounn-whisper` or `nounn-qwen-asr` process, chosen by the model's backend. Abort and reaping off the main loop. |
+| `Hotkeys` | `PortalHotkeys` (L1), `EvdevHotkeys` (L2), `X11Hotkeys` (L3), `nounn.macos.hotkeys` (M1), `nounn.windows.hotkeys` (W1a) | `FakeHotkeys` | Main loop on Linux and macOS. Hook thread on Windows. |
+| `Injector` | `DesktopInjector` (L4), `X11Injector` (L3), `nounn.macos.inject` (M2), `nounn.windows.inject` (W1b) | `FakeInjector` | Main loop, helper programs as children |
+| `Tray` | `DbusTray` (L5), `nounn.macos.tray` (M3), `nounn.windows.tray` (W1c) | `FakeTray` | Main loop |
+| `Notify` | `DbusNotify` (L5), `nounn.macos.tray` (M3), `nounn.windows.tray` (W1c) | `FakeNotify` | Main loop |
+| `Permissions` | `nounn.macos.permissions` (M4) | `FakePermissions` | Main loop |
+| `Net` | `nounn.net` `CurlNet` (C5S) | `FakeNet` | `curl` child and a background worker |
+| `Archive` | `nounn.net` `LibArchive` (C5S) | `FakeArchive` | Background worker |
+| `Secrets` | `nounn.app.shell` `SecretStore` | `FakeSecrets` | Main loop for at most 2 s when a key is first read or changed. `secret-tool` as a child, else a file with mode 0600. |
 
 The polish key exists only behind `Secrets`: settings hold the endpoint and model, and a `Snapshot` only says whether there is a key.
 
-`Event` and `Action` are internal to `vox.engine`, not contracts.
+`Event` and `Action` are internal to `nounn.engine`, not contracts.
 
 ## Changing a contract
 

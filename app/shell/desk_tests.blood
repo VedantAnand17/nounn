@@ -1,0 +1,128 @@
+/// What the loop makes of a desktop that asks for permissions and can lose a held key.
+namespace nounn.app.shell
+
+test "a key that is cancelled while held drops its recording, and the next press starts anew" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Mac)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            nounn.fakes.HotkeysCtl.push(.Down)
+            app.turns(mut doors, shelf, .Ready, 10)
+            assert app.session.phase() is .Arming
+            Stage.change({ mut s => s.cancelled = true })
+            // It looks at the shortcut again at once.
+            assert app.turn(mut doors, shelf, 20) == .Some(0)
+            assert app.session.phase() is .Idle && !Stage.scene().cancelled && app.keys is .Ready
+            assert nounn.fakes.InjectorCtl.sent().is_empty() && nounn.session.Store.snapshot()?.history.is_empty()
+            nounn.fakes.HotkeysCtl.push(.Down)
+            app.turns(mut doors, shelf, .Ready, 30)
+            assert app.session.phase() is .Arming
+        }
+    }
+}
+
+test "a permission that is taken away ends the hold, is explained once, and comes back by itself" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Mac)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            nounn.fakes.HotkeysCtl.push(.Down)
+            app.turns(mut doors, shelf, .Ready, 10)
+            app.turns(mut doors, shelf, .Waiting, 20)
+            assert app.session.phase() is .Idle && said() == ["Allow it."] && app.rearm.at is .None
+            app.turns(mut doors, shelf, .Ready, 30)
+            assert said().len() == 1 && app.keys is .Ready && bound() == 1
+        }
+    }
+}
+
+test "the desktop's own permissions fill the rows, and only a lost tap is opened again from there" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Mac)?
+            defer App.close(move app)
+            app.bind(shelf)
+            Stage.change({ mut s => s.permission = .Denied })
+            assert app.permissions().all({ row => row.state is .Denied })
+            app.turns(mut doors, shelf, .Waiting, 0)
+            for kind in [nounn.contracts.Permission.Microphone, .InputMonitoring] {
+                assert ask(mut app, shelf, .OpenPermission { kind }) == ok()
+            }
+            assert Stage.scene().asked == [.Microphone, .InputMonitoring] && bound() == 1
+            app.turns(mut doors, shelf, .Lost, 10)
+            assert ask(mut app, shelf, .OpenPermission { kind: .InputMonitoring }) == ok()
+            assert bound() == 2 && app.keys is .Waiting && app.rearm.at is .None && Stage.scene().asked.len() == 2
+        }
+    }
+}
+
+test "a listener this user may not have is refused with its reason" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            app.bind(shelf)
+            let next = shelf.with_mutex { mut l => l.settings.clone() }
+            next.chord = "Alt_R"
+            Stage.change({ mut s => s.barred = .Some("Not allowed.") })
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied) && !app.relisten
+            Stage.change({ mut s => s.barred = .None })
+            assert ask(mut app, shelf, .SetSettings { settings: next }) == ok() && app.relisten
+        }
+    }
+}
+
+test "the portal's late answer reaches the user and the permission row" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            Stage.change({ mut s => s.keys = .Waiting })
+            app.bind(shelf)
+            for (keys, state, count) in [(KeyState.Waiting, nounn.contracts.PermissionState.Unknown, 0u64), (.Ready, .Granted, 0), (.Denied, .Denied, 1), (.Unavailable, .Unknown, 2)] {
+                Stage.change({ mut s => s.keys = keys })
+                for now in 0..3 { let _ = app.turn(mut doors, shelf, now) }
+                assert app.permissions()[1] == nounn.contracts.PermissionRow { kind: .InputMonitoring, state }
+                assert said().len() == count
+            }
+            app.answer(shelf, .Command(nounn.contracts.Command { command_id: 1, action: .OpenPermission { kind: .InputMonitoring } }), 9)
+            assert nounn.fakes.HotkeysCtl.chords() == ["F8", "F8"] && app.keys is .Waiting
+            // Once the backend has answered, its word stands again.
+            Stage.change({ mut s => s.keys = .Ready })
+            let _ = app.turn(mut doors, shelf, 10)
+            assert app.keys is .Ready
+        }
+    }
+}

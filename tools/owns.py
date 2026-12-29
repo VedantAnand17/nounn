@@ -8,6 +8,15 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+REBRAND_BASE = "0461b818d094bf2f1b5e77408e47db2d53244b2f"
+REBRAND_ABI = {
+    "native/asr/abi_tests.blood",
+    "native/mic/abi_tests.blood",
+    "native/whisper/abi_tests.blood",
+    "native/asr/csrc/voice_bridge.h",
+    "native/mic/csrc/voice_bridge.h",
+}
+
 
 def git(*args):
     return (
@@ -21,11 +30,11 @@ def revision(ref):
 
 def assignment():
     if os.getenv("CI"):
-        return os.environ["VOX_CARD"], os.environ["BASE_SHA"], os.getenv("VOX_PREP")
+        return os.environ["NOUNN_CARD"], os.environ["BASE_SHA"], os.getenv("NOUNN_PREP")
     branch = git("symbolic-ref", "--short", "HEAD")
 
     def setting(key):
-        return git("config", "--default", "", "--get", f"branch.{branch}.vox-{key}")
+        return git("config", "--default", "", "--get", f"branch.{branch}.nounn-{key}")
 
     return setting("card"), setting("target") or "@{upstream}", setting("prep")
 
@@ -88,7 +97,7 @@ def verify(paths, allow, deny=()):
 def check(base, card_id, prep):
     policy = json.loads(Path(__file__).with_name("cards.json").read_text())
     card = policy["cards"][card_id]
-    deny = ["**/abi_tests.blood", "**/voice_bridge.h"] if card_id != "F1" else []
+    deny = [] if card_id == "F1" else ["**/abi_tests.blood", "**/voice_bridge.h"]
     prepared = set()
     allow = card["allow"]
     if card_id in ("N1", "N2", "C7", "F2", "M3", "W1a"):
@@ -111,7 +120,22 @@ def check(base, card_id, prep):
     changed |= paths("ls-files", "--others", "--exclude-standard", "-z")
     if Path("BLOCKED.md").exists():
         changed.add("BLOCKED.md")
-    verify(changed, allow, deny)
+    # Only the bootstrap push in ci.yml may rename these five ABI files.
+    renamed = (
+        changed & REBRAND_ABI if card_id == "Main" and base == REBRAND_BASE else set()
+    )
+    verify(changed - renamed, allow, deny)
+    verify(renamed, allow)
+    for name in sorted(renamed):
+        original = subprocess.check_output(["git", "show", f"{base}:{name}"])
+        expected = (
+            original.replace(b"vox", b"nounn")
+            .replace(b"Vox", b"Nounn")
+            .replace(b"VOX", b"NOUNN")
+        )
+        path = Path(name)
+        if not path.is_file() or path.read_bytes() != expected:
+            raise ValueError(f"outside card ownership: {name!r} is not an exact rename")
     # A symlink in a committed tree or index can be hidden by a local deletion.
     trees = [("ls-tree", "-r", "-z", "HEAD"), ("ls-files", "-s", "-z")]
     if prep:

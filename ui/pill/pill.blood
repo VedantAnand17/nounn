@@ -1,6 +1,6 @@
-/// The floating key. It goes down while vox listens and comes back up to type.
+/// The floating key. It goes down while Nounn listens and comes back up to type.
 /// A pure function of `Pill`: no services, no clock.
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 pub const W: f32 = 220.0
 pub const H: f32 = 40.0
@@ -27,7 +27,7 @@ const GLOW: u32 = 0xff4a1c
 const FAULT: u32 = 0xf2b417
 const FAULT_SIDE: u32 = 0x9c6f04
 
-/// Slots `vox-ui` fills with Familjen Grotesk. An empty slot falls back to the system sans.
+/// Slots `nounn-ui` fills with Familjen Grotesk. An empty slot falls back to the system sans.
 const FACE_TEXT: u8 = ui.FACE_USER
 const FACE_STRONG: u8 = ui.FACE_USER + 1
 
@@ -61,7 +61,7 @@ pub fn bar_height(level: f32) -> f32 { std.f32.max(3.0, unit(level) * BAR_MAX) }
 fn unit(level: f32) -> f32 { if level > 0.0 { std.f32.min(level, 1.0) } else { 0.0 } }
 
 /// Applies one wire frame of the current session.
-pub fn apply(mut p: Pill, face: vox.contracts.Face, level: f32) {
+pub fn apply(mut p: Pill, face: nounn.contracts.Face, level: f32) {
     match face {
         .Hidden => {
             p.face = .Hidden

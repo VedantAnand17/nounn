@@ -1,5 +1,5 @@
 /// Hotkey edges to engine events. Pure: the caller supplies monotonic milliseconds.
-namespace vox.engine
+namespace nounn.engine
 
 /// A press shorter than this is a tap, never a dictation.
 pub const TAP_MS: u64 = 150
@@ -27,7 +27,7 @@ pub fn Gesture.new(mode: Mode) -> Gesture { Gesture { mode } }
 
 /// Repeated Downs and unmatched Ups return `.None`.
 /// Do not `reset` for a returned `Cancel`: `Lock` still needs the tap behind it.
-pub fn Gesture.step(mut g: Gesture, edge: vox.contracts.HotkeyEdge, now_ms: u64) -> Option<Event> {
+pub fn Gesture.step(mut g: Gesture, edge: nounn.contracts.HotkeyEdge, now_ms: u64) -> Option<Event> {
     match edge {
         .Down => {
             if !(g.press is .Released) { return .None }

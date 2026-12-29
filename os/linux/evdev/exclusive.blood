@@ -1,6 +1,6 @@
 /// A socket lifetime is a binding generation. A failed generation cannot
 /// deliver an old release to the next binding.
-namespace vox.linux.evdev
+namespace nounn.linux.evdev
 
 /// `Lost` is for a reason that passes: a lock, a sleep, a new keyboard. The caller may `bind` again by itself.
 /// `Off` needs the user, above all after the panic chord.
@@ -23,11 +23,11 @@ priv fn finish(move state: Mutex<Client>) needs { VxEvdev } {
     let _ = VxEvdev.stop(handle)
 }
 
-pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus needs { VxEvdev } {
+pub layer ExclusiveHotkeys(program: str): nounn.contracts.Hotkeys, ExclusiveStatus needs { VxEvdev } {
     let state: Mutex<Client> = Mutex.new(Client {})
     defer finish(move state)
 
-    fn bind(chord: str) fails { vox.contracts.HostError } {
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
         let .Some(code) = key_code(chord) else { fail .Unsupported }
         state.with { mut c =>
             let _ = VxEvdev.stop(c.handle)
@@ -37,14 +37,14 @@ pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus
             c.status = .Waiting
             if c.handle == 0 {
                 c.status = .Off
-                fail vox.contracts.HostError.PermissionDenied
+                fail nounn.contracts.HostError.PermissionDenied
             }
         }
     }
 
     fn status() -> ExclusiveState { state.with { mut c => c.status } }
 
-    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
         state.with { mut c =>
             if c.reset {
                 c.reset = false

@@ -1,0 +1,303 @@
+/// What the app keeps: settings, history pages, and models that come and go.
+namespace nounn.app.shell
+
+const TINY: str = "whisper-test"
+/// SHA-256 of "abc".
+const SHA_ABC: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+/// One model of three bytes. Only the Whisper backend may be a single file, hence the V0.2 flag.
+fn tiny() -> nounn.models.Inventory fails { nounn.models.StoreError } {
+    let model = nounn.models.Model { id: TINY, backend: "whisper", languages: "en", license: "MIT", name: "Tiny"
+        files: ["one.bin"], archive_root: "", installed_bytes: 3
+        download: nounn.models.Download { url: "https://host/file", format: "bin", bytes: 3, sha256: SHA_ABC } }
+    nounn.models.inventory(std.json.encode(nounn.models.Catalog { schema_version: 1, models: [model] })
+        r#"{"schema_version":1,"archives":[]}"#, true)?
+}
+
+fn put_model(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(root, 0o700)?
+    std.sys.Fs.create_dir("$root/$TINY")?
+    std.sys.write_text("$root/$TINY/one.bin", "abc")?
+}
+
+fn open_in(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+    fails { nounn.models.StoreError, nounn.contracts.HostError } {
+    let inventory = tiny()?
+    // Like `main`, which carries on without the models that turn out damaged.
+    inventory.recover("$dir/models") ?? ()
+    std.sync.Shared.new_mutex(Library.open(move inventory, "$dir/models", Records { path: "$dir/nounn.db" })?)
+}
+
+/// The settings that a first run with Right Alt finds.
+fn first_run(dir: str) -> (nounn.contracts.Settings, bool) needs { std.sys.Fs, std.sys.Clock } fails { nounn.models.StoreError, nounn.contracts.HostError } {
+    let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/nounn.db" }, "Alt_R")?
+    (l.settings.clone(), l.salvaged)
+}
+
+fn row(id: i64, text: str) -> nounn.contracts.HistoryRow {
+    nounn.contracts.HistoryRow { id, at_ms: id * 10, raw: text.clone(), final: text.clone(), app: "", model: TINY, ms: 5 }
+}
+
+fn wide(rows: u64, text: str) -> nounn.contracts.Snapshot {
+    let history: Vec<nounn.contracts.HistoryRow> = []
+    for i in 0..rows { history.push(row((rows - i).to_i64(), text)) }
+    nounn.contracts.Snapshot { revision: 1, settings: first_settings(), devices: [], permissions: [], models: [], history, next: .None, rules: [] }
+}
+
+fn shown(bytes: Vec<u8>) -> nounn.contracts.UiMessage fails { std.Malformed } {
+    let left = bytes.clone()
+    let .Some(frame) = nounn.contracts.take_frame(mut left)? else { fail std.Malformed { at: 0 } }
+    nounn.contracts.read_ui_message(frame)?
+}
+
+test "settings and history outlive the process, and a missing model is forgotten" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        put_model("$dir/models")?
+        {
+            let shelf = open_in(dir)?
+            defer std.sync.Shared.release_mutex(move shelf)
+            assert shelf.with_mutex { mut l => l.settings == first_settings() }
+            let next = first_settings()
+            next.active_model = .Some("nothing")
+            assert try { shelf.with_mutex { mut l => l.save(next)? }; false } catch { nounn.contracts.HostError.PermissionDenied => true, _ => ? }
+            assert shelf.with_mutex { mut l => l.settings == first_settings() }
+            next.active_model = .Some(TINY)
+            next.chord = "Ctrl+F9"
+            shelf.with_mutex { mut l => l.save(next)? }
+            provide { AppStore(shelf) } {
+                let .Some(model) = nounn.session.Store.resolve(TINY) else { assert false; return }
+                assert model.dir == "$dir/models/$TINY" && nounn.session.Store.resolve("nothing") is .None
+                for text in ["one", "two", "three"] { nounn.session.Store.record(text, text, TINY, 7)? }
+                assert nounn.session.Store.snapshot()?.revision < nounn.session.Store.snapshot()?.revision
+            }
+        }
+        let again = open_in(dir)?
+        defer std.sync.Shared.release_mutex(move again)
+        assert again.with_mutex { mut l => l.settings.active_model == .Some(TINY) && l.settings.chord == "Ctrl+F9" }
+        let first = again.with_mutex { mut l =>
+            l.limit = 2
+            l.snapshot()?
+        }
+        assert first.history.map({ r => r.final.clone() }) == ["three", "two"] && first.next is .Some(_)
+        let last = again.with_mutex { mut l =>
+            l.before = first.next
+            l.snapshot()?
+        }
+        assert last.history.map({ r => r.final.clone() }) == ["one"] && last.next is .None
+        std.sys.Fs.remove("$dir/models/$TINY/one.bin")?
+        let bare = open_in(dir)?
+        defer std.sync.Shared.release_mutex(move bare)
+        assert bare.with_mutex { mut l => l.settings.active_model is .None && l.settings.chord == "Ctrl+F9" }
+        // What no longer decodes counts as never set.
+        bare.with_mutex { mut l => l.records.save_settings("{}")? }
+        let fresh = open_in(dir)?
+        defer std.sync.Shared.release_mutex(move fresh)
+        assert fresh.with_mutex { mut l => l.settings == first_settings() }
+    }
+}
+
+test "a database that cannot be read is an error, not an empty history" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text("${tmp.path()}/nounn.db", "this is no database, however long the text may be ".repeat(40))?
+        assert try {
+            std.sync.Shared.release_mutex(open_in(tmp.path())?)
+            false
+        } catch { nounn.contracts.HostError.Failed { .. } => true, _ => ? }
+    }
+}
+
+test "a snapshot too large for one frame keeps its newest rows and pages on from there" {
+    let small = fit(wide(3, "hi"))
+    assert small.rows == 3
+    let whole = shown(small.bytes)?
+    assert whole == nounn.contracts.UiMessage.Snapshot(wide(3, "hi"))
+    let part = fit(wide(40, "x".repeat(60_000)))
+    assert part.rows > 0 && part.rows < 40
+    match shown(part.bytes)? {
+        .Snapshot(s) => {
+            assert s.history.len() == part.rows && s.history[0].id == 40
+            let last = s.history[part.rows - 1]
+            assert s.next == .Some(nounn.contracts.Cursor { at_ms: last.at_ms, id: last.id })
+        }
+        .Pill(_) | .OpenMain(_) | .Reply(_) => assert false
+    }
+    // A single entry that alone is too large leaves room for everything but the history.
+    let none = fit(wide(1, "x".repeat(2_000_000)))
+    assert none.rows == 0 && shown(none.bytes)? is .Snapshot(_)
+}
+
+/// Runs the loop's end of a job until its thread is through.
+fn finish(move w: Work) -> str needs { nounn.contracts.Net, nounn.contracts.Archive, std.sys.Clock } {
+    for _ in 0..400 {
+        if w.turn() { return w.join() }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    w.cancel()
+    "too slow: ${w.join()}"
+}
+
+fn Work.begun(w: Work) needs { nounn.contracts.Net, nounn.contracts.Archive, nounn.fakes.NetCtl, std.sys.Clock } {
+    for _ in 0..400 {
+        if w.turn() || !nounn.fakes.NetCtl.downloads().is_empty() { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+/// The network of the main loop: it completes what the installer thread began.
+layer Mirror: nounn.contracts.Net needs { nounn.contracts.Net, nounn.fakes.NetCtl, std.sys.Fs } {
+    fn download_poll() -> Option<nounn.contracts.DownloadEnd> fails { nounn.contracts.HostError } {
+        let orders = nounn.fakes.NetCtl.downloads()
+        std.sys.write_text(orders[orders.len() - 1].1, "abc") ?? fail .DeviceLost
+        nounn.fakes.NetCtl.download_reply(.Done)
+        nounn.contracts.Net.download_poll()?
+    }
+    ..
+}
+
+test "a model is downloaded through the main loop, and deleted again" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = "${tmp.path()}/models"
+        let inventory = tiny()?
+        inventory.recover(root)?
+        provide { Mirror } {
+            let .Some(w) = Work.install(TINY, root, inventory.prepare(TINY)?) else { assert false; return }
+            assert finish(move w) == ""
+        }
+        assert nounn.fakes.NetCtl.downloads().len() == 1
+        assert std.sys.Fs.read_text("$root/$TINY/one.bin")? == "abc"
+        inventory.update(TINY, .Installed)?
+        let .Some(w) = Work.erase(TINY, root, inventory) else { assert false; return }
+        assert finish(move w) == ""
+        assert !std.sys.Fs.exists("$root/$TINY")?
+    }
+}
+
+test "a refused or cancelled download ends the thread and says why" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = "${tmp.path()}/models"
+        let inventory = tiny()?
+        inventory.recover(root)?
+        nounn.fakes.NetCtl.fail_next(.Unsupported)
+        let .Some(refused) = Work.install(TINY, root, inventory.prepare(TINY)?) else { assert false; return }
+        assert finish(move refused).contains("Transfer")
+        inventory.update(TINY, .Failed, 0, .Some(-1))?
+        let .Some(w) = Work.install(TINY, root, inventory.prepare(TINY)?) else { assert false; return }
+        w.begun()
+        w.cancel()
+        assert finish(move w).contains("Cancelled")
+        assert nounn.fakes.NetCtl.calls().contains("download_cancel")
+        assert !std.sys.Fs.exists("$root/$TINY")?
+    }
+}
+
+test "the relay hands archive jobs over and brings their end back" {
+    provide { std.sys.Host, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let relay = std.sync.Shared.new_mutex(Relay {})
+        defer std.sync.Shared.release_mutex(move relay)
+        let job = nounn.contracts.ArchiveJob { archive: "a", dest: "b", root: "root", required: []
+            skip_directories: [], skip_files: [], max_entries: 1, max_expanded_bytes: 1 }
+        // Nothing runs yet, so there is nothing to stop.
+        relay.with_mutex { mut r =>
+            r.orders.push(.StopExtract)
+            r.serve()
+        }
+        assert nounn.fakes.ArchiveCtl.calls().is_empty()
+        for end in [nounn.contracts.ArchiveEnd.Done, .Cancelled] {
+            relay.with_mutex { mut r =>
+                r.orders.push(.Extract { job: job.clone() })
+                if end is .Cancelled { r.orders.push(.StopExtract) }
+                r.serve()
+            }
+            nounn.fakes.ArchiveCtl.reply(.Done)
+            relay.with_mutex { mut r => r.serve() }
+            assert relay.with_mutex { mut r => r.archive.take() } == .Some(end)
+        }
+        nounn.fakes.ArchiveCtl.fail_next(.Unsupported)
+        relay.with_mutex { mut r =>
+            r.orders.push(.Extract { job: job.clone() })
+            r.serve()
+        }
+        assert relay.with_mutex { mut r => r.archive.take() } == .Some(.Failed { code: -1 })
+    }
+}
+
+test "settings from before 0.2 keep every choice and gain an empty polish setup" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let records = Records { path: "${tmp.path()}/nounn.db" }
+        records.prepare()?
+        records.save_settings(r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null}"#)?
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let want = first_settings()
+        want.chord = "Alt_R"
+        assert shelf.with_mutex { mut l => l.settings == want } && want.polish_endpoint == ""
+        want.polish_endpoint = "https://host/v1"
+        want.polish_model = "small"
+        shelf.with_mutex { mut l => l.save(want)? }
+        let again = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move again)
+        assert again.with_mutex { mut l => l.settings == want }
+    }
+}
+
+test "a first shortcut is only for someone who has saved none" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert first_run(tmp.path())? == (first_settings("Alt_R"), false)
+        let records = Records { path: "${tmp.path()}/nounn.db" }
+        for chord in ["F8", "Ctrl+F9"] {
+            records.save_settings(std.json.encode(first_settings(chord)))?
+            assert first_run(tmp.path())? == (first_settings(chord), false)
+        }
+    }
+}
+
+test "settings of another version keep every field that still makes sense" {
+    let mine = first_settings("Ctrl+F9")
+    mine.device_id = "usb \"2\""
+    mine.unload_ms = .None
+    mine.paste = .ShiftInsert
+    mine.polish_endpoint = "https://host/v1"
+    let whole = std.json.encode(mine)
+    let newer = "${whole[0..whole.len() - 1]},\"theme\":{\"dark\":[1,2]}}"
+    assert salvage(newer, "F8") == mine
+    let changed = newer.replace("\"ShiftInsert\"", "\"Telepathy\"").replace("\"unload_ms\":null", "\"unload_ms\":\"never\"")
+    let want = mine.clone()
+    want.paste = .CtrlV
+    want.unload_ms = .Some(UNLOAD_MS)
+    assert changed != newer && salvage(changed, "F8") == want
+    assert salvage("{\"mode\":\"Toggle\",\"chord\":\"F9\",\"dev", "F8").chord == "F9"
+    for text in ["", "null", "[]", "{}", "{\"theme\":1}"] { assert salvage(text, "Alt_R") == first_settings("Alt_R") }
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let records = Records { path: "${tmp.path()}/nounn.db" }
+        records.prepare()?
+        records.save_settings(newer)?
+        assert first_run(tmp.path())? == (mine, true)
+    }
+}
+
+fn writes(to_text: str, enabled: bool = true) -> nounn.store.Rule { nounn.store.Rule { id: 1, from_text: "x", to_text: to_text.clone(), enabled } }
+
+test "the hint for Whisper holds each enabled word once and never outgrows its window" {
+    assert prompt([]) == ""
+    assert prompt([writes("kubectl"), writes(" T3 Code "), writes("off", false), writes(""), writes("a\nb"), writes("x".repeat(49)), writes("kubectl"), writes("Qwen")]) == "Glossary: T3 Code, kubectl, Qwen."
+    let many: Vec<nounn.store.Rule> = []
+    for i in 0..300 { many.push(writes("word$i")) }
+    let words = std.text.split(prompt(many), ", ")
+    assert words.len() == 50 && words[49] == "word299." && words[0] == "Glossary: word250"
+    assert tokens("日本") == 8
+}

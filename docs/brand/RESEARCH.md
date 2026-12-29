@@ -44,8 +44,10 @@ No trademark search was run.
 
 ## The name
 
-The name stays `vox`.
-It is crowded, so these notes are kept.
+The name is `Nounn`, with lowercase `nounn` for commands, packages, namespaces, and paths.
+It was `vox` until December 2026.
+That name was too crowded, so it was dropped.
+The notes below are kept as the reason.
 
 ### Who else is called vox
 
@@ -59,14 +61,14 @@ A thorough search across GitHub, package registries, and web domains confirms **
 | **PyPI / npm / Crates** | **Taken** | `vox` is taken across major registries (forcing `jeffrichley/vox` to publish as `vox-core`). |
 | **Domains & Trademarks** | **Saturated** | `vox.com` (Vox Media), VOX Amplification (audio hardware trademark), `vox.rocks` (VOX Music Player), `vox.dev` / `vox.app` / `vox.sh` unavailable or collided. |
 
-### Names that were free when checked
+### Other names that were free when checked
 
-*Note: Before selecting these four, we checked and **eliminated** otherwise great names that ALREADY have direct open-source voice-dictation collisions on GitHub: `voxd` (`jakovius/voxd`, Linux `whisper.cpp` dictation!), `sotto` (`gevorggalstyan/sotto`, macOS local Whisper menu-bar dictation!), `steno` (`Ankit-Cherian/steno`, Apple Silicon `whisper.cpp` push-to-talk!), and `mora` (Kitsch Labs Tauri/Rust desktop dictation!).*
+*Note: Before listing these four, we checked and **eliminated** otherwise great names that ALREADY have direct open-source voice-dictation collisions on GitHub: `voxd` (`jakovius/voxd`, Linux `whisper.cpp` dictation!), `sotto` (`gevorggalstyan/sotto`, macOS local Whisper menu-bar dictation!), `steno` (`Ankit-Cherian/steno`, Apple Silicon `whisper.cpp` push-to-talk!), and `mora` (Kitsch Labs Tauri/Rust desktop dictation!).*
 
 | Candidate | Etymology & Resonance | CLI Feel | Voice-Dictation Collision Risk | Assessment |
 |---|---|---|---|---|
-| **Keep `vox`** | Latin *"voice"*. Short, iconic, instantly understood, already embedded in binaries (`vox`, `vox-ui`, `vox-asr`, `vox-keys`), udev rules, systemd unit, and `contracts`. | `vox` (3 chars, unbeatable) | **High** (especially vs `app-vox/vox`, `rtk-ai/vox`, and Homebrew Cask `VOX Music Player`). | **Best for right now** (zero code churn), with a scoped package or domain name when publishing. |
-| **`voco`** | Latin verb *"I call / I speak"* - direct twin of `vox`, action-oriented (holding a key invokes your voice). | `voco` (4 chars, fast, clean) | **Low** (no competing Whisper/dictation desktop repo found). | **#1 Rebrand Option** if the maintainer wants minimal phonetic distance from `vox` with dramatically cleaner searchability. |
-| **`takt`** | German/musical *"beat, pulse, cadence, tactility"*. Pure Braun / Teenage Engineering / Ghostty industrial energy - links the physical key-press (*tactile*) with speech rhythm. | `takt` (4 chars, sharp) | **Low** (no competing voice-dictation tool found). | **#1 Hardware-Instrument Option** - maximally memorable among developers, zero generic "voice/whispr/vox" fatigue. |
-| **`lilt`** | English *"spoken rhythm / crisp cadence"*. Human, light (`14.5 MiB` feel), memorable without sounding robotic. | `lilt` (4 chars, effortless) | **Low** (no competing dictation tool found). | **Strongest Human/Minimalist Option** - evokes effortless speech rather than heavy ML machinery. |
-| **`timbre`** | Acoustic *"tone color"*. High studio-audio authority, resonates with custom dictionary + multi-model precision. | `timbre` (6 chars) | **Low** (no competing dictation tool found). | **Strongest Studio-Audio Option** - slightly longer for CLI typing, great visual gravitas. |
+| **Keep `vox`** (rejected) | Latin *"voice"*. Short, iconic, instantly understood, then embedded in binaries (`vox`, `vox-ui`, `vox-asr`, `vox-keys`), udev rules, systemd unit, and `contracts`. | `vox` (3 chars, unbeatable) | **High** (especially vs `app-vox/vox`, `rtk-ai/vox`, and Homebrew Cask `VOX Music Player`). | **Rejected.** Keeping it meant zero code churn, but the package names, search results and domains were already taken. |
+| **`voco`** | Latin verb *"I call / I speak"* - direct twin of `vox`, action-oriented (holding a key invokes your voice). | `voco` (4 chars, fast, clean) | **Low** (no competing Whisper/dictation desktop repo found). | **Not chosen.** Minimal phonetic distance from `vox` with dramatically cleaner searchability. |
+| **`takt`** | German/musical *"beat, pulse, cadence, tactility"*. Pure Braun / Teenage Engineering / Ghostty industrial energy - links the physical key-press (*tactile*) with speech rhythm. | `takt` (4 chars, sharp) | **Low** (no competing voice-dictation tool found). | **Not chosen.** The hardware-instrument option: maximally memorable among developers, zero generic "voice/whispr/vox" fatigue. |
+| **`lilt`** | English *"spoken rhythm / crisp cadence"*. Human, light (`14.5 MiB` feel), memorable without sounding robotic. | `lilt` (4 chars, effortless) | **Low** (no competing dictation tool found). | **Not chosen.** The human, minimalist option: evokes effortless speech rather than heavy ML machinery. |
+| **`timbre`** | Acoustic *"tone color"*. High studio-audio authority, resonates with custom dictionary + multi-model precision. | `timbre` (6 chars) | **Low** (no competing dictation tool found). | **Not chosen.** The studio-audio option: slightly longer for CLI typing, great visual gravitas. |

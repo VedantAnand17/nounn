@@ -1,0 +1,30 @@
+/// The three permissions `nounn` needs on macOS: their state, the system dialog and the settings pane.
+namespace nounn.macos.permissions
+
+extern service VxMacPermission {
+    fn state(kind: i32) -> i32 = "vx_mac_permission"
+    fn request(kind: i32) = "vx_mac_permission_request"
+    fn pane(kind: i32) -> bool = "vx_mac_permission_pane"
+}
+
+/// `Failed` code: System Settings did not open.
+pub const E_SETTINGS: i32 = -30
+
+fn index(p: nounn.contracts.Permission) -> i32 {
+    match p { .Microphone => 0, .InputMonitoring => 1, .Accessibility => 2 }
+}
+
+fn state_of(code: i32) -> nounn.contracts.PermissionState {
+    match code { 1 => .Granted, 2 => .Denied, _ => .Unknown }
+}
+
+pub layer SystemPermissions: nounn.contracts.Permissions needs { VxMacPermission } {
+    fn status(p: nounn.contracts.Permission) -> nounn.contracts.PermissionState { state_of(VxMacPermission.state(index(p))) }
+
+    /// The system asks once by itself. After that only the pane can change anything.
+    fn open_settings(p: nounn.contracts.Permission) fails { nounn.contracts.HostError } {
+        if state_of(VxMacPermission.state(index(p))) is .Unknown {
+            VxMacPermission.request(index(p))
+        } else if !VxMacPermission.pane(index(p)) { fail .Failed { code: E_SETTINGS } }
+    }
+}

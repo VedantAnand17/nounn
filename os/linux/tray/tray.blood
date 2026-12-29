@@ -1,5 +1,5 @@
 /// StatusNotifierItem tray and desktop notifications over the session bus.
-namespace vox.linux.tray
+namespace nounn.linux.tray
 
 extern service VxTray {
     fn open(address: [u8]) -> u64 = "vx_tray_open"
@@ -22,7 +22,7 @@ pub service TrayStatus {
     fn visible() -> bool
 }
 
-priv fn check(code: i32) fails { vox.contracts.HostError } {
+priv fn check(code: i32) fails { nounn.contracts.HostError } {
     if code == -2 { fail .Unsupported }
     if code != 0 { fail .Failed { code } }
 }
@@ -35,12 +35,12 @@ priv fn close_notify(move state: Mutex<u64>) needs { VxTray } { VxTray.notify_cl
 /// The first `show` connects and returns before the icon appears. Read `wake_fd` after it.
 /// Poll until `.None` on every wake: that also draws the icon and answers the menu.
 /// The item registers again whenever the watcher restarts.
-pub layer DbusTray(address: str): vox.contracts.Tray, TrayStatus needs { VxTray } {
+pub layer DbusTray(address: str): nounn.contracts.Tray, TrayStatus needs { VxTray } {
     // Zero until the first `show`.
     let tray: Mutex<u64> = Mutex.new(0u64)
     defer close_tray(move tray)
 
-    fn show(face: vox.contracts.TrayFace) fails { vox.contracts.HostError } {
+    fn show(face: nounn.contracts.TrayFace) fails { nounn.contracts.HostError } {
         let index: i32 = match face {
             .Idle => 0
             .Listening => 1
@@ -54,7 +54,7 @@ pub layer DbusTray(address: str): vox.contracts.Tray, TrayStatus needs { VxTray 
         check(rc)?
     }
 
-    fn poll() -> Option<vox.contracts.TrayCommand> {
+    fn poll() -> Option<nounn.contracts.TrayCommand> {
         match tray.with({ mut t => VxTray.next(t) }) {
             1 => .Some(.Toggle)
             2 => .Some(.OpenSettings)
@@ -73,11 +73,11 @@ pub layer DbusTray(address: str): vox.contracts.Tray, TrayStatus needs { VxTray 
 
 /// `address` as for `DbusTray`. Works with or without a tray.
 /// Success means that the bus has the message, not that a desktop showed it.
-pub layer DbusNotify(address: str): vox.contracts.Notify needs { VxTray } {
+pub layer DbusNotify(address: str): nounn.contracts.Notify needs { VxTray } {
     let notifier: Mutex<u64> = Mutex.new(0u64)
     defer close_notify(move notifier)
 
-    fn send(title: str, body: str) fails { vox.contracts.HostError } {
+    fn send(title: str, body: str) fails { nounn.contracts.HostError } {
         // Desktops read the body as markup, and never the title.
         let text = body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         let rc = notifier.with { mut n =>

@@ -1,0 +1,32 @@
+/// The numbers shared with tray.m, and clicks on the real menu.
+namespace nounn.macos.tray
+
+test "faces and commands keep their numbers" {
+    assert face_index(.Idle) == 0 && face_index(.Listening) == 1 && face_index(.Working) == 2 && face_index(.Error) == 3
+    assert command_of(1) == .Some(.Toggle) && command_of(2) == .Some(.OpenSettings) && command_of(3) == .Some(.Quit)
+    assert command_of(0) is .None
+}
+
+test "codes become the errors of the contract" {
+    check(0)?
+    assert try { check(-2)?; false } catch { nounn.contracts.HostError.Unsupported => true, _ => ? }
+    assert try { check(-3)?; false } catch { nounn.contracts.HostError.Failed { code } => code == -3, _ => ? }
+}
+
+test "no deadline and a far one are not mixed up" {
+    assert nanos(.None) == -1 && nanos(.Some(0)) == 0 && nanos(.Some(std.u64.MAX)) == std.i64.MAX
+}
+
+@target(os: "macos")
+test "a click in the menu becomes its command, and a wait ends in time" {
+    provide { VxMacTray, MenuBarTray } {
+        nounn.contracts.Tray.show(.Listening)?
+        let tray = VxMacTray.open()
+        defer VxMacTray.close(tray)
+        VxMacTray.test_click(tray, 0)
+        VxMacTray.test_click(tray, 1)
+        VxMacTray.test_click(tray, 3)
+        assert VxMacTray.next(tray) == 1 && VxMacTray.next(tray) == 2 && VxMacTray.next(tray) == 3 && VxMacTray.next(tray) == 0
+        TrayStatus.wait([], .Some(1_000_000))
+    }
+}

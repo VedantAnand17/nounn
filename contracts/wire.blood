@@ -1,5 +1,5 @@
-/// Pipe frames between `vox`, `vox-asr` and `vox-ui`: u32 LE payload length, u8 tag, payload.
-namespace vox.contracts
+/// Pipe frames between `nounn`, `nounn-asr` and `nounn-ui`: u32 LE payload length, u8 tag, payload.
+namespace nounn.contracts
 
 pub const MAX_FRAME: u64 = 1_048_576
 

@@ -1,4 +1,4 @@
-namespace vox.asr
+namespace nounn.asr
 
 test "the speech detector opens from the last folder when the earlier ones have none" {
     provide { VxAsr } {

@@ -27,11 +27,12 @@
 *.wasm
 
 # Build outputs and local caches
-/vox
-/vox-ui
-/vox-asr
-/vox-whisper
-/vox-qwen-asr
+/nounn
+/nounn-ui
+/nounn-keys
+/nounn-asr
+/nounn-whisper
+/nounn-qwen-asr
 .blood-cache/
 .blood/
 target/

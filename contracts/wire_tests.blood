@@ -1,4 +1,4 @@
-namespace vox.contracts
+namespace nounn.contracts
 
 test "frames survive a split read" {
     let out = std.bytes.Bytes.new()

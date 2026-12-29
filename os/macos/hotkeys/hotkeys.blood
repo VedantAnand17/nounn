@@ -1,0 +1,151 @@
+/// Push-to-talk on macOS through the active event tap in hotkeys.c. It needs the Accessibility permission.
+namespace nounn.macos.hotkeys
+
+extern service VxMacTap {
+    fn trusted(prompt: bool) -> bool = "vx_tap_trusted"
+    fn open(code: u16) -> u64 = "vx_tap_open"
+    fn enabled(tap: u64) -> bool = "vx_tap_enabled"
+    fn fd(tap: u64) -> i32 = "vx_tap_fd"
+    fn next(tap: u64) -> i32 = "vx_tap_next"
+    fn close(tap: u64) = "vx_tap_close"
+}
+
+/// Results of `Tap.next`, the numbers of hotkey_queue.h.
+const CANCEL: i32 = -1
+const DOWN: i32 = 1
+const UP: i32 = 2
+
+/// hotkeys.c without its C, so that the rules below can be tested on any host.
+pub service Tap {
+    fn trusted() -> bool
+    /// Zero if there is no tap to be had.
+    fn open(code: u16) -> u64
+    fn enabled(tap: u64) -> bool
+    fn fd(tap: u64) -> i32
+    fn next(tap: u64) -> i32
+    fn close(tap: u64)
+}
+
+pub layer SystemTap: Tap needs { VxMacTap } {
+    fn trusted() -> bool { VxMacTap.trusted(false) }
+    fn open(code: u16) -> u64 { VxMacTap.open(code) }
+    fn enabled(tap: u64) -> bool { VxMacTap.enabled(tap) }
+    fn fd(tap: u64) -> i32 { VxMacTap.fd(tap) }
+    fn next(tap: u64) -> i32 { VxMacTap.next(tap) }
+    fn close(tap: u64) { VxMacTap.close(tap) }
+}
+
+/// Virtual key code of a single-key chord, in any case. The same keys as `vx_key_find` in state.h.
+pub fn key_code(chord: str) -> Option<u16> {
+    let name = chord.trim().replace("_", "").replace(" ", "")
+    let codes: [(str, u16); 40] = [
+        ("rightoption", 61), ("rightalt", 61), ("altr", 61), ("leftoption", 58), ("leftalt", 58), ("altl", 58)
+        ("rightcommand", 54), ("rightcmd", 54), ("superr", 54), ("leftcommand", 55), ("leftcmd", 55), ("superl", 55)
+        ("rightcontrol", 62), ("rightctrl", 62), ("controlr", 62), ("leftcontrol", 59), ("leftctrl", 59), ("controll", 59)
+        ("fn", 63), ("globe", 63)
+        ("f1", 122), ("f2", 120), ("f3", 99), ("f4", 118), ("f5", 96), ("f6", 97), ("f7", 98), ("f8", 100)
+        ("f9", 101), ("f10", 109), ("f11", 103), ("f12", 111), ("f13", 105), ("f14", 107), ("f15", 113)
+        ("f16", 106), ("f17", 64), ("f18", 79), ("f19", 80), ("f20", 90)
+    ]
+    for (known, code) in codes {
+        if std.text.eq_fold(name, known) { return .Some(code) }
+    }
+    .None
+}
+
+/// `Waiting` for the permission. `Lost` may be bound again without asking.
+@derive(Copy, Eq, Show)
+pub enum TapState { Waiting, Ready, Lost }
+
+/// What `Hotkeys` cannot say.
+pub service TapStatus {
+    fn status() -> TapState
+    /// True once after a press ended without a release. Its recording must not be delivered.
+    /// `poll` says nothing more until this has been read.
+    fn cancelled() -> bool
+}
+
+@derive(Copy)
+struct Keys {
+    /// Zero without a tap.
+    handle: u64 = 0
+    code: u16 = 0
+    status: TapState = .Waiting
+    down: bool = false
+    /// A rebind while held still owes the caller its `Up`.
+    release: bool = false
+    cancelled: bool = false
+}
+
+priv fn close_keys(move state: Mutex<Keys>) needs { Tap } {
+    let k = Mutex.into_inner(move state)
+    if k.handle != 0 { Tap.close(k.handle) }
+}
+
+fn Keys.open(mut k: Keys) needs { Tap } {
+    if !Tap.trusted() { k.status = .Waiting; return }
+    k.handle = Tap.open(k.code)
+    k.status = if k.handle == 0 { .Lost } else { .Ready }
+}
+
+fn Keys.shut(mut k: Keys) needs { Tap } {
+    if k.handle != 0 { Tap.close(k.handle) }
+    k.handle = 0
+    k.down = false
+}
+
+/// `bind` succeeds without the permission, and `poll` starts to listen once it is there.
+/// Read `wake_fd` again after every `bind` and `poll`.
+pub layer TapHotkeys: nounn.contracts.Hotkeys, TapStatus needs { Tap } {
+    let state: Mutex<Keys> = Mutex.new(Keys {})
+    defer close_keys(move state)
+
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
+        let .Some(code) = key_code(chord) else { fail .Unsupported }
+        state.with { mut k =>
+            // The queue tells a cancel first. An unread one must not become the release below.
+            if k.down && Tap.next(k.handle) == CANCEL {
+                k.cancelled = true
+                k.down = false
+            }
+            k.release = k.release || k.down
+            k.shut()
+            k.code = code
+            k.open()
+        }
+    }
+
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
+        state.with { mut k =>
+            if k.release {
+                k.release = false
+                return .Some(.Up)
+            }
+            if k.cancelled { return .None }
+            if k.handle == 0 {
+                if k.code != 0 && k.status is .Waiting { k.open() }
+                if k.handle == 0 { return .None }
+            }
+            match Tap.next(k.handle) {
+                DOWN => { k.down = true; .Some(.Down) }
+                UP => { k.down = false; .Some(.Up) }
+                CANCEL => {
+                    k.cancelled = true
+                    k.down = false
+                    if !Tap.enabled(k.handle) {
+                        k.shut()
+                        k.status = if Tap.trusted() { .Lost } else { .Waiting }
+                    }
+                    .None
+                }
+                _ => .None
+            }
+        }
+    }
+
+    fn wake_fd() -> Option<i32> { state.with { mut k => if k.handle == 0 { .None } else { .Some(Tap.fd(k.handle)) } } }
+
+    fn status() -> TapState { state.with { mut k => k.status } }
+
+    fn cancelled() -> bool { state.with { mut k => std.mem.replace(mut k.cancelled, false) } }
+}

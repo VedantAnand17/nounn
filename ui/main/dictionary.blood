@@ -1,14 +1,14 @@
-/// Dictionary: words vox mishears and what to write instead.
-namespace vox.ui.main
+/// Dictionary: words Nounn mishears and what to write instead.
+namespace nounn.ui.main
 
-/// How wide the word vox hears is, in the editor and in every row under it.
+/// How wide the word Nounn hears is, in the editor and in every row under it.
 const HEARD_W: f32 = 196.0
 const HEARD_NARROW_W: f32 = 110.0
 
 pub fn draw_dictionary(s: UiState, mut v: ui.View<TabMsg>) { draw_rules(s, V02, mut v) }
 
 /// Editing field 2 opens the rule with that id, or a blank one for "0".
-pub fn on_dictionary(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on_dictionary(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     if msg is .Edit { field, text } && field == 2 {
         s.drafts = ["", "", "0"]
         for r in s.snapshot.rules {
@@ -21,10 +21,10 @@ pub fn on_dictionary(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.C
 
 fn draw_rules(s: UiState, editable: bool, mut v: ui.View<TabMsg>) {
     if editable { draw_editor(s, mut v) } else {
-        callout(mut v, "later", "Coming in 0.2", "You will be able to replace words vox mishears.")
+        callout(mut v, "later", "Coming in 0.2", "You will be able to replace words Nounn mishears.")
     }
     if s.snapshot.rules.is_empty() {
-        if editable { empty(mut v, "empty", "Teach vox a word", "Names, acronyms and jargon it keeps getting wrong. They apply to the next thing you say.") }
+        if editable { empty(mut v, "empty", "Teach Nounn a word", "Names, acronyms and jargon it keeps getting wrong. They apply to the next thing you say.") }
         return
     }
     section(mut v, "rules", "", 10.0) { mut v =>
@@ -36,7 +36,7 @@ fn draw_rules(s: UiState, editable: bool, mut v: ui.View<TabMsg>) {
     }
 }
 
-fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
+fn draw_rule(r: nounn.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
     if is_narrow(mut v) {
         v.col("rule", ui.Box { gap: 2.0, align: .End }) { mut v => draw_rule_parts(r, editable, HEARD_NARROW_W, mut v) }
     } else {
@@ -44,7 +44,7 @@ fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
     }
 }
 
-fn draw_rule_parts(r: vox.contracts.Rule, editable: bool, heard_w: f32, mut v: ui.View<TabMsg>) {
+fn draw_rule_parts(r: nounn.contracts.Rule, editable: bool, heard_w: f32, mut v: ui.View<TabMsg>) {
     let from_st = v.style(text_style(if r.enabled { INK_3 } else { INK_OFF }, 14.0, FACE_TEXT))
     let to_st = v.style(text_style(if r.enabled { INK } else { INK_OFF }, 14.0, FACE_STRONG))
     v.row("about", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -84,16 +84,16 @@ fn draw_editor(s: UiState, mut v: ui.View<TabMsg>) {
 }
 
 /// The rule in the editor. An edited rule keeps its switch.
-fn draft_rule(s: UiState) -> Option<vox.contracts.Rule> {
+fn draft_rule(s: UiState) -> Option<nounn.contracts.Rule> {
     if s.drafts.len() != 3 { return .None }
     let id = std.num.parse_i64(s.drafts[2]) ?? 0
     let enabled = true
     for r in s.snapshot.rules { if r.id == id { enabled = r.enabled } }
-    .Some(vox.contracts.Rule { id, from_text: s.drafts[0].trim().clone(), to_text: s.drafts[1].trim().clone(), enabled })
+    .Some(nounn.contracts.Rule { id, from_text: s.drafts[0].trim().clone(), to_text: s.drafts[1].trim().clone(), enabled })
 }
 
 /// True once `next` holds the edited rule, so the editor can be cleared.
-fn rule_saved(s: UiState, next: vox.contracts.Snapshot) -> bool {
+fn rule_saved(s: UiState, next: nounn.contracts.Snapshot) -> bool {
     let .Some(d) = draft_rule(s) else { return true }
     d.from_text != "" && next.rules.any { r => r.from_text == d.from_text && r.to_text == d.to_text && (d.id == 0 || d.id == r.id) }
 }

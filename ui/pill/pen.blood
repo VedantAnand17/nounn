@@ -1,5 +1,5 @@
 /// The pen: one line of ink on paper that moves left. The louder you talk, the bigger it loops.
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 const PEN_W: f32 = 118.0
 const PEN_H: f32 = 32.0

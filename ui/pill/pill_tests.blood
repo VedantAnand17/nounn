@@ -1,4 +1,4 @@
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 priv struct Stage { w: ui.Scene<Msg>, sh: ui.Window }
 

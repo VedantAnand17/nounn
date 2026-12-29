@@ -36,7 +36,7 @@ int supervise(pid_t owner, int pulse) {
             if (ready > 0 && p[0].revents) break;
             if (ready <= 0 || milliseconds() >= deadline || eventfd_read(pulse, &beat)) {
                 pidfd_send_signal(pidfd, SIGKILL, NULL, 0);
-                fprintf(stderr, "vox-keys: watchdog stopped unresponsive filter\n");
+                fprintf(stderr, "nounn-keys: watchdog stopped unresponsive filter\n");
                 break;
             }
             panic |= beat >= PANIC_BEAT;
@@ -63,7 +63,7 @@ static int run(int pulse, unsigned code) {
     if (!failed && !start_guard(&f, stop)) failed = EXIT_LOST;
     if (failed) return failed;
     for (unsigned i = 0; i < f.count; i++)
-        fprintf(stderr, "vox-keys: desktop opened %s for %s\n", f.boards[i].output,
+        fprintf(stderr, "nounn-keys: desktop opened %s for %s\n", f.boards[i].output,
                 f.boards[i].path);
     failed = acquire(&f, pulse, stop);
     if (!failed && !pump(&f, pulse, stop)) failed = EXIT_LOST;
@@ -73,7 +73,7 @@ static int run(int pulse, unsigned code) {
     }
     release_all(&f);
     if (failed)
-        fprintf(stderr, "vox-keys: released all keyboards (%s)\n",
+        fprintf(stderr, "nounn-keys: released all keyboards (%s)\n",
                 failed == EXIT_PANIC ? "panic chord" : "busy, seat change or input failure");
     return failed;
 }
@@ -115,7 +115,7 @@ int vx_keys_supervise(void) {
     if (child < 0) return EXIT_LOST;
     if (!child) {
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(EXIT_LOST);
-        prctl(PR_SET_NAME, "vox-filter");
+        prctl(PR_SET_NAME, "nounn-filter");
         _exit(run(pulse, code));
     }
     close(0);

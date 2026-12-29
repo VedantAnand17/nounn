@@ -1,12 +1,12 @@
-# vox web demo
+# Nounn web demo
 
-A scripted dictation in the browser, drawn by the real `vox.ui.pill` and `vox.ui.main` through WebAssembly.
+A scripted dictation in the browser, drawn by the real `nounn.ui.pill` and `nounn.ui.main` through WebAssembly.
 It uses no microphone and no speech model.
 
 ```text
-script.blood ──▶ vox.contracts.Pill ──▶ vox.ui.pill ─┐
-     │                                               ├─▶ ui.web.Surface ─▶ surface.wasm ─▶ host.js ─▶ canvas
-     └────────▶ vox.contracts.Snapshot ─▶ vox.ui.main ┘
+script.blood ──▶ nounn.contracts.Pill ──▶ nounn.ui.pill ─┐
+     │                                                   ├─▶ ui.web.Surface ─▶ surface.wasm ─▶ host.js ─▶ canvas
+     └───────▶ nounn.contracts.Snapshot ─▶ nounn.ui.main ┘
 ```
 
 ## Build and open
@@ -25,13 +25,13 @@ A `file://` page cannot load the module.
 
 `ui/web/dist` is git-ignored and self-contained, so any static host can serve it.
 Serve `.wasm` as `application/wasm` and turn on compression.
-Set `VOX_DB` to use a separate Blood store.
+Set `NOUNN_DB` to use a separate Blood store.
 
 ## Test
 
 ```sh
 blood test ui/web
-blood run vox.ui.web.main
+blood run nounn.ui.web.main
 ```
 
 The second command plays one session without a window and exits 0 once its text lands.
@@ -41,7 +41,7 @@ The second command plays one session without a window and exits 0 once its text 
 | File | Holds |
 |---|---|
 | `script.blood` | The lines, sound levels and starting data |
-| `demo.blood` | State and messages, standing in for `vox` |
+| `demo.blood` | State and messages, standing in for `nounn` |
 | `view.blood` | The page layout |
 | `main.blood`, `planes.blood` | The Wasm exports `host.js` calls |
 | `index.html` | The host page |

@@ -1,4 +1,4 @@
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct MicState {
     calls: Calls = Calls {}
@@ -10,16 +10,16 @@ priv struct MicState {
 
 pub service MicCtl {
     fn calls() -> Vec<str>
-    fn fail_next(err: vox.contracts.HostError)
+    fn fail_next(err: nounn.contracts.HostError)
     fn push(pcm: [f32])
     fn drop_samples(count: u64)
     fn devices() -> Vec<str>
 }
 
-pub layer FakeMic: vox.contracts.Mic, MicCtl {
+pub layer FakeMic: nounn.contracts.Mic, MicCtl {
     let state: Shared<Mutex<MicState>> = Shared.new_mutex(MicState { samples: std.VecDeque.new() })
 
-    fn start(device: str) fails { vox.contracts.HostError } {
+    fn start(device: str) fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "start")?
             st.devices.push(device.clone())
@@ -27,10 +27,10 @@ pub layer FakeMic: vox.contracts.Mic, MicCtl {
         }
     }
 
-    fn read(mut out: [f32]) -> u64 fails { vox.contracts.HostError } {
+    fn read(mut out: [f32]) -> u64 fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
             attempt(mut st.calls, "read")?
-            if !st.active { fail vox.contracts.HostError.DeviceLost }
+            if !st.active { fail nounn.contracts.HostError.DeviceLost }
             let n: u64 = 0
             while n < out.len() && st.samples.pop_front() is .Some(value) {
                 out[n] = value
@@ -60,7 +60,7 @@ pub layer FakeMic: vox.contracts.Mic, MicCtl {
         state.with_mutex { mut st => st.calls.names.clone() }
     }
 
-    fn fail_next(err: vox.contracts.HostError) {
+    fn fail_next(err: nounn.contracts.HostError) {
         state.with_mutex { mut st => st.calls.error = .Some(err) }
     }
 

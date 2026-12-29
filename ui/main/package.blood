@@ -1,8 +1,8 @@
 Package {
-    name: "vox.ui.main"
+    name: "nounn.ui.main"
     caps: []
     deps: [
-        Dep { name: "vox.contracts" }
+        Dep { name: "nounn.contracts" }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
 }

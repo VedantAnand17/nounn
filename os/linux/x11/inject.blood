@@ -1,11 +1,11 @@
 /// X11 text delivery. Text the keyboard can type is typed. Everything else goes through the
 /// clipboard, which then gets its old text back.
-namespace vox.linux.x11
+namespace nounn.linux.x11
 
 /// Read once by each `start`.
 @derive(Copy, Eq, Show)
 pub struct Options {
-    pub paste: vox.contracts.PasteChord = .CtrlV
+    pub paste: nounn.contracts.PasteChord = .CtrlV
     /// Quiet time after the app last read the clipboard before the old text returns. Apps may
     /// read more than once per paste. `.None` leaves the dictated text there.
     pub restore_after_ms: Option<u32> = .Some(500)
@@ -14,7 +14,7 @@ pub struct Options {
 /// What the frozen `Injector` contract has no room for.
 pub service X11Clipboard {
     fn configure(options: Options)
-    /// Watch it for as long as `vox` runs, and call `Injector.poll` when it is ready, also with
+    /// Watch it for as long as `nounn` runs, and call `Injector.poll` when it is ready, also with
     /// no session. After `ClipboardOnly` or a restore, other apps read the clipboard from us.
     /// `.None` until the first `start`.
     fn wake_fd() -> Option<i32>
@@ -31,13 +31,13 @@ priv fn close_inject(move state: Mutex<Delivering>) needs { VxX11 } {
 /// `display` is normally empty, for `$DISPLAY`.
 /// Nothing is pressed while any key is down. After 2 s of that, or with no window in focus, the
 /// text stays on the clipboard. So it does if the app never reads it after the paste keys.
-pub layer X11Injector(display: str): vox.contracts.Injector, X11Clipboard needs { VxX11 } {
+pub layer X11Injector(display: str): nounn.contracts.Injector, X11Clipboard needs { VxX11 } {
     let state: Mutex<Delivering> = Mutex.new(Delivering {})
     defer close_inject(move state)
 
     fn configure(options: Options) { state.with { mut st => st.options = options } }
 
-    fn start(session_id: u64, text: str) fails { vox.contracts.HostError } {
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
         let rc = state.with { mut st =>
             let chord: u32 = match st.options.paste {
                 .CtrlV => 0
@@ -51,7 +51,7 @@ pub layer X11Injector(display: str): vox.contracts.Injector, X11Clipboard needs 
         if rc != 0 { fail host_error(rc) }
     }
 
-    fn poll() -> Option<vox.contracts.Delivery> fails { vox.contracts.HostError } {
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
         let result = state.with { mut st => VxX11.inject_poll(st.handle) }
         if result < 0 { fail host_error(result) }
         match result {

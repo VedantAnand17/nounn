@@ -1,10 +1,10 @@
 Package {
-    name: "vox.qwen_asr"
-    entry: "vox.qwen_asr.main"
+    name: "nounn.qwen_asr"
+    entry: "nounn.qwen_asr.main"
     caps: [.Fs, .Stdio]
     deps: [
-        Dep { name: "vox.contracts" }
-        Dep { name: "vox.asr", caps: [.Fs, .Stdio], allow_ffi: true }
+        Dep { name: "nounn.contracts" }
+        Dep { name: "nounn.asr", caps: [.Fs, .Stdio], allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["vx_qwen_*"]

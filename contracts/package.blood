@@ -1,4 +1,4 @@
 Package {
-    name: "vox.contracts"
+    name: "nounn.contracts"
     caps: []
 }

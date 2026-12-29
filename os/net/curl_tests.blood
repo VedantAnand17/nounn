@@ -1,4 +1,4 @@
-namespace vox.net
+namespace nounn.net
 
 priv fn wait_job(handle: u64) -> i32 needs { VxArchive, std.sys.Clock } {
     let timer = std.time.Timer.start()
@@ -13,16 +13,16 @@ test "credentials and HTTPS authority are validated before starting any process"
     provide { VxArchive, CurlNet } {
         for url in ["http://example", "https://", "https://:443", "https://a@b/", "https://a\\@b/",
                     "https://a:70000/", "https://a\r\nx", "https://a/\u{0}x"] {
-            assert try { vox.contracts.Net.post(url, "key", "{}", 4000)?; false } catch {
-                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            assert try { nounn.contracts.Net.post(url, "key", "{}", 4000)?; false } catch {
+                nounn.contracts.HostError.PermissionDenied => true, _ => ?
             }
         }
         for key in ["", "a\rx", "x\nheader", "a\u{0}x", "a b"] {
-            assert try { vox.contracts.Net.post("https://example", key, "{}", 4000)?; false } catch {
-                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            assert try { nounn.contracts.Net.post("https://example", key, "{}", 4000)?; false } catch {
+                nounn.contracts.HostError.PermissionDenied => true, _ => ?
             }
         }
-        assert vox.contracts.Net.post_poll()? is .None
+        assert nounn.contracts.Net.post_poll()? is .None
     }
 }
 
@@ -79,7 +79,7 @@ test "curl inherits proxies and certificate stores and no other variable" {
     provide { VxArchive, std.sys.Clock.Live } {
         let passed: Vec<str> = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY",
             "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"]
-        let secrets: Vec<str> = ["VOX_TEST_SECRET", "http_proxy", "https_proxy_password", "LD_PRELOAD_X", "CURL_HOME"]
+        let secrets: Vec<str> = ["NOUNN_TEST_SECRET", "http_proxy", "https_proxy_password", "LD_PRELOAD_X", "CURL_HOME"]
         for name in passed { assert VxArchive.test_setenv(name, "value of ${name}") == 0 }
         for name in secrets { assert VxArchive.test_setenv(name, "secret") == 0 }
         // The stand-in compares every value and fails on any name it does not expect.

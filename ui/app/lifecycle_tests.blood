@@ -1,28 +1,28 @@
-namespace vox.ui.app
+namespace nounn.ui.app
 
-fn feed(mut s: Shell, m: vox.contracts.UiMessage) fails { std.Malformed } {
+fn feed(mut s: Shell, m: nounn.contracts.UiMessage) fails { std.Malformed } {
     let out = std.bytes.Bytes.new()
-    vox.contracts.put_ui_message(mut out, m)?
+    nounn.contracts.put_ui_message(mut out, m)?
     s.receive(out.view_of())?
 }
 
-fn pill(session_id: u64, face: vox.contracts.Face, level: f32) -> vox.contracts.UiMessage {
-    .Pill(vox.contracts.Pill { session_id, face, level })
+fn pill(session_id: u64, face: nounn.contracts.Face, level: f32) -> nounn.contracts.UiMessage {
+    .Pill(nounn.contracts.Pill { session_id, face, level })
 }
 
-fn snapshot(revision: u64, chord: str) -> vox.contracts.UiMessage {
-    let next = vox.ui.main.new_state().snapshot
+fn snapshot(revision: u64, chord: str) -> nounn.contracts.UiMessage {
+    let next = nounn.ui.main.new_state().snapshot
     next.revision = revision
     next.settings.chord = chord.clone()
     .Snapshot(next)
 }
 
-fn failed(command_id: u64) -> vox.contracts.UiMessage {
-    .Reply(vox.contracts.Reply { command_id, error: .Some(vox.contracts.ReplyError { code: .Denied, message: "No." }) })
+fn failed(command_id: u64) -> nounn.contracts.UiMessage {
+    .Reply(nounn.contracts.Reply { command_id, error: .Some(nounn.contracts.ReplyError { code: .Denied, message: "No." }) })
 }
 
 /// Reads everything queued, `step` bytes at a time.
-fn drain(mut s: Shell, step: u64) -> Vec<vox.contracts.UiRequest> fails { std.Malformed } {
+fn drain(mut s: Shell, step: u64) -> Vec<nounn.contracts.UiRequest> fails { std.Malformed } {
     let buf: Vec<u8> = []
     loop {
         let next = s.unsent()
@@ -31,33 +31,33 @@ fn drain(mut s: Shell, step: u64) -> Vec<vox.contracts.UiRequest> fails { std.Ma
         buf.push_bytes(next.view_of()[0..n])
         s.wrote(n)
     }
-    let got: Vec<vox.contracts.UiRequest> = []
-    while vox.contracts.take_frame(mut buf)? is .Some(f) { got.push(vox.contracts.read_ui_request(f)?) }
+    let got: Vec<nounn.contracts.UiRequest> = []
+    while nounn.contracts.take_frame(mut buf)? is .Some(f) { got.push(nounn.contracts.read_ui_request(f)?) }
     got
 }
 
-fn chord(text: str) -> vox.ui.main.UiMsg {
-    let settings = vox.ui.main.new_state().snapshot.settings
+fn chord(text: str) -> nounn.ui.main.UiMsg {
+    let settings = nounn.ui.main.new_state().snapshot.settings
     settings.chord = text.clone()
     .Settings { msg: .Submit { action: .SetSettings { settings } } }
 }
 
 test "settings open, change and close without a recording, then the child waits ten seconds" {
     let s = Shell.new()
-    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .Settings }))?
+    feed(mut s, .OpenMain(nounn.contracts.OpenMain { tab: .Settings }))?
     feed(mut s, snapshot(1, "F8"))?
     assert s.main_open && s.pill.face is .Hidden && s.main.drafts == ["F8"]
     s.act(chord("F9"))
     let sent = drain(mut s, 3)?
     assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 1
     feed(mut s, snapshot(2, "F9"))?
-    feed(mut s, .Reply(vox.contracts.Reply { command_id: 1, error: .None }))?
+    feed(mut s, .Reply(nounn.contracts.Reply { command_id: 1, error: .None }))?
     assert s.main.error == "" && s.main.snapshot.settings.chord == "F9" && s.waiting.is_empty()
 
     assert !s.expired(50_000)
     s.main_open = false
     assert !s.expired(60_000) && !s.expired(69_999)
-    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .History }))?
+    feed(mut s, .OpenMain(nounn.contracts.OpenMain { tab: .History }))?
     assert !s.expired(70_000) && s.main.tab is .History
     s.main_open = false
     assert !s.expired(80_000) && !s.expired(89_999) && s.expired(90_000)
@@ -84,7 +84,7 @@ test "cancel goes out once and the pill stays until its own session hides" {
     feed(mut s, pill(4, .Listening, 0.5))?
     s.cancel()
     s.cancel()
-    assert drain(mut s, 100)? == [vox.contracts.UiRequest.Cancel { session_id: 4 }]
+    assert drain(mut s, 100)? == [nounn.contracts.UiRequest.Cancel { session_id: 4 }]
     assert s.pill.face is .Listening && !s.expired(0) && !s.expired(20_000)
     feed(mut s, pill(3, .Hidden, 0.0))?
     feed(mut s, pill(9, .Hidden, 0.0))?
@@ -98,7 +98,7 @@ test "cancel goes out once and the pill stays until its own session hides" {
     feed(mut s, pill(5, .Listening, 0.9))?
     assert s.pill.face is .Listening && s.pill.levels[23] == 0.9 && s.pill.levels[22] == 0.0
     s.cancel()
-    assert drain(mut s, 100)? == [vox.contracts.UiRequest.Cancel { session_id: 5 }]
+    assert drain(mut s, 100)? == [nounn.contracts.UiRequest.Cancel { session_id: 5 }]
 }
 
 test "a stalled reader fills the queue, then commands are refused and cancel still fits" {
@@ -164,7 +164,7 @@ test "the pump decodes input, answers on stdout and stops on garbage" {
         let s = Shell.new()
         assert p.pump(mut s) is .None
         let out = std.bytes.Bytes.new()
-        vox.contracts.put_ui_message(mut out, pill(2, .Listening, 0.5))?
+        nounn.contracts.put_ui_message(mut out, pill(2, .Listening, 0.5))?
         std.sys.Stdio.Capture.feed(out.view_of())
         assert p.pump(mut s) is .None && s.session == 0
         ready(mut p, STDIN, .Readable)?
@@ -177,8 +177,8 @@ test "the pump decodes input, answers on stdout and stops on garbage" {
         ready(mut p, STDOUT, .Writable)?
         assert p.pump(mut s) is .None
         let buf = std.sys.Stdio.Capture.stdout_bytes()
-        let .Some(f) = vox.contracts.take_frame(mut buf)? else { assert false; return }
-        assert vox.contracts.read_ui_request(f)? == .Cancel { session_id: 2 }
+        let .Some(f) = nounn.contracts.take_frame(mut buf)? else { assert false; return }
+        assert nounn.contracts.read_ui_request(f)? == .Cancel { session_id: 2 }
         std.sys.Stdio.Capture.feed([1, 0, 0, 0, 99, 0])
         ready(mut p, STDIN, .Readable)?
         assert p.pump(mut s) == .Some(PipeEnd.Garbage)
@@ -191,8 +191,8 @@ test "the scripted session draws a full pill" {
     let .Some(line) = describe_pill(s) else { assert false; return }
     assert line == "pill 220x40 pen 118x32"
     // One second of levels has moved the clock and left ink behind the pen.
-    assert s.pill.motion.now == vox.ui.pill.BARS * LEVEL_MS && s.pill.motion.ink.len() > 0
-    assert s.pill.motion.width == vox.ui.pill.W && s.pill.motion.energy > 0.5
+    assert s.pill.motion.now == nounn.ui.pill.BARS * LEVEL_MS && s.pill.motion.ink.len() > 0
+    assert s.pill.motion.width == nounn.ui.pill.W && s.pill.motion.energy > 0.5
     assert describe_pill(Shell.new()) is .None
 }
 
@@ -203,27 +203,27 @@ test "the pill sits bottom center whichever way the screen counts" {
     assert bottom_center(ui.Rect.new(100.0, 0.0, 1_000.0, 870.0), ui.Rect.new(100.0, 70.0, 1_000.0, 800.0), false) == (490.0, 118.0)
 }
 
-fn with_rows(revision: u64, ids: [i64]) -> vox.contracts.UiMessage {
-    let next = vox.ui.main.new_state().snapshot
+fn with_rows(revision: u64, ids: [i64]) -> nounn.contracts.UiMessage {
+    let next = nounn.ui.main.new_state().snapshot
     next.revision = revision
-    for id in ids { next.history.push(vox.contracts.HistoryRow { id, at_ms: id, raw: "a", final: "a", app: "", model: "", ms: 1 }) }
+    for id in ids { next.history.push(nounn.contracts.HistoryRow { id, at_ms: id, raw: "a", final: "a", app: "", model: "", ms: 1 }) }
     .Snapshot(next)
 }
 
-fn ending(ids: [i64]) -> Option<vox.ui.pill.End> fails { std.Malformed } {
+fn ending(ids: [i64]) -> Option<nounn.ui.pill.End> fails { std.Malformed } {
     let s = Shell.new()
     feed(mut s, with_rows(1, [7]))?
     feed(mut s, pill(1, .Working, 0.0))?
-    vox.ui.pill.tick(mut s.pill, 1_000)
+    nounn.ui.pill.tick(mut s.pill, 1_000)
     feed(mut s, with_rows(2, ids))?
     feed(mut s, pill(1, .Hidden, 0.0))?
     s.pill.motion.leaving
 }
 
 test "Done needs a new history row, so silence and Cancel leave quietly" {
-    assert ending([8, 7])? == .Some(vox.ui.pill.End.Done)
-    assert ending([7])? == .Some(vox.ui.pill.End.Quiet)
-    assert ending([])? == .Some(vox.ui.pill.End.Quiet)
+    assert ending([8, 7])? == .Some(nounn.ui.pill.End.Done)
+    assert ending([7])? == .Some(nounn.ui.pill.End.Quiet)
+    assert ending([])? == .Some(nounn.ui.pill.End.Quiet)
 }
 
 test "a refused pill ends the process unless the window is open" {
@@ -231,36 +231,36 @@ test "a refused pill ends the process unless the window is open" {
     assert !s.unseen(true)
     feed(mut s, pill(1, .Listening, 0.5))?
     assert s.unseen(true) && !s.unseen(false)
-    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .History }))?
+    feed(mut s, .OpenMain(nounn.contracts.OpenMain { tab: .History }))?
     assert !s.unseen(true)
     s.main_open = false
     assert s.unseen(true)
 }
 
 test "fonts ship beside the program on every system" {
-    let win = font_dirs(.Windows, .None, "C:\\Apps\\Vox\\vox-ui.exe")
-    assert win[0] == "C:\\Apps\\Vox\\fonts"
-    let mac = font_dirs(.Posix, .None, "/Applications/Vox.app/Contents/MacOS/vox-ui")
-    assert mac[1] == "/Applications/Vox.app/Contents/Resources/fonts"
-    let linux = font_dirs(.Posix, .Some("/data"), "/tmp/.mount_vox/usr/bin/vox-ui")
-    assert linux[0] == "/data/fonts" && linux[3] == "/tmp/.mount_vox/usr/share/vox/fonts"
-    assert font_dirs(.Posix, .None, "") == ["/usr/local/share/vox/fonts", "/usr/share/vox/fonts", "./fonts", "ui/fonts"]
+    let win = font_dirs(.Windows, .None, "C:\\Apps\\nounn\\nounn-ui.exe")
+    assert win[0] == "C:\\Apps\\nounn\\fonts"
+    let mac = font_dirs(.Posix, .None, "/Applications/Nounn.app/Contents/MacOS/nounn-ui")
+    assert mac[1] == "/Applications/Nounn.app/Contents/Resources/fonts"
+    let linux = font_dirs(.Posix, .Some("/data"), "/tmp/.mount_nounn/usr/bin/nounn-ui")
+    assert linux[0] == "/data/fonts" && linux[3] == "/tmp/.mount_nounn/usr/share/nounn/fonts"
+    assert font_dirs(.Posix, .None, "") == ["/usr/local/share/nounn/fonts", "/usr/share/nounn/fonts", "./fonts", "ui/fonts"]
 }
 
 test "fonts come from the first folder that has all three" {
     provide { std.sys.Host } {
         provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
-            let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("ui/app")?, "vox-ui")?
+            let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("ui/app")?, "nounn-ui")?
             defer std.r#test.TempDir.close_quiet(move tmp)
             let mine = "${tmp.path()}/fonts"
             std.sys.Fs.make_dir_all(mine)?
-            std.sim.EnvCtrl.set("VOX_DATA_DIR", tmp.path())
+            std.sim.EnvCtrl.set("NOUNN_DATA_DIR", tmp.path())
             for font in FONTS {
                 assert !has_fonts(mine) && font_dir() != .Some(mine.clone())
                 std.sys.write_text("$mine/${font.1}", "")?
             }
             assert font_dir() == .Some(mine.clone())
-            std.sim.EnvCtrl.set("VOX_DATA_DIR", "")
+            std.sim.EnvCtrl.set("NOUNN_DATA_DIR", "")
             assert font_dir() != .Some(mine.clone())
         }
     }

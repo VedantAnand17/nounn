@@ -48,7 +48,7 @@ uint64_t vx_evdev_start(const uint8_t *path, size_t len, uint16_t code) {
     }
     close(pair[1]);
     if (err) {
-        fprintf(stderr, "vox: cannot launch vox-keys (%s)\n", strerror(err));
+        fprintf(stderr, "nounn: cannot launch nounn-keys (%s)\n", strerror(err));
         close(pair[0]);
         free(c);
         return 0;

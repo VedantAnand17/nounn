@@ -1,16 +1,16 @@
 /// Starting the microphone and forwarding what it hears.
-namespace vox.session
+namespace nounn.session
 
 /// A microphone that opened but has delivered nothing by then never will.
 const ARMING_MS: u64 = 5_000
 
 /// An unplugged choice falls back to the default microphone. The setting stays, for when it returns.
-fn Session.start_mic(mut s: Session) needs { Effects } fails { vox.contracts.HostError } {
-    try { vox.contracts.Mic.start(s.settings.device_id)? } catch {
-        vox.contracts.HostError.DeviceLost => {
-            if s.settings.device_id == "" { fail vox.contracts.HostError.DeviceLost }
-            vox.contracts.Mic.start("")?
-            if !s.mic_told { alert("The chosen microphone is not connected. Vox is using the default one.") }
+fn Session.start_mic(mut s: Session) needs { Effects } fails { nounn.contracts.HostError } {
+    try { nounn.contracts.Mic.start(s.settings.device_id)? } catch {
+        nounn.contracts.HostError.DeviceLost => {
+            if s.settings.device_id == "" { fail nounn.contracts.HostError.DeviceLost }
+            nounn.contracts.Mic.start("")?
+            if !s.mic_told { alert("The chosen microphone is not connected. Nounn is using the default one.") }
             s.mic_told = true
             return
         }

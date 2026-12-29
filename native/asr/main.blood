@@ -1,16 +1,16 @@
 /// The worker owns the blocking side of both pipes. Only encoded events go to stdout.
-namespace vox.asr
+namespace nounn.asr
 
-fn send(e: vox.contracts.AsrEvent) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn send(e: nounn.contracts.AsrEvent) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let out = std.bytes.Bytes.new()
-    vox.contracts.put_asr_event(mut out, e)?
+    nounn.contracts.put_asr_event(mut out, e)?
     std.sys.Stdio.write_out(out.view_of())?
 }
 
-fn receive(mut buf: Vec<u8>) -> Option<vox.contracts.AsrCommand> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn receive(mut buf: Vec<u8>) -> Option<nounn.contracts.AsrCommand> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     loop {
-        if vox.contracts.take_frame(mut buf)? is .Some(frame) {
-            return .Some(vox.contracts.read_asr_command(frame)?)
+        if nounn.contracts.take_frame(mut buf)? is .Some(frame) {
+            return .Some(nounn.contracts.read_asr_command(frame)?)
         }
         let chunk = std.bytes.Bytes.new()
         if std.sys.Stdio.read_in(mut chunk)? == 0 {
@@ -21,7 +21,7 @@ fn receive(mut buf: Vec<u8>) -> Option<vox.contracts.AsrCommand> needs { std.sys
     }
 }
 
-fn run_model(w: vox.contracts.Warm, mut buf: Vec<u8>) -> Option<vox.contracts.Warm>
+fn run_model(w: nounn.contracts.Warm, mut buf: Vec<u8>) -> Option<nounn.contracts.Warm>
     needs { std.sys.Stdio, VxAsr } fails { std.sys.IoError, std.Malformed, NativeError } {
     let r = Recognizer.open(w)?
     defer Recognizer.close(move r)
@@ -89,7 +89,7 @@ fn serve() needs { std.sys.Stdio, VxAsr } fails { std.sys.IoError, std.Malformed
 pub fn main() -> u8 needs { std.sys.Stdio } {
     provide { VxAsr } {
         if !abi_matches() {
-            std.sys.Stdio.eprintln("vox-asr: voice_bridge ABI mismatch")
+            std.sys.Stdio.eprintln("nounn-asr: voice_bridge ABI mismatch")
             return 1
         }
         try { serve()?; 0 } catch {

@@ -1,6 +1,6 @@
 Package {
-    name: "vox.linux.keys"
-    entry: "vox.linux.keys.main"
+    name: "nounn.linux.keys"
+    entry: "nounn.linux.keys.main"
     caps: []
     ffi: Ffi {
         symbols: ["vx_keys_*"]

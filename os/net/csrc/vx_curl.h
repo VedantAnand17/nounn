@@ -1,10 +1,17 @@
-// Linux system curl. This file shares the worker and lifetime machinery in vx_archive.c.
+// System curl. This file shares the worker and lifetime machinery in vx_archive.c.
 #include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
+
+#ifdef __APPLE__
+#include <crt_externs.h>
+#define BODY_ARG "@/dev/fd/3"
+#else
+#define BODY_ARG "@/proc/self/fd/3"
+#endif
 
 enum { MAX_BODY = 1048576, MAX_DIAG = 16384 };
 
@@ -86,12 +93,17 @@ enum { PASSED_COUNT = sizeof(PASSED) / sizeof(*PASSED), ENV_MAX = PASSED_COUNT +
 // Runs before fork. The strings stay in `environ`, which the child then copies with the process.
 // A proxy would carry the key off this computer, so a request to a local server learns of none.
 static void curl_environment(char *env[ENV_MAX], bool local) {
+#ifdef __APPLE__
+    char **variables = *_NSGetEnviron();
+#else
+    char **variables = environ;
+#endif
     size_t n = 0;
     env[n++] = "PATH=/usr/bin:/bin";
     env[n++] = "LC_ALL=C";
     for (size_t i = 0; !local && i < PASSED_COUNT; ++i) {
         size_t len = strlen(PASSED[i]);
-        for (char **e = environ; e && *e; ++e) {
+        for (char **e = variables; e && *e; ++e) {
             if (strncmp(*e, PASSED[i], len) || (*e)[len] != '=') continue;
             env[n++] = *e;
             break;
@@ -100,8 +112,7 @@ static void curl_environment(char *env[ENV_MAX], bool local) {
     env[n] = NULL;
 }
 
-// This is the only data sent to curl's config parser. One atomic pipe write
-// before fork avoids SIGPIPE and cannot fill an empty Linux pipe.
+// This is the only data sent to curl's config parser. Writing before fork avoids SIGPIPE.
 static bool auth_config(int fd, const char *key) {
     char line[4096] = "header = \"Authorization: Bearer ";
     size_t n = strlen(line);
@@ -114,7 +125,7 @@ static bool auth_config(int fd, const char *key) {
     line[n++] = '"';
     line[n++] = '\n';
     bool ok = write_all(fd, line, n);
-    explicit_bzero(line, sizeof(line));
+    wipe(line, sizeof(line));
     return ok;
 }
 
@@ -123,6 +134,16 @@ static void close_pair(int pipefd[2]) {
         if (pipefd[i] >= 0) close(pipefd[i]);
         pipefd[i] = -1;
     }
+}
+
+// The caller closes both ends on failure, including a failed fcntl.
+static bool make_pipe(int pair[2]) {
+#ifdef __APPLE__
+    return pipe(pair) == 0 && fcntl(pair[0], F_SETFD, FD_CLOEXEC) == 0 &&
+           fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0;
+#else
+    return pipe2(pair, O_CLOEXEC) == 0;
+#endif
 }
 
 // Drain both streams independently until EOF and reap even on cancellation.
@@ -167,7 +188,7 @@ abort_child:
 static int execute(Job *j, char **argv, int body, uint64_t deadline) {
     int input[2] = {-1, -1}, out[2] = {-1, -1}, err[2] = {-1, -1};
     int rc = FAILED;
-    if (pipe2(input, O_CLOEXEC) || pipe2(out, O_CLOEXEC) || pipe2(err, O_CLOEXEC)) goto done;
+    if (!make_pipe(input) || !make_pipe(out) || !make_pipe(err)) goto done;
     // Without a key, curl reads an empty config and sends no Authorization header.
     if (body >= 0 && *j->spec && !auth_config(input[1], j->spec)) goto done;
     close(input[1]);
@@ -202,15 +223,20 @@ done:
 
 static void *post_worker(void *arg) {
     Job *j = arg;
-    char name[] = "/tmp/.vox-body-XXXXXX";
+    char name[] = "/tmp/.nounn-body-XXXXXX";
+#ifdef __APPLE__
+    int fd = mkstemp(name);
+#else
     int fd = mkostemp(name, O_CLOEXEC);
+#endif
     if (fd < 0) return finish(j, FAILED);
     // No directory entry survives even a crash. Only curl inherits this descriptor.
-    bool ok = !unlink(name) && !fchmod(fd, 0600) && write_all(fd, j->dest, strlen(j->dest))
+    bool ok = !unlink(name) && !fcntl(fd, F_SETFD, FD_CLOEXEC) && !fchmod(fd, 0600)
+              && write_all(fd, j->dest, strlen(j->dest))
               && lseek(fd, 0, SEEK_SET) == 0;
     char *argv[] = {"curl", "-q", "--config", "-", "--globoff", "--proto", loopback(j->source) ? "=http" : "=https",
         "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--fail",
-        "--header", "Content-Type: application/json", "--data-binary", "@/proc/self/fd/3",
+        "--header", "Content-Type: application/json", "--data-binary", BODY_ARG,
         "--write-out", "%{http_code}", "--url", j->source, NULL};
     j->response = malloc(MAX_BODY + 3);
     if (ok && j->response && !execute(j, argv, fd, j->limit) && j->length >= 3) {

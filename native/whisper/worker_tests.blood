@@ -1,19 +1,19 @@
-namespace vox.whisper
+namespace nounn.whisper
 
-fn failures(warm: vox.contracts.Warm) -> Vec<i32> needs { VxWhisper, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+fn failures(warm: nounn.contracts.Warm) -> Vec<i32> needs { VxWhisper, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl }
     fails { std.Malformed, std.sys.IoError } {
     let input = std.bytes.Bytes.new()
     for session_id in 1u64..=2 {
         let w = warm.clone()
         w.session_id = session_id
-        vox.contracts.put_asr_command(mut input, .Warm(w))?
+        nounn.contracts.put_asr_command(mut input, .Warm(w))?
     }
     std.sys.Stdio.Capture.feed(input.view_of())
     serve()?
     let buf = std.sys.Stdio.Capture.stdout_bytes()
     let codes: Vec<i32> = []
-    while vox.contracts.take_frame(mut buf)? is .Some(frame) {
-        let .Failed { session_id, code } = vox.contracts.read_asr_event(frame)? else { fail std.Malformed { at: 0 } }
+    while nounn.contracts.take_frame(mut buf)? is .Some(frame) {
+        let .Failed { session_id, code } = nounn.contracts.read_asr_event(frame)? else { fail std.Malformed { at: 0 } }
         assert session_id == codes.len() + 1
         codes.push(code)
     }
@@ -23,14 +23,14 @@ fn failures(warm: vox.contracts.Warm) -> Vec<i32> needs { VxWhisper, std.sys.Env
 
 test "failed Warm reports its session and permits another load without stdout logs" {
     provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
-        let missing = vox.contracts.Warm { session_id: 1, backend: .Whisper, dir: "/missing/model", threads: 4 }
+        let missing = nounn.contracts.Warm { session_id: 1, backend: .Whisper, dir: "/missing/model", threads: 4 }
         assert failures(missing)? == [-2, -2]
     }
 }
 
 test "a backend of the other worker is refused" {
     provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
-        let other = vox.contracts.Warm { session_id: 1, backend: .Moonshine, dir: "fixtures", threads: 4 }
+        let other = nounn.contracts.Warm { session_id: 1, backend: .Moonshine, dir: "fixtures", threads: 4 }
         assert failures(other)? == [-2, -2]
     }
 }

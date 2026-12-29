@@ -31,11 +31,17 @@ static char *copy_string(const char *s, size_t n) {
     return n ? strndup(s, n) : strdup("");
 }
 
+// Volatile stores cannot be removed when the buffer goes out of scope.
+static void wipe(char *data, size_t n) {
+    volatile char *p = data;
+    while (n--) *p++ = 0;
+}
+
 static void release_job(Job *j) {
     if (atomic_fetch_sub(&j->refs, 1) != 1) return;
     free(j->source);
     free(j->dest);
-    if (j->spec) explicit_bzero(j->spec, strlen(j->spec));
+    if (j->spec) wipe(j->spec, strlen(j->spec));
     free(j->spec);
     free(j->program);
     free(j->response);

@@ -8,27 +8,31 @@ from pathlib import Path
 
 # Package, direct production deps. Unqualified names are from the Blood distribution.
 GRAPH = {
-    "contracts": "vox.contracts",
-    "fakes": "vox.fakes vox.contracts",
-    "core/engine": "vox.engine vox.contracts",
-    "core/text": "vox.text",
-    "core/store": "vox.store sql sql.sqlite",
-    "core/models": "vox.models vox.contracts",
-    "core/polish": "vox.polish vox.contracts",
-    "core/session": "vox.session vox.contracts vox.engine vox.text vox.polish audio",
-    "native/mic": "vox.mic vox.contracts",
-    "native/asr": "vox.asr vox.contracts audio",
-    "native/asr_client": "vox.asr_client vox.contracts",
-    "native/whisper": "vox.whisper vox.contracts audio",
-    "native/qwen_asr": "vox.qwen_asr vox.contracts vox.asr",
-    "os/linux/keys": "vox.linux.keys",
-    "os/net": "vox.net vox.contracts",
-    "ui/main": "vox.ui.main ui vox.contracts",
-    "ui/pill": "vox.ui.pill ui vox.contracts",
-    "ui/app": "vox.ui.app ui ui.app vox.contracts vox.ui.main vox.ui.pill",
+    "contracts": "nounn.contracts",
+    "fakes": "nounn.fakes nounn.contracts",
+    "core/engine": "nounn.engine nounn.contracts",
+    "core/text": "nounn.text",
+    "core/store": "nounn.store sql sql.sqlite",
+    "core/models": "nounn.models nounn.contracts",
+    "core/polish": "nounn.polish nounn.contracts",
+    "core/session": "nounn.session nounn.contracts nounn.engine nounn.text nounn.polish audio",
+    "native/mic": "nounn.mic nounn.contracts",
+    "native/asr": "nounn.asr nounn.contracts audio",
+    "native/asr_client": "nounn.asr_client nounn.contracts",
+    "native/whisper": "nounn.whisper nounn.contracts audio",
+    "native/qwen_asr": "nounn.qwen_asr nounn.contracts nounn.asr",
+    "os/linux/keys": "nounn.linux.keys",
+    "os/net": "nounn.net nounn.contracts",
+    "ui/main": "nounn.ui.main ui nounn.contracts",
+    "ui/pill": "nounn.ui.pill ui nounn.contracts",
+    "ui/app": "nounn.ui.app ui ui.app nounn.contracts nounn.ui.main nounn.ui.pill",
 }
+GRAPH["app/shell"] = (
+    "nounn.app.shell nounn.contracts nounn.session nounn.store nounn.models nounn.polish "
+    "nounn.mic nounn.asr_client sql.sqlite"
+)
 REQUIRED = set(GRAPH)
-GRAPH["ui/web"] = "vox.ui.web ui ui.web vox.contracts vox.ui.pill vox.ui.main"
+GRAPH["ui/web"] = "nounn.ui.web ui ui.web nounn.contracts nounn.ui.pill nounn.ui.main"
 FFI = {
     "native/mic",
     "native/asr",
@@ -46,18 +50,18 @@ for system, services in {
 }.items():
     app = f"app/{system}"
     GRAPH[app] = (
-        f"vox.app.{system} vox.contracts vox.engine vox.session vox.text vox.store "
-        "vox.models vox.polish vox.mic vox.asr_client vox.net sql.sqlite"
+        f"nounn.app.{system} nounn.app.shell nounn.contracts nounn.engine nounn.session nounn.text nounn.store "
+        "nounn.models nounn.polish nounn.mic nounn.asr_client nounn.net sql.sqlite"
     )
     for service in services.split():
         folder = f"os/{system}/{service}"
-        GRAPH[folder] = f"vox.{system}.{service} vox.contracts"
+        GRAPH[folder] = f"nounn.{system}.{service} nounn.contracts"
         GRAPH[app] += " " + GRAPH[folder].split()[0]
         if folder != "os/linux/inject":
             FFI.add(folder)
     if system == "windows":
         GRAPH["os/windows/probe"] = (
-            "vox.windows.probe vox.contracts vox.windows.hotkeys vox.windows.inject vox.windows.tray"
+            "nounn.windows.probe nounn.contracts nounn.windows.hotkeys nounn.windows.inject nounn.windows.tray"
         )
 REQUIRED.update(k for k in GRAPH if k.startswith(("app/linux", "os/linux/")))
 
@@ -124,7 +128,7 @@ def references(path, name, allowed, ffi):
     source = re.sub(r"\s*\.\s*", ".", TOKEN_SUB.sub(code, text)).replace("r#", "")
     if not ffi and re.search(r"\b(?:extern|Unsafe|std\.ffi)\b", source):
         raise ValueError(f"{path}: FFI outside a bridge")
-    if name == "vox.engine":
+    if name == "nounn.engine":
         if re.search(r"\bneeds\b", source):
             raise ValueError(f"{path}: engine must be pure")
         # Permit propagation only in a catch block.
@@ -140,7 +144,7 @@ def references(path, name, allowed, ffi):
     for ns in re.findall(r"\bnamespace\s+([\w.]+)", source):
         if ns != name and not ns.startswith(name + "."):
             raise ValueError(f"{path}: foreign namespace {ns}")
-    for ref in re.findall(r"(?<![\w.])(?:vox|ui|sql|audio)(?:\.\w+)+", source):
+    for ref in re.findall(r"(?<![\w.])(?:nounn|ui|sql|audio)(?:\.\w+)+", source):
         candidates = [n for n in NAMES if ref == n or ref.startswith(n + ".")]
         if not candidates or max(candidates, key=len) not in allowed:
             raise ValueError(f"{path}: undeclared reference {ref}")
@@ -168,7 +172,10 @@ def check():
             raise ValueError(f"{root}: explicit caps required")
         if name != want or sorted(prod) != sorted(deps):
             raise ValueError(f"{root}: wrong production graph {name} -> {prod}")
-        program = root.startswith("app/") or root in (
+        program = root in (
+            "app/linux",
+            "app/macos",
+            "app/windows",
             "native/asr",
             "native/whisper",
             "native/qwen_asr",
@@ -180,9 +187,9 @@ def check():
         if p.get("entry") != (name + ".main" if program else None):
             raise ValueError(f"{root}: unexpected entry point")
         for dep in prod + test:
-            if dep.startswith("vox.") and dep not in names:
+            if dep.startswith("nounn.") and dep not in names:
                 raise ValueError(f"{root}: missing member {dep}")
-            if dep.split(".")[0] == "ui" and not name.startswith("vox.ui."):
+            if dep.split(".")[0] == "ui" and not name.startswith("nounn.ui."):
                 raise ValueError(f"{root}: renderer dependency")
         if (
             root
@@ -197,6 +204,10 @@ def check():
                 "os/linux/evdev",
                 "os/linux/keys",
                 "os/linux/x11",
+                "os/macos/hotkeys",
+                "os/macos/inject",
+                "os/macos/permissions",
+                "os/macos/tray",
             }
             and "ffi" not in p
         ):
@@ -238,25 +249,25 @@ def check():
 
 def audit(product, inputs, symbols, dynamic):
     """Check the pre-GC inputs, linked symbol table and runtime library closure."""
-    common = r"vox[._-]fakes|fake(?:mic|asrlink|injector|hotkeys|tray|notify|permissions|net|secrets|archive)\b"
-    renderer = r"wgpu|vox[._-]ui|blood\$ui[._]|libui(?:\.|_)"
+    common = r"nounn[._-]fakes|fake(?:mic|asrlink|injector|hotkeys|tray|notify|permissions|net|secrets|archive)\b"
+    renderer = r"wgpu|nounn[._-]ui|blood\$ui[._]|libui(?:\.|_)"
     sherpa = (
-        r"sherpa|onnx[_-]?runtime|vx_(?:asr|vad)_\w+|voice_asr|vox[._-]asr(?!_client)"
+        r"sherpa|onnx[_-]?runtime|vx_(?:asr|vad)_\w+|voice_asr|nounn[._-]asr(?!_client)"
     )
-    qwen = r"vox[._-]qwen|vx_qwen_"
+    qwen = r"nounn[._-]qwen|vx_qwen_"
     whisper = (
-        r"vox[._-]whisper|voice_whisper|\b_?vw_\w+|\b_?whisper_\w+|libwhisper|ggml"
+        r"nounn[._-]whisper|voice_whisper|\b_?vw_\w+|\b_?whisper_\w+|libwhisper|ggml"
     )
     worker = f"{sherpa}|{qwen}|{whisper}"
-    client = r"(?:vox[._-]|lib|[/\\])asr[_-]client"
-    mic = r"vox[._-]mic|vx_mic_|voice_mic|miniaudio|(?:lib|[/\\])mic\."
+    client = r"(?:nounn[._-]|lib|[/\\])asr[_-]client"
+    mic = r"nounn[._-]mic|vx_mic_|voice_mic|miniaudio|(?:lib|[/\\])mic\."
     forbidden = {
-        "vox": [renderer, worker, r"vx_keys_supervise"],
-        "vox-keys": [mic, renderer, worker, client, r"vx_evdev_"],
-        "vox-ui": [mic, worker, client],
-        "vox-asr": [mic, renderer, client, qwen, whisper],
-        "vox-qwen-asr": [mic, renderer, client, whisper],
-        "vox-whisper": [mic, renderer, client, sherpa, qwen],
+        "nounn": [renderer, worker, r"vx_keys_supervise"],
+        "nounn-keys": [mic, renderer, worker, client, r"vx_evdev_"],
+        "nounn-ui": [mic, worker, client],
+        "nounn-asr": [mic, renderer, client, qwen, whisper],
+        "nounn-qwen-asr": [mic, renderer, client, whisper],
+        "nounn-whisper": [mic, renderer, client, sherpa, qwen],
     }[product]
     for text, patterns in [
         (inputs, forbidden),
@@ -266,30 +277,34 @@ def audit(product, inputs, symbols, dynamic):
         match = re.search("|".join([common, *patterns]), text, re.IGNORECASE)
         if match:
             raise ValueError(f"{product}: forbidden link input {match[0]}")
-    if product in ("vox-asr", "vox-qwen-asr") and re.search(
+    if product in ("nounn-asr", "nounn-qwen-asr") and re.search(
         r"(?:sherpa|onnxruntime)[\w.-]*\.(?:so|dylib|dll)\b", inputs, re.IGNORECASE
     ):
         raise ValueError("dynamic ASR dependency")
     # Only the exact F1 stubs are exempt from positive controls.
     if (
-        product == "vox-asr"
+        product == "nounn-asr"
         and hashlib.sha256(Path("native/asr/main.blood").read_bytes()).hexdigest()
         != "4e403392211f9c04263f70de01e7b1d804afd8a413b1cf6f1ffdd27a3e719f4f"
         and not re.search(r"SherpaOnnxCreateOfflineRecognizer", symbols)
     ):
         raise ValueError("missing worker symbol")
-    if product == "vox-keys" and not re.search(r"\bvx_keys_supervise\b", symbols):
+    if product == "nounn-keys" and not re.search(r"\bvx_keys_supervise\b", symbols):
         raise ValueError("missing keyboard supervisor")
-    if product == "vox-qwen-asr" and not re.search(r"\bvx_qwen_\w+", symbols):
+    if product == "nounn-qwen-asr" and not re.search(r"\bvx_qwen_\w+", symbols):
         raise ValueError("missing Qwen symbol")
     # A build without Vulkan would still work, but many times slower.
-    if product == "vox-whisper" and not (
-        re.search(r"\bggml_backend_vk_init\b", symbols)
-        and re.search(r"\blibvulkan\.so", dynamic)
+    if (
+        product == "nounn-whisper"
+        and sys.platform == "linux"
+        and not (
+            re.search(r"\bggml_backend_vk_init\b", symbols)
+            and re.search(r"\blibvulkan\.so", dynamic)
+        )
     ):
         raise ValueError("missing Vulkan backend")
     if (
-        product == "vox-ui"
+        product == "nounn-ui"
         and hashlib.sha256(Path("ui/app/main.blood").read_bytes()).hexdigest()
         != "ad8ad39617ab9627d9a2c2da13297b4a4938f7eb902bf4ed994d1efcb16ff6de"
         and not re.search("wgpu", symbols + dynamic, re.IGNORECASE)

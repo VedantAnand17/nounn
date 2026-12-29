@@ -15,7 +15,7 @@ rpmbuild -bb --target x86_64 \
     --define "_topdir $work" \
     --define "_rpmdir $out" \
     --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
-    --define "vox_version $version" \
-    --define "vox_bins $bins" \
-    --define "vox_packaging $here" \
-    "$here/vox.spec"
+    --define "nounn_version $version" \
+    --define "nounn_bins $bins" \
+    --define "nounn_packaging $here" \
+    "$here/nounn.spec"

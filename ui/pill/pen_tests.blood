@@ -1,4 +1,4 @@
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 /// A pill that has heard `level` for `ms`, with a level every 40 ms and a frame every 8.
 fn heard(level: f32, ms: u64) -> Pill {

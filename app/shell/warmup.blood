@@ -1,0 +1,143 @@
+/// One process at a time on the GPU: the worker of a dictation, or hidden decodes for a new Whisper model.
+/// Those leave the compiled shaders in the driver's cache, so that the first dictation need not wait for them.
+/// Nobody hears how they ended: without them that dictation is slow, and nothing else is lost.
+namespace nounn.app.shell
+
+/// A driver that takes longer than this hangs.
+const WARMUP_MS: u64 = 120_000
+/// A killed process is gone within 160 ms on an RTX 3050, unless the driver holds on to it.
+const KILL_NS: u64 = 1_000_000_000
+const SIGKILL: i32 = 9
+
+pub service Gpu {
+    /// Warms the model up as soon as the GPU is free. Each gets one try, even if a dictation cuts it short.
+    fn installed(id: str, dir: str)
+    /// Call it before the files go. False if a process still reads them.
+    fn removed(id: str) -> bool
+    /// For a dictation, which goes first. False if the warmup is still there.
+    fn take() -> bool
+    /// The worker of the dictations has been told to go.
+    fn give()
+    /// Call it on every tick.
+    fn turn(idle: bool, now: u64)
+    /// The next `turn` may have something to do, and nothing else would wake the loop for it.
+    fn busy() -> bool
+}
+
+struct Fresh { id: str, dir: str }
+
+struct Warmup {
+    /// `nounn-whisper`.
+    program: str
+    queue: Vec<Fresh> = []
+    child: Option<std.sys.IoChild> = .None
+    /// The model that `child` reads.
+    id: str = ""
+    since: u64 = 0
+    /// A worker has a model loaded, even if nobody dictates.
+    taken: bool = false
+    /// Processes that were told to go and may still hold memory. Looked at until they are gone, before their numbers are used again.
+    leaving: Vec<u64> = []
+}
+
+/// False if the process outlives the wait, or if the wait fails. It has its signal, and a later call finds it gone.
+fn Warmup.end(mut w: Warmup, wait_ns: u64) -> bool needs { std.sys.Process } {
+    let .Some(child) = w.child.take() else { return true }
+    // 0 once it is reaped.
+    if child.pid() != 0 { std.sys.Process.kill(child.pid().to_u64(), SIGKILL) ?? () }
+    // A failed wait says nothing about the process. One that is gone already comes back as `Unknown` instead.
+    let exit = child.wait_within(wait_ns) ?? Option.None
+    if exit is .Some(_) {
+        std.sys.IoChild.abort(move child)
+        return true
+    }
+    w.keep(move child)
+    false
+}
+
+fn Warmup.keep(mut w: Warmup, move child: std.sys.IoChild) needs { std.sys.Process } {
+    if std.mem.replace(mut w.child, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
+}
+
+/// True if there is no child, once a finished or hung one is out of the way.
+fn Warmup.over(mut w: Warmup, now: u64) -> bool needs { std.sys.Process } {
+    let .Some(child) = w.child.take() else { return true }
+    let exit = child.try_wait() ?? Option.None
+    w.keep(move child)
+    if exit is .None && now < w.since + WARMUP_MS { return false }
+    w.end(0)
+}
+
+fn Warmup.turn(mut w: Warmup, idle: bool, now: u64) needs { std.sys.Process } {
+    if !w.over(now) { return }
+    // Any other refusal comes from a process that is still there.
+    w.leaving.retain({ pid => try { std.sys.Process.kill(pid, 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH } })
+    if !idle || w.taken || !w.leaving.is_empty() || w.queue.is_empty() { return }
+    let next = w.queue.remove(0) ?? return
+    let cmd = std.sys.command(w.program)
+    cmd.args = ["--warmup", next.dir.clone()]
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return
+    w.keep(move child)
+    w.id = next.id.clone()
+    w.since = now
+}
+
+fn open_gpu(program: str) -> std.sync.Mutex<Warmup> { std.sync.Mutex.new(Warmup { program: program.clone() }) }
+
+fn close_gpu(move state: std.sync.Mutex<Warmup>) needs { std.sys.Process } {
+    let Warmup { child, .. } = std.sync.Mutex.into_inner(move state)
+    if move child is .Some(c) { std.sys.IoChild.abort(move c) }
+}
+
+/// Sees every process that the app lets go, because the memory of a worker outlives its dismissal.
+pub layer SharedGpu(program: str): Gpu, nounn.asr_client.Reaper needs { std.sys.Process, nounn.asr_client.Reaper } {
+    let state: std.sync.Mutex<Warmup> = open_gpu(program)
+    defer close_gpu(move state)
+
+    fn installed(id: str, dir: str) {
+        state.with { mut w => if !w.queue.any({ f => f.id == id }) { w.queue.push(Fresh { id: id.clone(), dir: dir.clone() }) } }
+    }
+    fn removed(id: str) -> bool {
+        state.with { mut w =>
+            w.queue.retain({ f => f.id != id })
+            w.id != id || w.end(KILL_NS)
+        }
+    }
+    fn take() -> bool {
+        state.with { mut w =>
+            w.taken = w.end(KILL_NS)
+            w.taken
+        }
+    }
+    fn give() { state.with { mut w => w.taken = false } }
+    fn turn(idle: bool, now: u64) { state.with { mut w => w.turn(idle, now) } }
+    fn busy() -> bool { state.with { mut w => w.child is .Some(_) || !w.leaving.is_empty() || !w.queue.is_empty() && !w.taken } }
+
+    fn retire(move child: std.sys.IoChild, idle: bool) {
+        let pid = child.pid().to_u64()
+        if pid != 0 { state.with { mut w => w.leaving.push(pid) } }
+        nounn.asr_client.Reaper.retire(move child, idle)
+    }
+}
+
+/// No worker loads a model before the GPU is its own. The microphone records in the meantime.
+pub layer SoleAsr: nounn.contracts.AsrLink needs { nounn.contracts.AsrLink, Gpu } {
+    fn warm(session_id: u64, model: nounn.contracts.ModelRef) fails { nounn.contracts.HostError } {
+        if !Gpu.take() { fail nounn.contracts.HostError.DeviceLost }
+        nounn.contracts.AsrLink.warm(session_id, model)?
+    }
+    fn poll() -> Option<nounn.contracts.AsrEvent> fails { nounn.contracts.HostError } {
+        let event = nounn.contracts.AsrLink.poll()?
+        if event is .Some(.Exited) { Gpu.give() }
+        event
+    }
+    fn kill() {
+        nounn.contracts.AsrLink.kill()
+        Gpu.give()
+    }
+    ..
+}

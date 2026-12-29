@@ -12,38 +12,38 @@ import stage
 HERE = Path(__file__).resolve().parent
 VERSION = "0.1.0"
 EXPECTED = {
-    "usr/bin/vox",
-    "usr/bin/vox-keys",
-    "usr/bin/vox-asr",
-    "usr/bin/vox-qwen-asr",
-    "usr/bin/vox-ui",
-    "usr/bin/vox-whisper",
-    "usr/lib/systemd/user/vox.service",
-    "usr/lib/vox/libwgpu_native.so",
-    "usr/share/applications/vox.desktop",
-    "usr/share/icons/hicolor/scalable/apps/vox.svg",
-    "usr/share/licenses/vox/LICENSE",
-    "usr/share/licenses/vox/THIRD_PARTY.md",
-    "usr/share/licenses/vox/blood/LICENSE",
-    "usr/share/licenses/vox/blood/THIRD-PARTY-NOTICES.md",
-    "usr/share/licenses/vox/blood/UNICODE-LICENSE.txt",
-    "usr/share/licenses/vox/docs/licenses/Apache-2.0.txt",
-    "usr/share/licenses/vox/docs/licenses/bzip2.txt",
-    "usr/share/licenses/vox/docs/licenses/familjen-grotesk.txt",
-    "usr/share/licenses/vox/docs/licenses/kissfft.txt",
-    "usr/share/licenses/vox/docs/licenses/libarchive.txt",
-    "usr/share/licenses/vox/docs/licenses/spirv-headers.txt",
-    "usr/share/licenses/vox/docs/licenses/utf8proc.md",
-    "usr/share/licenses/vox/onnxruntime/ThirdPartyNotices.txt",
-    "usr/share/vox/70-vox-evdev.rules",
-    "usr/share/vox/71-vox-uinput.rules",
-    "usr/share/vox/archive-policy.json",
-    "usr/share/vox/autostart/vox.desktop",
-    "usr/share/vox/fonts/FamiljenGrotesk-Bold.ttf",
-    "usr/share/vox/fonts/FamiljenGrotesk-Regular.ttf",
-    "usr/share/vox/fonts/FamiljenGrotesk-SemiBold.ttf",
-    "usr/share/vox/models.json",
-    "usr/share/vox/silero_vad.onnx",
+    "usr/bin/nounn",
+    "usr/bin/nounn-keys",
+    "usr/bin/nounn-asr",
+    "usr/bin/nounn-qwen-asr",
+    "usr/bin/nounn-ui",
+    "usr/bin/nounn-whisper",
+    "usr/lib/systemd/user/nounn.service",
+    "usr/lib/nounn/libwgpu_native.so",
+    "usr/share/applications/nounn.desktop",
+    "usr/share/icons/hicolor/scalable/apps/nounn.svg",
+    "usr/share/licenses/nounn/LICENSE",
+    "usr/share/licenses/nounn/THIRD_PARTY.md",
+    "usr/share/licenses/nounn/blood/LICENSE",
+    "usr/share/licenses/nounn/blood/THIRD-PARTY-NOTICES.md",
+    "usr/share/licenses/nounn/blood/UNICODE-LICENSE.txt",
+    "usr/share/licenses/nounn/docs/licenses/Apache-2.0.txt",
+    "usr/share/licenses/nounn/docs/licenses/bzip2.txt",
+    "usr/share/licenses/nounn/docs/licenses/familjen-grotesk.txt",
+    "usr/share/licenses/nounn/docs/licenses/kissfft.txt",
+    "usr/share/licenses/nounn/docs/licenses/libarchive.txt",
+    "usr/share/licenses/nounn/docs/licenses/spirv-headers.txt",
+    "usr/share/licenses/nounn/docs/licenses/utf8proc.md",
+    "usr/share/licenses/nounn/onnxruntime/ThirdPartyNotices.txt",
+    "usr/share/nounn/70-nounn-evdev.rules",
+    "usr/share/nounn/71-nounn-uinput.rules",
+    "usr/share/nounn/archive-policy.json",
+    "usr/share/nounn/autostart/nounn.desktop",
+    "usr/share/nounn/fonts/FamiljenGrotesk-Bold.ttf",
+    "usr/share/nounn/fonts/FamiljenGrotesk-Regular.ttf",
+    "usr/share/nounn/fonts/FamiljenGrotesk-SemiBold.ttf",
+    "usr/share/nounn/models.json",
+    "usr/share/nounn/silero_vad.onnx",
 }
 
 
@@ -54,10 +54,10 @@ def run(*args, **kwargs):
 
 
 def stubs(folder, version=VERSION):
-    """Compile small ELF programs. vox-ui links wgpu with Blood's rpath."""
+    """Compile small ELF programs. nounn-ui links wgpu with Blood's rpath."""
     folder.mkdir(parents=True, exist_ok=True)
     for name in stage.PROGRAMS:
-        ui = name == "vox-ui"
+        ui = name == "nounn-ui"
         source = (
             "#include <stdio.h>\nunsigned wgpuGetVersion(void);\n"
             f'int main(void) {{ puts("{name} {version}");'
@@ -93,6 +93,22 @@ class Packaging(unittest.TestCase):
     def test_layout(self):
         self.assertEqual(tree(self.root), EXPECTED)
 
+    def test_desktop_identity(self):
+        share = self.root / "usr/share"
+        for folder, program in (
+            ("applications", "nounn"),
+            ("nounn/autostart", "/usr/bin/nounn"),
+        ):
+            entry = (share / folder / "nounn.desktop").read_text().splitlines()
+            for field in ("Name=Nounn", f"Exec={program}", "Icon=nounn"):
+                self.assertIn(field, entry)
+        icon = share / "icons/hicolor/scalable/apps/nounn.svg"
+        self.assertEqual(
+            icon.read_bytes(), (stage.ROOT / "branding/app-icon.svg").read_bytes()
+        )
+        service = self.root / "usr/lib/systemd/user/nounn.service"
+        self.assertIn("ExecStart=/usr/bin/nounn", service.read_text().splitlines())
+
     def test_modes(self):
         for path in [self.root, *self.root.rglob("*")]:
             program = path.is_dir() or path.parent.name == "bin"
@@ -100,9 +116,9 @@ class Packaging(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, mode, path)
 
     def test_ui_finds_the_private_library(self):
-        ui = self.root / "usr/bin/vox-ui"
-        self.assertEqual(run(ui), f"vox-ui {VERSION}\n")
-        library = (self.root / "usr/lib/vox/libwgpu_native.so").resolve()
+        ui = self.root / "usr/bin/nounn-ui"
+        self.assertEqual(run(ui), f"nounn-ui {VERSION}\n")
+        library = (self.root / "usr/lib/nounn/libwgpu_native.so").resolve()
         paths = [
             Path(line.split()[2]).resolve()
             for line in run("ldd", ui).splitlines()
@@ -154,7 +170,7 @@ class Packaging(unittest.TestCase):
     def test_rejects_a_missing_program(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
-            with self.assertRaisesRegex(ValueError, "missing .*vox"):
+            with self.assertRaisesRegex(ValueError, "missing .*nounn"):
                 stage.stage(Path(tmp), out)
             self.assertFalse(out.exists())
 
@@ -165,12 +181,17 @@ class Packaging(unittest.TestCase):
         env = dict(os.environ, TMPDIR=str(work))
         run(HERE / "build-deb.sh", VERSION, self.bins, self.tmp / "out", env=env)
         self.assertEqual(list(work.iterdir()), [], "leftover work files")
-        deb = self.tmp / f"out/vox_{VERSION}_amd64.deb"
+        deb = self.tmp / f"out/nounn_{VERSION}_amd64.deb"
+        self.assertEqual(run("dpkg-deb", "-f", deb, "Package").strip(), "nounn")
+        self.assertEqual(
+            run("dpkg-deb", "-f", deb, "Maintainer").strip(),
+            "Nounn packagers <packaging@nounn.invalid>",
+        )
 
         listing = [line.split() for line in run("dpkg-deb", "-c", deb).splitlines()]
         self.assertEqual({line[1] for line in listing}, {"root/root"})
         files = {line[5][2:] for line in listing if not line[0].startswith("d")}
-        self.assertEqual(files, EXPECTED | {"usr/share/doc/vox/copyright"})
+        self.assertEqual(files, EXPECTED | {"usr/share/doc/nounn/copyright"})
 
         control = self.tmp / "control"
         run("dpkg-deb", "-e", deb, control)
@@ -198,30 +219,31 @@ class Packaging(unittest.TestCase):
             (tools / name).chmod(0o755)
         env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
         run(HERE / "build-appimage.sh", VERSION, self.bins, self.tmp / "app", env=env)
-        self.assertTrue((self.tmp / f"app/vox-{VERSION}-x86_64.AppImage").is_file())
+        self.assertTrue((self.tmp / f"app/nounn-{VERSION}-x86_64.AppImage").is_file())
         system = {
-            "usr/lib/systemd/user/vox.service",
-            "usr/share/vox/autostart/vox.desktop",
+            "usr/lib/systemd/user/nounn.service",
+            "usr/share/nounn/autostart/nounn.desktop",
         }
         extra = {
             ".DirIcon",
             "AppRun",
-            "vox.desktop",
-            "vox.svg",
-            "usr/share/licenses/vox/appimage-runtime/LICENSE",
-            "usr/share/vox/fixtures/silero_vad.onnx",
+            "nounn.desktop",
+            "nounn.svg",
+            "usr/share/licenses/nounn/appimage-runtime/LICENSE",
+            "usr/share/nounn/fixtures/silero_vad.onnx",
         }
         self.assertEqual(tree(image), EXPECTED - system | extra)
+        self.assertEqual(run(image / "AppRun", "--version"), f"nounn {VERSION}\n")
 
     def test_udev_rules(self):
-        rules = sorted((self.root / "usr/share/vox").glob("*.rules"))
+        rules = sorted((self.root / "usr/share/nounn").glob("*.rules"))
         self.assertEqual(
-            [r.name for r in rules], ["70-vox-evdev.rules", "71-vox-uinput.rules"]
+            [r.name for r in rules], ["70-nounn-evdev.rules", "71-nounn-uinput.rules"]
         )
         for rule in rules:
             text = rule.read_text()
             self.assertLess(rule.name, "73-seat-late.rules")
-            self.assertIn(f"/usr/share/vox/{rule.name} /etc/udev/rules.d/", text)
+            self.assertIn(f"/usr/share/nounn/{rule.name} /etc/udev/rules.d/", text)
             self.assertIn(
                 "udevadm trigger --subsystem-match=input --subsystem-match=misc", text
             )
@@ -235,8 +257,8 @@ class Packaging(unittest.TestCase):
         shutil.which("desktop-file-validate"), "needs desktop-file-utils"
     )
     def test_desktop_files(self):
-        for name in ("applications", "vox/autostart"):
-            file = self.root / "usr/share" / name / "vox.desktop"
+        for name in ("applications", "nounn/autostart"):
+            file = self.root / "usr/share" / name / "nounn.desktop"
             self.assertEqual(run("desktop-file-validate", file), "")
 
     def test_scripts(self):

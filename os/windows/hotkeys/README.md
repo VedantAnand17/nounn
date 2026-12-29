@@ -3,6 +3,7 @@
 | File | Purpose |
 |---|---|
 | `state.h` | Key table and press state. No Windows headers. |
+| `hotkey_queue.h` | Queue between the hook and the app. A test keeps it equal to the copy for macOS. |
 | `state_test.c` | Every transition, on any host |
 | `hotkeys.c` | Hook thread and Win32 calls |
 | `test.c` | The native callbacks, without installing a hook or generating input |
@@ -46,13 +47,13 @@ A desktop switch during a claimed press therefore sends VX_CANCEL.
 After the switch, auto-repeat cannot start a new press and the release passes through so the key cannot stay stuck.
 A new press within 500 ms of returning may be taken for auto-repeat and ignored.
 
-Vox's injector must set `dwExtraInfo` to `VX_INJECT_TAG`.
+Nounn's injector must set `dwExtraInfo` to `VX_INJECT_TAG`.
 All other injected keys count, so PowerToys and AutoHotkey remaps work.
 
 ## Limits
 
 The hook applies to the caller's desktop.
-It gets no keys while an elevated window has focus, unless Vox is elevated too.
+It gets no keys while an elevated window has focus, unless Nounn is elevated too.
 Windows can silently remove a slow hook.
 Keep a recording limit and provide a visible retest action.
 Before application integration, exercise layout changes, pre-held Ctrl, both release orders, SendInput, UAC, lock and Electron menus on native Windows.

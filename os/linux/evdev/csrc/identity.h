@@ -4,8 +4,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 
-#define MIRROR_NAME "Vox keyboard"
-#define MIRROR_PHYS "vox/keys/"
+#define MIRROR_NAME "Nounn keyboard"
+#define MIRROR_PHYS "nounn/keys/"
 #define MIRROR_ID {BUS_VIRTUAL, 0x5658, 0x4b42, 1}
 
 /* Independent exclusions, including uinput devices that claim BUS_USB. */

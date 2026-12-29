@@ -1,0 +1,45 @@
+/// The database, open only while something uses it. That is a few times a minute at most, and an
+/// idle `nounn` then keeps no page cache.
+namespace nounn.app.shell
+
+struct Records { path: str }
+
+struct Shown { page: nounn.store.Page, rules: Vec<nounn.store.Rule> }
+
+const NO_DATABASE: nounn.contracts.HostError = .Failed { code: -1 }
+
+fn Records.prepare(r: Records) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.migrate()? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.settings(r: Records) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.get_setting(SETTINGS_KEY)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.save_settings(r: Records, json: str) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.set_setting(SETTINGS_KEY, json)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.show(r: Records, limit: u32, before: Option<nounn.store.Cursor>) -> Shown
+    needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try {
+        provide { sql.sqlite.Open(r.path, .{}) } { Shown { page: nounn.store.list_history(limit, before)?, rules: nounn.store.list_rules()? } }
+    } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.add(r: Records, row: nounn.store.NewHistory) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { let _ = nounn.store.add_history(row)? } } catch { _ => fail NO_DATABASE }
+}
+
+/// False if there is no such row, here and below.
+fn Records.delete_history(r: Records, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.delete_history(id)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.delete_rule(r: Records, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.delete_rule(id)? } } catch { _ => fail NO_DATABASE }
+}
+
+fn Records.save_rule(r: Records, rule: nounn.store.Rule) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { let _ = nounn.store.save_rule(rule)? } } catch { _ => fail NO_DATABASE }
+}

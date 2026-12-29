@@ -1,4 +1,4 @@
-namespace vox.store
+namespace nounn.store
 
 priv const TRICKY: str = "Robert'); DROP TABLE history;-- \"q\" % _ \\ 👩‍💻 ZÜRICH\n日本"
 
@@ -199,7 +199,7 @@ test "settings round trip, overwrite and stay separate" {
 test "rules insert, update, list by ID and delete" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
         migrate()?
-        let a = save_rule(Rule { id: 0, from_text: "vox", to_text: "Vox", enabled: true })?
+        let a = save_rule(Rule { id: 0, from_text: "nounn", to_text: "Nounn", enabled: true })?
         let b = save_rule(Rule { id: 0, from_text: TRICKY, to_text: "🎙️", enabled: false })?
         assert a > 0 && b > a
         assert get_rule(b)? == .Some(Rule { id: b, from_text: TRICKY, to_text: "🎙️", enabled: false })

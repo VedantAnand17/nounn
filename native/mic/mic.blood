@@ -1,5 +1,5 @@
 /// Native microphone capture and polling.
-namespace vox.mic
+namespace nounn.mic
 
 pub const ABI_VERSION: u32 = 1
 
@@ -17,7 +17,7 @@ extern service VxMic {
 
 pub fn abi_matches() -> bool needs { VxMic } { VxMic.abi_version() == ABI_VERSION }
 
-priv fn host_error(code: i32) -> vox.contracts.HostError {
+priv fn host_error(code: i32) -> nounn.contracts.HostError {
     match code {
         -1 => .PermissionDenied
         -2 => .Unsupported
@@ -29,7 +29,7 @@ priv fn host_error(code: i32) -> vox.contracts.HostError {
 /// Owned capture stream. The only sink for a handle is close.
 pub linear struct NativeMic { priv handle: u64 }
 
-pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { vox.contracts.HostError } {
+pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { nounn.contracts.HostError } {
     if !abi_matches() { fail .Unsupported }
     let handle: u64 = 0
     let rc = VxMic.open(device, mut handle)
@@ -37,11 +37,11 @@ pub fn NativeMic.open(device: str) -> NativeMic needs { VxMic } fails { vox.cont
     NativeMic { handle }
 }
 
-pub fn NativeMic.read(m: NativeMic, mut out: [f32]) -> u64 needs { VxMic } fails { vox.contracts.HostError } {
+pub fn NativeMic.read(m: NativeMic, mut out: [f32]) -> u64 needs { VxMic } fails { nounn.contracts.HostError } {
     read_samples(m.handle, mut out)?
 }
 
-priv fn read_samples(handle: u64, mut out: [f32]) -> u64 needs { VxMic } fails { vox.contracts.HostError } {
+priv fn read_samples(handle: u64, mut out: [f32]) -> u64 needs { VxMic } fails { nounn.contracts.HostError } {
     let n = VxMic.read(handle, mut out)
     if n < 0 { fail host_error(n.to_i32()) }
     n.to_u64()
@@ -60,23 +60,23 @@ priv fn release_mic(move state: Mutex<Option<NativeMic>>) needs { VxMic } {
     if Mutex.into_inner(move state) is .Some(m) { NativeMic.close(move m) }
 }
 
-pub layer MiniaudioMic: vox.contracts.Mic needs { VxMic } {
+pub layer MiniaudioMic: nounn.contracts.Mic needs { VxMic } {
     let state: Mutex<Option<NativeMic>> = Mutex.new(.None)
     defer release_mic(move state)
 
-    fn start(device: str) fails { vox.contracts.HostError } {
+    fn start(device: str) fails { nounn.contracts.HostError } {
         state.with { mut slot =>
-            if slot.is_some() { fail vox.contracts.HostError.Failed { code: -5 } }
+            if slot.is_some() { fail nounn.contracts.HostError.Failed { code: -5 } }
             let m = NativeMic.open(device)?
             let previous = std.mem.replace(mut slot, .Some(move m))
             if move previous is .Some(old) { NativeMic.close(move old) }
         }
     }
 
-    fn read(mut out: [f32]) -> u64 fails { vox.contracts.HostError } {
+    fn read(mut out: [f32]) -> u64 fails { nounn.contracts.HostError } {
         // Mic is non-shareable. No other operation can close the stream during a read.
         let handle = state.with { mut slot =>
-            if slot is .Some(m) { m.handle } else { fail vox.contracts.HostError.DeviceLost }
+            if slot is .Some(m) { m.handle } else { fail nounn.contracts.HostError.DeviceLost }
         }
         read_samples(handle, mut out)?
     }

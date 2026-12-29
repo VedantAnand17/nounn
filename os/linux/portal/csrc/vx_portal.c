@@ -135,7 +135,7 @@ static void send_call(Portal *p, DBusMessage *m, Step step) {
     dbus_message_unref(m);
 }
 
-static void token(const Portal *p, char out[24]) { snprintf(out, 24, "vox%u", p->token); }
+static void token(const Portal *p, char out[24]) { snprintf(out, 24, "nounn%u", p->token); }
 
 /* Closes a request with its options. The token names the object that will carry the Response. */
 static void put_request_options(Portal *p, DBusMessageIter *args, bool session) {

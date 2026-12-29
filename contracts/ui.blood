@@ -1,5 +1,5 @@
 /// Frozen UI schema and its strict JSON codec. PLAN.md section 2 is normative.
-namespace vox.contracts
+namespace nounn.contracts
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Face { Hidden, Listening, Working, Error }

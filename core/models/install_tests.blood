@@ -1,4 +1,4 @@
-namespace vox.models
+namespace nounn.models
 
 priv const BIN: str = "whisper-test"
 priv const SHA_ABC: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -12,8 +12,8 @@ priv fn tiny() -> Inventory fails { StoreError } {
 }
 
 test "single binary publishes only verified bytes and deletion respects residency and locks" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
-        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nounn-model")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
         let inv = tiny()?
@@ -26,7 +26,7 @@ test "single binary publishes only verified bytes and deletion respects residenc
         assert t.progress().state is .Installed
         assert std.sys.Fs.read_text("${base}/one.bin")? == "abc"
         assert !std.sys.Fs.exists("${base}.part")? && !std.sys.Fs.exists("${base}.tmp")?
-        assert vox.fakes.NetCtl.calls().is_empty() && vox.fakes.ArchiveCtl.calls().is_empty()
+        assert nounn.fakes.NetCtl.calls().is_empty() && nounn.fakes.ArchiveCtl.calls().is_empty()
         inv.recover(root)?
         inv.select(.Some(BIN))?
         assert try { inv.delete(root, BIN)?; false } catch { StoreError.Denied => true, _ => ? }
@@ -46,8 +46,8 @@ test "single binary publishes only verified bytes and deletion respects residenc
 }
 
 test "bad SHA and oversize remove partials without publishing" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
-        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nounn-model")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
         let base = "${root}/${BIN}"
@@ -64,8 +64,8 @@ test "bad SHA and oversize remove partials without publishing" {
 }
 
 test "crash recovery removes staging preserves a resumable partial and retries tombstones" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, vox.fakes.FakeArchive } {
-        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "vox-model")?
+    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nounn-model")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
         let base = "${root}/${BIN}"
@@ -99,31 +99,31 @@ test "bundled Silero is verified in place and release filtering precedes disk ac
     }
 }
 
-priv layer ScriptNet: vox.contracts.Net needs { vox.contracts.Net, vox.fakes.NetCtl, std.sys.Fs } {
-    fn download_poll() -> Option<vox.contracts.DownloadEnd> fails { vox.contracts.HostError } {
-        let result = vox.contracts.Net.download_poll()?
+priv layer ScriptNet: nounn.contracts.Net needs { nounn.contracts.Net, nounn.fakes.NetCtl, std.sys.Fs } {
+    fn download_poll() -> Option<nounn.contracts.DownloadEnd> fails { nounn.contracts.HostError } {
+        let result = nounn.contracts.Net.download_poll()?
         if result is .None {
-            let downloads = vox.fakes.NetCtl.downloads()
+            let downloads = nounn.fakes.NetCtl.downloads()
             let part = downloads[0].1.clone()
             assert (std.sys.Fs.read_text(part) ?? "") == "a"
             std.sys.write_text(part, "abc") ?? fail .DeviceLost
-            vox.fakes.NetCtl.download_reply(.Done)
+            nounn.fakes.NetCtl.download_reply(.Done)
         }
         result
     }
     ..
 }
 
-priv layer ScriptArchive: vox.contracts.Archive needs { vox.contracts.Archive, vox.fakes.ArchiveCtl, std.sys.Fs } {
-    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } {
-        let result = vox.contracts.Archive.poll()?
+priv layer ScriptArchive: nounn.contracts.Archive needs { nounn.contracts.Archive, nounn.fakes.ArchiveCtl, std.sys.Fs } {
+    fn poll() -> Option<nounn.contracts.ArchiveEnd> fails { nounn.contracts.HostError } {
+        let result = nounn.contracts.Archive.poll()?
         if result is .None {
-            let jobs = vox.fakes.ArchiveCtl.jobs()
+            let jobs = nounn.fakes.ArchiveCtl.jobs()
             let job = jobs[0]
             assert job.root == "root" && job.required[0].name == "model"
             assert !(std.sys.Fs.exists(job.dest.replace(".tmp", "")) ?? true)
             std.sys.write_text("${job.dest}/model", "abc") ?? fail .DeviceLost
-            vox.fakes.ArchiveCtl.reply(.Done)
+            nounn.fakes.ArchiveCtl.reply(.Done)
         }
         result
     }
@@ -131,7 +131,7 @@ priv layer ScriptArchive: vox.contracts.Archive needs { vox.contracts.Archive, v
 }
 
 test "a partial download passes exact policy to Archive before a single directory publication" {
-    provide { std.sys.SystemFs, vox.fakes.FakeNet, vox.fakes.FakeArchive, ScriptNet, ScriptArchive, std.sys.Clock.Test } {
+    provide { std.sys.SystemFs, nounn.fakes.FakeNet, nounn.fakes.FakeArchive, ScriptNet, ScriptArchive, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "archive")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
@@ -148,7 +148,7 @@ test "a partial download passes exact policy to Archive before a single director
         t.run(root)?
         assert std.sys.Fs.read_text("${root}/tiny/model")? == "abc"
         assert !std.sys.Fs.exists("${root}/tiny.tmp")? && !std.sys.Fs.exists("${root}/tiny.part")?
-        assert vox.fakes.ArchiveCtl.calls() == ["start", "poll", "poll"]
+        assert nounn.fakes.ArchiveCtl.calls() == ["start", "poll", "poll"]
     }
 }
 
@@ -163,7 +163,7 @@ test "a worker can observe cancellation from the owner before download starts" {
         transfer.cancel()
         scope {
             let worker = fork {
-                provide { vox.fakes.FakeNet, vox.fakes.FakeArchive, std.sys.Clock.Test } {
+                provide { nounn.fakes.FakeNet, nounn.fakes.FakeArchive, std.sys.Clock.Test } {
                     try { transfer.run(root)?; false } catch {
                         StoreError.Cancelled => true
                         StoreError.Busy => false
@@ -184,14 +184,14 @@ test "a worker can observe cancellation from the owner before download starts" {
 }
 
 /// Unpacks what the job of `nested` asks for.
-priv layer FolderArchive: vox.contracts.Archive needs { std.sys.Fs } {
-    fn start(job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+priv layer FolderArchive: nounn.contracts.Archive needs { std.sys.Fs } {
+    fn start(job: nounn.contracts.ArchiveJob) fails { nounn.contracts.HostError } {
         for f in job.required {
             std.sys.Fs.make_dir_all("${job.dest}/${std.path.parent(f.name) ?? ""}") ?? fail .DeviceLost
             std.sys.write_text("${job.dest}/${f.name}", "abc") ?? fail .DeviceLost
         }
     }
-    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } { .Some(.Done) }
+    fn poll() -> Option<nounn.contracts.ArchiveEnd> fails { nounn.contracts.HostError } { .Some(.Done) }
     fn cancel() {}
 }
 
@@ -206,7 +206,7 @@ priv fn nested() -> Inventory fails { StoreError } {
 }
 
 test "a model with a folder is installed, recovered and deleted, and damage inside the folder is found" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, FolderArchive } {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, FolderArchive } {
         for damage in ["", "short", "missing", "extra", "link", "folder-link"] {
             let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nested")?
             defer std.r#test.TempDir.close_quiet(move tmp)

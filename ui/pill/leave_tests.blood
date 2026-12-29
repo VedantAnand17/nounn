@@ -1,4 +1,4 @@
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 /// Lets `ms` pass in 60 Hz frames and returns the biggest step the key took in one of them.
 fn biggest_step(mut p: Pill, mut t: u64, ms: u64) -> f32 {

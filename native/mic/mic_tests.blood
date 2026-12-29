@@ -1,4 +1,4 @@
-namespace vox.mic
+namespace nounn.mic
 
 test "reads preserve order, respect capacity and drain once" {
     provide { VxMic } {
@@ -72,28 +72,28 @@ test "both copies wrap across slot 131071 with an unread sample" {
 test "the mic service handles open failure, duplicate start, stop and scope exit" {
     provide { VxMic, MiniaudioMic } {
         let out: Vec<f32> = Vec.filled(8, 0.0)
-        assert try { vox.contracts.Mic.start("invalid")?; false } catch {
-            vox.contracts.HostError.Unsupported => true, _ => ?
+        assert try { nounn.contracts.Mic.start("invalid")?; false } catch {
+            nounn.contracts.HostError.Unsupported => true, _ => ?
         }
-        assert try { vox.contracts.Mic.start("00:ab")?; false } catch {
-            vox.contracts.HostError.DeviceLost => true, _ => ?
+        assert try { nounn.contracts.Mic.start("00:ab")?; false } catch {
+            nounn.contracts.HostError.DeviceLost => true, _ => ?
         }
-        vox.contracts.Mic.start("test")?
-        assert try { vox.contracts.Mic.start("test")?; false } catch {
-            vox.contracts.HostError.Failed { code } => code == -5, _ => ?
+        nounn.contracts.Mic.start("test")?
+        assert try { nounn.contracts.Mic.start("test")?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == -5, _ => ?
         }
-        assert vox.contracts.Mic.read(mut out)? == 0
-        assert vox.contracts.Mic.dropped() == 0
-        vox.contracts.Mic.stop()
-        vox.contracts.Mic.stop()
-        assert try { let _ = vox.contracts.Mic.read(mut out)?; false } catch {
-            vox.contracts.HostError.DeviceLost => true, _ => ?
+        assert nounn.contracts.Mic.read(mut out)? == 0
+        assert nounn.contracts.Mic.dropped() == 0
+        nounn.contracts.Mic.stop()
+        nounn.contracts.Mic.stop()
+        assert try { let _ = nounn.contracts.Mic.read(mut out)?; false } catch {
+            nounn.contracts.HostError.DeviceLost => true, _ => ?
         }
-        vox.contracts.Mic.start("null")?
+        nounn.contracts.Mic.start("null")?
         let timer = std.sync.WaitFlag.new()
         defer std.sync.WaitFlag.close(move timer)
         assert !timer.wait_timeout(100_000_000)
-        assert vox.contracts.Mic.read(mut out)? == out.len()
+        assert nounn.contracts.Mic.read(mut out)? == out.len()
         // Scope exit must also close a running stream without an explicit stop.
     }
 }
@@ -124,7 +124,7 @@ test "a rerouted stream keeps recording while a stopped or interrupted one is lo
             assert VxMic.test_push(m.handle, [0.5]) == 1
             assert VxMic.test_notify(m.handle, kind) == 0
             let out: Vec<f32> = [0.0]
-            let read = try { m.read(mut out)? == 1 } catch { vox.contracts.HostError.DeviceLost => false, _ => ? }
+            let read = try { m.read(mut out)? == 1 } catch { nounn.contracts.HostError.DeviceLost => false, _ => ? }
             assert read == !lost
         }
         assert VxMic.test_notify(0, 1) == -4

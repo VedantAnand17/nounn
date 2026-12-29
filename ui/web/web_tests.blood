@@ -1,4 +1,4 @@
-namespace vox.ui.web
+namespace nounn.ui.web
 
 fn send(mut p: Page, move msg: Msg) { ui.dispatch_with(mut p.surface.win, mut p.demo, move msg, draw, on) }
 
@@ -10,7 +10,7 @@ fn page() -> Page {
     p
 }
 
-fn act(mut p: Page, move action: vox.contracts.CommandAction) {
+fn act(mut p: Page, move action: nounn.contracts.CommandAction) {
     send(mut p, .Main { msg: .History { msg: .Submit { action: move action } } })
 }
 
@@ -44,7 +44,7 @@ test "a page opens playing, shows each face, then types into the note and the hi
     let p = page()
     assert p.demo.pill.face is .Arming
     assert pill(p) is .Some(_)
-    let faces: Vec<vox.ui.pill.Face> = [.Arming]
+    let faces: Vec<nounn.ui.pill.Face> = [.Arming]
     let now: u64 = 0
     while p.demo.playing && now < 20_000 {
         now += 10
@@ -60,7 +60,7 @@ test "a page opens playing, shows each face, then types into the note and the hi
 
 test "the demo window names its key the way a keyboard does" {
     let chord = page().demo.main.snapshot.settings.chord
-    assert chord == "Alt_R" && vox.ui.main.chord_label(chord) == "Right Alt"
+    assert chord == "Alt_R" && nounn.ui.main.chord_label(chord) == "Right Alt"
 }
 
 test "stop types nothing and a replay runs at normal speed" {
@@ -117,5 +117,5 @@ test "browser frames animate between samples and stop after Done" {
     turn(mut p, 500)
     assert p.demo.pill.motion.energy > 0.0
     let _ = play_out(mut p, 500)
-    assert !vox.ui.pill.visible(p.demo.pill) && p.demo.note == [line(1)]
+    assert !nounn.ui.pill.visible(p.demo.pill) && p.demo.note == [line(1)]
 }

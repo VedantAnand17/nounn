@@ -1,67 +1,63 @@
-/// The resident `vox` program on Linux, and the commands that talk to it.
-namespace vox.app.linux
+/// The resident `nounn` program on Linux, and the commands that talk to it.
+namespace nounn.app.linux
 
-const VERSION: str = "0.1.0"
 /// Name of the installed desktop file, by which the portal knows this app.
-const APP_ID: str = "vox"
-const DATABASE: str = "vox: cannot open the database"
-const USAGE: str = "usage: vox [--version | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, vox starts, or opens Settings if it is already running."
+const APP_ID: str = "nounn"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.Threads.Live } {
-        if std.sys.Env.arg(0) is .Some(flag) {
-            return if std.sys.Env.arg(1) is .Some(_) { complain(USAGE, 2) } else { command(flag) }
-        }
-        let .Some(places) = places() else { return complain("vox: HOME is not set", 1) }
-        let .Some(desk) = desktop() else { return complain("vox: no graphical session", 1) }
+        if nounn.app.shell.errand(places()) is .Some(code) { return code }
+        let .Some(places) = places() else { return nounn.app.shell.complain("nounn: HOME is not set", 1) }
+        let .Some(desk) = desktop() else { return nounn.app.shell.complain("nounn: no graphical session", 1) }
         // Before any thread starts, because threads inherit the signal mask.
-        let opened = try { open_doors(places)? } catch {
-            std.sys.IoError { path, kind } => return complain("vox: $path: $kind", 1)
+        let opened = try { nounn.app.shell.open_doors(places)? } catch {
+            std.sys.IoError { path, kind } => return nounn.app.shell.complain("nounn: $path: $kind", 1)
         }
-        let .Some(doors) = move opened else { return report(tell(places.socket, .Open)) }
-        defer Doors.close(move doors)
+        let .Some(doors) = move opened else { return nounn.app.shell.report(nounn.app.shell.tell(places.socket, .Open)) }
+        defer nounn.app.shell.Doors.close(move doors)
         try {
+            let migrated = migrate_vox(places.data)?
             // C services can be provided nowhere but here.
             provide {
-                vox.mic.VxMic, vox.mic.MiniaudioMic, vox.net.VxArchive, vox.net.CurlNet, vox.net.LibArchive
-                vox.linux.tray.VxTray, vox.linux.tray.DbusTray(desk.bus), vox.linux.tray.DbusNotify(desk.bus)
-                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper, SharedGpu(places.program("vox-whisper"))
-                SecretStore("secret-tool", "${places.data}/$SECRETS_FILE")
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.linux.tray.VxTray, nounn.linux.tray.DbusTray(desk.bus), nounn.linux.tray.DbusNotify(desk.bus)
+                nounn.linux.inject.HelperProcess, LinuxDesk(desk.display), nounn.asr_client.BackgroundReaper, nounn.app.shell.SharedGpu(places.program("nounn-whisper"))
+                nounn.app.shell.SecretStore("secret-tool", "${places.data}/${nounn.app.shell.SECRETS_FILE}")
             } {
-                if !vox.mic.abi_matches() { return complain("vox: voice_bridge ABI mismatch", 1) }
-                let .Some(shelf) = open_shelf(places, desk.display) else { return 1 }
+                if !nounn.mic.abi_matches() { return nounn.app.shell.complain("nounn: voice_bridge ABI mismatch", 1) }
+                let .Some(shelf) = nounn.app.shell.open_shelf(places, default_chord(desk.display), migrated) else { return 1 }
                 defer std.sync.Shared.release_mutex(move shelf)
                 let detector = places.detector()
-                if detector is .None { say("The speech detector is missing or damaged. Install vox again.") }
-                provide { AppStore(shelf), vox.asr_client.WorkerAsr(places.workers(detector)), SoleAsr } {
-                    let .Some(app) = App.new(desk, places.program("vox-ui")) else { return complain(DATABASE, 1) }
-                    defer App.close(move app)
-                    let helper = places.program("vox-keys")
+                if detector is .None { nounn.app.shell.say("The speech detector is missing or damaged. Install Nounn again.") }
+                provide { nounn.app.shell.AppStore(shelf), nounn.asr_client.WorkerAsr(places.workers(detector)), nounn.app.shell.SoleAsr } {
+                    let .Some(app) = nounn.app.shell.App.new(desk.display is .X11, desk.pill_backend(), places.program("nounn-ui")) else { return nounn.app.shell.complain(nounn.app.shell.DATABASE, 1) }
+                    defer nounn.app.shell.App.close(move app)
+                    let helper = places.program("nounn-keys")
                     match desk.display {
                         .X11 => {
                             // Empty means `$DISPLAY`.
-                            provide { vox.linux.x11.VxX11, vox.linux.x11.X11Injector(""), vox.linux.evdev.VxEvdev } {
+                            provide { nounn.linux.x11.VxX11, nounn.linux.x11.X11Injector(""), nounn.linux.evdev.VxEvdev } {
                                 loop {
                                     let outcome = if app.listener is .Some(.Evdev) {
-                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), ExclusiveX11Desk } {
+                                        provide { nounn.linux.evdev.ExclusiveHotkeys(helper), ExclusiveX11Desk } {
                                             app.run(mut doors, shelf)
                                         }
                                     } else {
-                                        provide { vox.linux.x11.X11Hotkeys(""), X11Desk } { app.run(mut doors, shelf) }
+                                        provide { nounn.linux.x11.X11Hotkeys(""), X11Desk } { app.run(mut doors, shelf) }
                                     }
                                     if outcome is .Quit { break }
                                 }
                             }
                         }
                         .Wayland => {
-                            provide { vox.linux.inject.DesktopInjector, vox.linux.portal.VxPortal, vox.linux.evdev.VxEvdev } {
+                            provide { nounn.linux.inject.DesktopInjector, nounn.linux.portal.VxPortal, nounn.linux.evdev.VxEvdev } {
                                 loop {
                                     let outcome = if app.listener is .Some(.Evdev) {
-                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), EvdevDesk } {
+                                        provide { nounn.linux.evdev.ExclusiveHotkeys(helper), EvdevDesk } {
                                             app.run(mut doors, shelf)
                                         }
                                     } else {
-                                        provide { vox.linux.portal.PortalHotkeys(desk.bus, APP_ID), PortalDesk } {
+                                        provide { nounn.linux.portal.PortalHotkeys(desk.bus, APP_ID), PortalDesk } {
                                             app.run(mut doors, shelf)
                                         }
                                     }
@@ -74,74 +70,7 @@ pub fn main() -> u8 {
             }
             0
         } catch {
-            std.sys.IoError { path, kind } => complain("vox: $path: $kind", 1)
+            std.sys.IoError { path, kind } => nounn.app.shell.complain("nounn: $path: $kind", 1)
         }
     }
-}
-
-fn print(line: str) -> u8 needs { std.sys.Stdio } {
-    try { std.sys.Stdio.write_out("$line\n")?; 0 } catch { std.sys.IoError { .. } => 1 }
-}
-
-fn complain(line: str, code: u8) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(line)
-    code
-}
-
-fn command(flag: str) -> u8 needs { Machine, std.sys.Env } {
-    let request: Request = match flag {
-        "--version" => return print("vox $VERSION")
-        "--help" => return print(USAGE)
-        "--toggle" => .Toggle
-        "--start" => .Start
-        "--stop" => .Stop
-        "--cancel" => .Cancel
-        "--quit" => .Quit
-        _ => return complain(USAGE, 2)
-    }
-    let .Some(places) = places() else { return complain("vox: HOME is not set", 1) }
-    report(tell(places.socket, request))
-}
-
-fn report(answer: Answer) -> u8 needs { std.sys.Stdio } {
-    match answer {
-        .Done => 0
-        .NotRunning => complain("vox: not running", 1)
-        .Failed => complain("vox: the running vox did not answer", 1)
-    }
-}
-
-/// `.None` if another `vox` is running.
-fn open_doors(places: Places) -> Option<Doors> needs { Machine } fails { std.sys.IoError } {
-    places.prepare()?
-    let .Some(control) = Control.open(places.socket)? else { return .None }
-    errdefer Control.close(move control)
-    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
-    .Some(Doors { control: move control, signals: move signals })
-}
-
-/// The catalog, what is installed of it, and the settings. `.None` once it has said what is wrong.
-fn open_shelf(places: Places, display: Display) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, vox.contracts.Secrets } {
-    let .Some(dir) = places.catalog() else {
-        std.sys.Stdio.eprintln("vox: models.json is not installed")
-        return .None
-    }
-    // An unreadable file is an empty one, which is damaged too.
-    let json = std.sys.Fs.read_text("$dir/models.json") ?? ""
-    let policy = std.sys.Fs.read_text("$dir/archive-policy.json") ?? ""
-    let inventory = vox.models.inventory(json, policy, V02) ?? {
-        std.sys.Stdio.eprintln("vox: the model catalog in $dir is damaged")
-        return .None
-    }
-    let root = "${places.data}/models"
-    inventory.recover(root) ?? std.sys.Stdio.eprintln("vox: could not check every model in $root")
-    let library = Library.open(move inventory, root, Records { path: "${places.data}/vox.db" }, default_chord(display)) ?? {
-        std.sys.Stdio.eprintln(DATABASE)
-        return .None
-    }
-    if library.salvaged { std.sys.Stdio.eprintln("vox: the saved settings are from another version, so some of them start over") }
-    library.write_prompt()
-    // Reading the keyring may ask the user to unlock it, so only do it for someone who uses polish.
-    if library.settings.polish_endpoint != "" { library.keyed = has_key() }
-    .Some(std.sync.Shared.new_mutex(move library))
 }

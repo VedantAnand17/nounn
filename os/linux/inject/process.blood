@@ -1,5 +1,5 @@
 /// Installed helper programs, run as children of the main loop. Nothing here waits.
-namespace vox.linux.inject
+namespace nounn.linux.inject
 
 /// Larger clipboards are not worth saving.
 const MAX_OUTPUT: u64 = 1_048_576
@@ -22,7 +22,7 @@ pub struct HelperEnd { pub ok: bool, pub output: Option<str> }
 
 pub service Process {
     /// Fails `.Unsupported` if the program is not installed.
-    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError }
+    fn spawn(move helper: Helper) -> u64 fails { nounn.contracts.HostError }
     /// `.Some` once, and then the job is forgotten.
     fn poll(job: u64) -> Option<HelperEnd>
     fn kill(job: u64)
@@ -121,7 +121,7 @@ pub layer HelperProcess: Process needs { std.sys.Process } {
     let state: Mutex<Pool> = Mutex.new(Pool {})
     defer close_pool(move state)
 
-    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError } {
+    fn spawn(move helper: Helper) -> u64 fails { nounn.contracts.HostError } {
         let Helper { program, args, input, capture } = move helper
         let cmd = std.sys.command(program)
         cmd.args = move args
@@ -130,9 +130,9 @@ pub layer HelperProcess: Process needs { std.sys.Process } {
         options.stderr = if capture is .Errors { std.sys.Stream.MergeStdout } else { std.sys.Stream.Null }
         let io = try { std.sys.spawn_io(cmd, options)? } catch {
             std.sys.IoError { kind, .. } => match kind {
-                .NotFound => fail vox.contracts.HostError.Unsupported
-                .Denied | .NotPermitted => fail vox.contracts.HostError.PermissionDenied
-                _ => fail vox.contracts.HostError.Failed { code: -1 }
+                .NotFound => fail nounn.contracts.HostError.Unsupported
+                .Denied | .NotPermitted => fail nounn.contracts.HostError.PermissionDenied
+                _ => fail nounn.contracts.HostError.Failed { code: -1 }
             }
         }
         state.with { mut st =>

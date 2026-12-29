@@ -1,10 +1,10 @@
 /// Advanced: what the desktop allows, optional polish through the user's own provider, and credits.
-namespace vox.ui.main
+namespace nounn.ui.main
 
 pub fn draw_permissions(s: UiState, mut v: ui.View<TabMsg>) { draw_advanced(s, V02, mut v) }
 
 /// A key leaves the window's memory as soon as it is sent.
-pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
     if msg is .Submit { action: .SetPolishKey { .. } } && s.drafts.len() == 3 { s.drafts[2] = "" }
     on_tab(mut s, move msg)
 }
@@ -31,7 +31,7 @@ fn draw_advanced(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         }
     }
     rule(mut v, "rule-about")
-    section(mut v, "about", "vox $VERSION", 10.0) { mut v =>
+    section(mut v, "about", "Nounn $VERSION", 10.0) { mut v =>
         note(mut v, "tagline", "Free and open source, under the MIT license. It stands on this work:", INK_2)
         for i in 0..CREDITS.len() {
             v.row_ix(i, ui.Box { gap: 12.0 }) { mut v =>
@@ -86,7 +86,7 @@ const CREDITS: [str; 6] = [
 
 const CREDIT_LICENSES: [str; 6] = ["CC BY 4.0", "MIT", "MIT", "Apache 2.0", "MIT", "OFL 1.1"]
 
-fn draw_permission(p: vox.contracts.PermissionRow, mut v: ui.View<TabMsg>) {
+fn draw_permission(p: nounn.contracts.PermissionRow, mut v: ui.View<TabMsg>) {
     let (name, why) = match p.kind {
         .Microphone => ("Microphone", "Hears you while the key is down.")
         .InputMonitoring => ("Your key", "Notices the key in every app and keeps it from typing.")

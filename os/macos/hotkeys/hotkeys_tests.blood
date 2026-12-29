@@ -1,0 +1,89 @@
+/// The rules around the tap. state_test.c covers its key states and test.c its callback.
+namespace nounn.macos.hotkeys
+
+struct Mac {
+    trusted: bool = true
+    enabled: bool = true
+    edges: Vec<i32> = []
+    open: u64 = 0
+    code: u16 = 0
+}
+
+service MacCtl {
+    fn change(f: (mut Mac) -> ())
+    /// How many taps are open, and the key of the last one.
+    fn opened() -> (u64, u16)
+}
+
+layer FakeTap: MacCtl, Tap {
+    let state: Mutex<Mac> = Mutex.new(Mac {})
+    fn change(f: (mut Mac) -> ()) { state.with { mut m => f(mut m) } }
+    fn opened() -> (u64, u16) { state.with { mut m => (m.open, m.code) } }
+    fn trusted() -> bool { state.with { mut m => m.trusted } }
+    fn open(code: u16) -> u64 {
+        state.with { mut m =>
+            m.open += 1
+            m.code = code
+            7
+        }
+    }
+    fn enabled(_tap: u64) -> bool { state.with { mut m => m.enabled } }
+    fn fd(_tap: u64) -> i32 { 5 }
+    fn next(_tap: u64) -> i32 { state.with { mut m => if m.edges.is_empty() { 0 } else { m.edges.remove(0) ?? 0 } } }
+    fn close(_tap: u64) { state.with { mut m => m.open -= 1 } }
+}
+
+bundle Rig = { FakeTap, TapHotkeys }
+
+test "a hold is one Down and one Up, and Right Option is key 61" {
+    provide { Rig } {
+        nounn.contracts.Hotkeys.bind("Right Option")?
+        assert MacCtl.opened() == (1, 61) && TapStatus.status() is .Ready
+        MacCtl.change({ mut m => m.edges = [1, 2] })
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down) && nounn.contracts.Hotkeys.poll() == .Some(.Up)
+        assert nounn.contracts.Hotkeys.poll() is .None && !TapStatus.cancelled()
+    }
+}
+
+test "a cancel is never a release, and what follows waits until it is read" {
+    provide { Rig } {
+        nounn.contracts.Hotkeys.bind("Alt_R")?
+        MacCtl.change({ mut m => m.edges = [1, -1, 1] })
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down)
+        assert nounn.contracts.Hotkeys.poll() is .None && nounn.contracts.Hotkeys.poll() is .None
+        assert TapStatus.cancelled() && !TapStatus.cancelled() && TapStatus.status() is .Ready
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down)
+    }
+}
+
+test "a rebind while held owes one Up, unless the press was cancelled" {
+    provide { Rig } {
+        let cases: Vec<(Vec<i32>, Option<nounn.contracts.HotkeyEdge>)> = [([1], .Some(.Up)), ([1, -1], .None)]
+        for (edges, last) in cases {
+            nounn.contracts.Hotkeys.bind("F8")?
+            MacCtl.change({ mut m => m.edges = edges.clone() })
+            assert nounn.contracts.Hotkeys.poll() == .Some(.Down)
+            nounn.contracts.Hotkeys.bind("F9")?
+            assert nounn.contracts.Hotkeys.poll() == last && TapStatus.cancelled() == (last is .None)
+            assert nounn.contracts.Hotkeys.poll() is .None && MacCtl.opened() == (1, 101)
+        }
+    }
+}
+
+test "a tap that stopped is closed, and comes back with the permission" {
+    provide { Rig } {
+        nounn.contracts.Hotkeys.bind("F8")?
+        MacCtl.change({ mut m => { m.edges = [-1]; m.enabled = false; m.trusted = false } })
+        assert nounn.contracts.Hotkeys.poll() is .None && MacCtl.opened().0 == 0
+        assert TapStatus.status() is .Waiting && nounn.contracts.Hotkeys.wake_fd() is .None && TapStatus.cancelled()
+        assert nounn.contracts.Hotkeys.poll() is .None
+        MacCtl.change({ mut m => { m.trusted = true; m.enabled = true } })
+        assert nounn.contracts.Hotkeys.poll() is .None && TapStatus.status() is .Ready && MacCtl.opened() == (1, 100)
+    }
+}
+
+test "chords name one key that the tap knows" {
+    for name in ["Right Option", "Alt_R", "right alt"] { assert key_code(name) == .Some(61) }
+    assert key_code("Fn") == .Some(63) && key_code("F8") == .Some(100)
+    for name in ["Ctrl+Alt+D", "a", "", "F21", "Right Shift"] { assert key_code(name) is .None }
+}

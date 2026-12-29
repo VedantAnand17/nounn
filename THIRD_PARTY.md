@@ -25,7 +25,7 @@ The Ubuntu workflow uses `--ci-assets` to stage additional release inputs under 
 | [ONNX Runtime 1.28.2 notices](https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt) | Per component | `0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2` |
 
 [Miniaudio](https://github.com/mackron/miniaudio/blob/0.11.26/LICENSE) is copyright 2025 David Reid.
-Vox uses the MIT No Attribution option.
+Nounn uses the MIT No Attribution option.
 The sherpa-onnx C API is copyright (c) 2023 Xiaomi Corporation.
 The [Apache License 2.0](docs/licenses/Apache-2.0.txt) covers sherpa-onnx and the Apache-licensed components below.
 The C++ API and PortAudio archives are skipped.
@@ -37,7 +37,7 @@ It takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the
 Credit NVIDIA in About for [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and [v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).
 Both are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The [sherpa-onnx project](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) converted them to ONNX and quantized them to int8.
-Vox makes no further changes to the weights.
+Nounn makes no further changes to the weights.
 Record any future changes here and in About.
 
 [Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny) uses the MIT terms in section 1 of the archive's license.
@@ -58,11 +58,11 @@ Both Parakeet encoders reference the external file `encoder.int8.weights`.
 Include it alongside the ONNX files when creating the C5 catalog.
 
 The [Whisper weights](https://github.com/openai/whisper/blob/main/LICENSE) and [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE) use the MIT terms below.
-Vox downloads the ggml conversions that the whisper.cpp authors publish and changes nothing in them.
+Nounn downloads the ggml conversions that the whisper.cpp authors publish and changes nothing in them.
 
 [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) is made by the Qwen team at Alibaba Cloud and licensed under the [Apache License 2.0](docs/licenses/Apache-2.0.txt).
 Its [ONNX conversion](https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx) and [exporter](https://github.com/Wasser1462/Qwen3-ASR-onnx) use the same license.
-The sherpa-onnx project quantized it to int8, and Vox makes no further changes.
+The sherpa-onnx project quantized it to int8, and Nounn makes no further changes.
 
 [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) is copyright 2021 The Familjen Grotesk Project Authors and licensed under the [SIL Open Font License 1.1](docs/licenses/familjen-grotesk.txt).
 `ui/fonts` holds three fixed weights instanced from the variable font with fontTools.

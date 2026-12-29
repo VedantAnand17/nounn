@@ -1,0 +1,181 @@
+/// The order of the paste against a pretend pasteboard, and a round trip through a private real one.
+namespace nounn.macos.inject
+
+@derive(Eq, Show)
+struct Board {
+    text: str = ""
+    generation: i64 = 1
+    transient: bool = false
+    saved: Option<str> = .None
+    presses: u64 = 0
+    sealed: bool = false
+    /// The old content may be put back.
+    keeps: bool = true
+    /// The key event could not be made.
+    stuck: bool = false
+    broken: bool = false
+}
+
+service BoardCtl {
+    fn change(f: (mut Board) -> ())
+    fn board() -> Board
+}
+
+fn copy(text: str) needs { BoardCtl } {
+    BoardCtl.change({ mut b =>
+        b.text = text.clone()
+        b.generation += 1
+        b.transient = false
+    })
+}
+
+layer FakePasteboard: BoardCtl, Pasteboard {
+    let state: Mutex<Board> = Mutex.new(Board {})
+
+    fn change(f: (mut Board) -> ()) { state.with { mut b => f(mut b) } }
+    fn board() -> Board { state.with { mut b => b.clone() } }
+
+    fn save() -> bool {
+        state.with { mut b =>
+            b.saved = if b.keeps { .Some(b.text.clone()) } else { .None }
+            b.keeps
+        }
+    }
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
+        state.with { mut b =>
+            if b.broken { fail nounn.contracts.HostError.Failed { code: E_CLIPBOARD } }
+            b.text = text.clone()
+            b.transient = transient
+            b.generation += 1
+            b.generation
+        }
+    }
+    fn restore(generation: i64) {
+        state.with { mut b =>
+            if b.generation != generation { return }
+            if b.saved.take() is .Some(old) { b.text = move old }
+            b.transient = false
+            b.generation += 1
+        }
+    }
+    fn sealed() -> bool { state.with { mut b => b.sealed } }
+    fn press_paste() -> bool {
+        state.with { mut b =>
+            if !b.stuck { b.presses += 1 }
+            !b.stuck
+        }
+    }
+}
+
+bundle Rig = { std.sys.Clock.Test, FakePasteboard, PasteInjector }
+
+fn later(ns: u64) needs { std.sys.Clock.TestControl } { std.sys.Clock.TestControl.advance(std.time.nanos(ns)) }
+
+test "the old pasteboard returns once the app has had time to read ours" {
+    provide { Rig } {
+        copy("mine")
+        nounn.contracts.Injector.start(1, "Zürich 😀")?
+        assert BoardCtl.board().text == "mine"
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        assert PasteStatus.settling()
+        let b = BoardCtl.board()
+        assert b.text == "Zürich 😀" && b.transient && b.presses == 1
+        later(RESTORE_NS - 1)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().text == "Zürich 😀"
+        assert try { nounn.contracts.Injector.start(2, "early")?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == E_BUSY, _ => ?
+        }
+        later(1)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().text == "mine"
+        assert !PasteStatus.settling()
+        nounn.contracts.Injector.start(2, "next")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+    }
+}
+
+test "a newer copy stays, even of the same text" {
+    provide { Rig } {
+        copy("mine")
+        nounn.contracts.Injector.start(1, "said")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        copy("said")
+        later(RESTORE_NS)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().text == "said"
+    }
+}
+
+test "what may not come back leaves our text in place" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => b.keeps = false })
+        nounn.contracts.Injector.start(1, "said")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        assert BoardCtl.board().text == "said" && !BoardCtl.board().transient
+        later(RESTORE_NS)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().text == "said"
+    }
+}
+
+test "a password field or a missing permission gets no keys, only the pasteboard" {
+    provide { Rig } {
+        copy("mine")
+        BoardCtl.change({ mut b => b.sealed = true })
+        nounn.contracts.Injector.start(1, "said")?
+        assert nounn.contracts.Injector.poll()? == .Some(.ClipboardOnly)
+        let b = BoardCtl.board()
+        assert b.text == "said" && !b.transient && b.presses == 0
+        BoardCtl.change({ mut b => { b.sealed = false; b.stuck = true } })
+        nounn.contracts.Injector.start(2, "again")?
+        assert nounn.contracts.Injector.poll()? == .Some(.ClipboardOnly)
+        assert BoardCtl.board().text == "again" && !BoardCtl.board().transient
+    }
+}
+
+test "a cancel counts until the paste, and a failed write frees the injector" {
+    provide { Rig } {
+        copy("mine")
+        nounn.contracts.Injector.start(1, "said")?
+        assert !nounn.contracts.Injector.cancel(2) && nounn.contracts.Injector.cancel(1) && !nounn.contracts.Injector.cancel(1)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().text == "mine"
+        nounn.contracts.Injector.start(2, "said")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        assert !nounn.contracts.Injector.cancel(2)
+        later(RESTORE_NS)
+        assert nounn.contracts.Injector.poll()? is .None
+        BoardCtl.change({ mut b => b.broken = true })
+        nounn.contracts.Injector.start(3, "lost")?
+        assert try { let _ = nounn.contracts.Injector.poll()?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
+        }
+        BoardCtl.change({ mut b => b.broken = false })
+        nounn.contracts.Injector.start(4, "fine")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+    }
+}
+
+fn read(board: u64) -> str needs { VxMacBoard } {
+    let out: Vec<u8> = Vec.filled(256, 0)
+    let n = VxMacBoard.test_read(board, mut out)
+    if n < 0 { return "<none>" }
+    std.text.from_utf8_slice(out.view_of()[0..n.to_u64()]) ?? "<not UTF-8>"
+}
+
+@target(os: "macos")
+test "a private pasteboard round trip" {
+    provide { VxMacBoard } {
+        let board = VxMacBoard.open(true)
+        defer VxMacBoard.close(board)
+        assert !VxMacBoard.save(board)
+        assert VxMacBoard.write(board, "mine", false) >= 0 && VxMacBoard.save(board)
+        let ours = VxMacBoard.write(board, "Zürich 😀", true)
+        assert read(board) == "Zürich 😀" && VxMacBoard.generation(board) == ours
+        // A transient text is nobody's to save.
+        assert !VxMacBoard.save(board)
+        assert VxMacBoard.write(board, "mine", false) >= 0 && VxMacBoard.save(board)
+        ours = VxMacBoard.write(board, "said", true)
+        assert VxMacBoard.restore(board, ours) == 0 && read(board) == "mine"
+        assert VxMacBoard.save(board)
+        ours = VxMacBoard.write(board, "said", true)
+        assert VxMacBoard.write(board, "newer", false) >= 0
+        assert VxMacBoard.restore(board, ours) == -3 && read(board) == "newer"
+    }
+}

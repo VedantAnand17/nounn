@@ -1,5 +1,5 @@
 /// Native bindings and owned model handles for the worker.
-namespace vox.whisper
+namespace nounn.whisper
 
 pub const ABI_VERSION: u32 = 1
 
@@ -35,7 +35,7 @@ fn model_file(dir: str) -> str needs { std.sys.Fs } fails { NativeError } {
     found ?? fail NativeError { code: -2 }
 }
 
-fn Recognizer.open(w: vox.contracts.Warm) -> Recognizer needs { VxWhisper, std.sys.Fs } fails { NativeError } {
+fn Recognizer.open(w: nounn.contracts.Warm) -> Recognizer needs { VxWhisper, std.sys.Fs } fails { NativeError } {
     if w.backend != .Whisper { fail NativeError { code: -2 } }
     let handle: u64 = 0
     let code = VxWhisper.open(model_file(w.dir)?, w.threads.to_i32(), mut handle)
@@ -62,7 +62,7 @@ fn Recognizer.decode(r: Recognizer, pcm: [f32], prompt: str) -> str needs { VxWh
 fn read_text(get: |mut Vec<u8>| -> i64) -> str fails { NativeError } {
     let buf: Vec<u8> = []
     let n = get(mut buf)
-    if n < 0 || n.to_u64() > vox.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
+    if n < 0 || n.to_u64() > nounn.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
     buf = Vec.filled(n.to_u64(), 0)
     if get(mut buf) != n { fail NativeError { code: -7 } }
     try { std.text.from_utf8(buf)? } catch { std.Malformed { .. } => fail NativeError { code: -7 } }

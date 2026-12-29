@@ -1,6 +1,6 @@
 /// Typed messages for each pipe direction. Every `put_*` validates before it touches `out`,
 /// every `read_*` refuses unknown tags, stray bytes and out-of-range values.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// Largest PCM chunk in one frame, in samples.
 pub const PCM_CHUNK: u64 = 4_096
@@ -28,7 +28,7 @@ const TAG_COMMAND: u8 = 49
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Warm { pub session_id: u64, pub backend: Backend, pub dir: str, pub threads: u32 }
 
-/// `vox` to `vox-asr`.
+/// `nounn` to `nounn-asr`.
 @derive(Eq, Show)
 pub enum AsrCommand {
     Warm(Warm)
@@ -36,11 +36,11 @@ pub enum AsrCommand {
     Finish { session_id: u64 }
 }
 
-/// `vox` to `vox-ui`.
+/// `nounn` to `nounn-ui`.
 @derive(Eq, Show)
 pub enum UiMessage { Pill(Pill), OpenMain(OpenMain), Snapshot(Snapshot), Reply(Reply) }
 
-/// `vox-ui` to `vox`.
+/// `nounn-ui` to `nounn`.
 @derive(Eq, Show)
 pub enum UiRequest { Cancel { session_id: u64 }, Command(Command) }
 

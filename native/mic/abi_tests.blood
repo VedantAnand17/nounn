@@ -1,4 +1,4 @@
-namespace vox.mic
+namespace nounn.mic
 
 test "the native library matches the header version" {
     provide { VxMic } { assert abi_matches() }

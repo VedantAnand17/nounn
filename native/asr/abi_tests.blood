@@ -1,4 +1,4 @@
-namespace vox.asr
+namespace nounn.asr
 
 test "the native library matches the header version" {
     provide { VxAsr } { assert abi_matches() }

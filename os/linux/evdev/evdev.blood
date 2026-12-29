@@ -1,6 +1,6 @@
 /// Opt-in push-to-talk from `/dev/input`, for bare modifiers.
 /// Reading event nodes exposes every keystroke to this process, so A1 offers it only on request.
-namespace vox.linux.evdev
+namespace nounn.linux.evdev
 
 extern service VxEvdev {
     fn start(path: [u8], code: u16) -> u64 = "vx_evdev_start"
@@ -23,7 +23,7 @@ extern service VxEvdev {
     fn test_close(rig: u64) = "vx_evdev_test_close"
 }
 
-priv fn host_error(code: i32) -> vox.contracts.HostError {
+priv fn host_error(code: i32) -> nounn.contracts.HostError {
     match code {
         -1 => .PermissionDenied
         -2 => .Unsupported
@@ -52,7 +52,7 @@ pub fn key_code(chord: str) -> Option<u16> {
 
 linear struct Listener { handle: u64 }
 
-fn Listener.open(dir: str, code: u16) -> Listener needs { VxEvdev } fails { vox.contracts.HostError } {
+fn Listener.open(dir: str, code: u16) -> Listener needs { VxEvdev } fails { nounn.contracts.HostError } {
     let handle: u64 = 0
     let rc = VxEvdev.open(dir, code, mut handle)
     if rc != 0 { fail host_error(rc) }
@@ -80,11 +80,11 @@ pub const INPUT_DIR: str = "/dev/input"
 
 /// `dir` is `INPUT_DIR`, except in tests. `bind` again to change the key, then read `wake_fd` again.
 /// Poll until `.None` on every wake.
-pub layer EvdevHotkeys(dir: str): vox.contracts.Hotkeys needs { VxEvdev } {
+pub layer EvdevHotkeys(dir: str): nounn.contracts.Hotkeys needs { VxEvdev } {
     let state: Mutex<Keys> = Mutex.new(Keys {})
     defer close_keys(move state)
 
-    fn bind(chord: str) fails { vox.contracts.HostError } {
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
         let .Some(code) = key_code(chord) else { fail .Unsupported }
         state.with { mut st =>
             let l = Listener.open(dir, code)?
@@ -95,7 +95,7 @@ pub layer EvdevHotkeys(dir: str): vox.contracts.Hotkeys needs { VxEvdev } {
         }
     }
 
-    fn poll() -> Option<vox.contracts.HotkeyEdge> {
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
         state.with { mut st =>
             if st.release {
                 st.release = false

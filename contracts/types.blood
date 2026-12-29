@@ -1,5 +1,5 @@
 /// Frozen vocabulary shared by every vertical. Data only: no IO, no logic.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// Sample rate every buffer crossing a contract uses (mono f32).
 pub const SAMPLE_RATE: u32 = 16_000

@@ -1,5 +1,5 @@
 /// The demo page: a note that receives the text, the pill over it, and the main window below.
-namespace vox.ui.web
+namespace nounn.ui.web
 
 // `index.html` sizes the surface from these: 260 tall below 640 wide, else 260 + 32 + 520.
 const NOTE_H: f32 = 260.0
@@ -11,32 +11,32 @@ pub fn draw(s: Demo, mut v: ui.View<Msg>) {
         draw_note(s, mut v)
         if v.width() < WINDOW_MIN_W { return }
         let window = v.style(frame_style())
-        v.col("window", ui.Box { h: .Fixed(vox.ui.main.H), style: window }) { mut v =>
-            v.scope("main", |move m: vox.ui.main.UiMsg| -> Msg { .Main { msg: move m } }, |mut v| { vox.ui.main.draw(s.main, mut v) })
+        v.col("window", ui.Box { h: .Fixed(nounn.ui.main.H), style: window }) { mut v =>
+            v.scope("main", |move m: nounn.ui.main.UiMsg| -> Msg { .Main { msg: move m } }, |mut v| { nounn.ui.main.draw(s.main, mut v) })
         }
     }
 }
 
 fn frame_style() -> ui.Style {
-    ui.Style { bg: .Some(ui.Color.from_rgb(vox.ui.main.SHEET, 1.0)), radius: 14.0, clip_children: true }
+    ui.Style { bg: .Some(ui.Color.from_rgb(nounn.ui.main.SHEET, 1.0)), radius: 14.0, clip_children: true }
 }
 
 fn draw_note(s: Demo, mut v: ui.View<Msg>) {
     let paper = v.style(frame_style())
-    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(vox.ui.main.INK_3, 1.0)), font: ui.Font.sized(15.0, vox.ui.main.FACE_STRONG) })
-    let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(vox.ui.main.INK, 1.0)), font: ui.Font.sized(20.0, vox.ui.main.FACE_TEXT) })
+    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(nounn.ui.main.INK_3, 1.0)), font: ui.Font.sized(15.0, nounn.ui.main.FACE_STRONG) })
+    let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(nounn.ui.main.INK, 1.0)), font: ui.Font.sized(20.0, nounn.ui.main.FACE_TEXT) })
     v.col("note", ui.Box { h: .Fixed(NOTE_H), pad: ui.Insets.xy(20.0, 16.0), style: paper }) { mut v =>
         v.row("bar", ui.Box { align: .Center }) { mut v =>
             v.text("title", "Notes", title)
             v.spacer("push", .Fill, .Fixed(0.0))
             let (label, msg): (str, Msg) = if s.playing { ("Stop", .Stop) } else { ("Replay", .Play) }
-            vox.ui.main.btn(mut v, "play", label, .Secondary, false, move msg)
+            nounn.ui.main.btn(mut v, "play", label, .Secondary, false, move msg)
         }
         v.col("lines", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(0.0, 16.0) }) { mut v =>
             for i in 0..s.note.len() { v.item_styled(i, s.note[i], ink) }
         }
-        v.row("dock", ui.Box { h: .Fixed(vox.ui.pill.H), justify: .Center }) { mut v =>
-            v.scope("hud", |move m: vox.ui.pill.Msg| -> Msg { .Pill { msg: m } }, |mut v| { vox.ui.pill.draw(s.pill, mut v) })
+        v.row("dock", ui.Box { h: .Fixed(nounn.ui.pill.H), justify: .Center }) { mut v =>
+            v.scope("hud", |move m: nounn.ui.pill.Msg| -> Msg { .Pill { msg: m } }, |mut v| { nounn.ui.pill.draw(s.pill, mut v) })
         }
     }
 }

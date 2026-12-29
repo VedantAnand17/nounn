@@ -1,25 +1,25 @@
 /// Finds Familjen Grotesk and puts it in the slots the pill and the window ask for.
-namespace vox.ui.app
+namespace nounn.ui.app
 
 /// Installed by hand or by a package, then the working folder and the repository.
-const FONT_DIRS: [str; 4] = ["/usr/local/share/vox/fonts", "/usr/share/vox/fonts", "./fonts", "ui/fonts"]
+const FONT_DIRS: [str; 4] = ["/usr/local/share/nounn/fonts", "/usr/share/nounn/fonts", "./fonts", "ui/fonts"]
 /// Slot, file. The slots are `FACE_TEXT`, `FACE_STRONG` and `FACE_TITLE` in `ui/main/theme.blood`.
 const FONTS: [(u8, str); 3] = [
-    (vox.ui.main.FACE_TEXT, "FamiljenGrotesk-Regular.ttf")
-    (vox.ui.main.FACE_STRONG, "FamiljenGrotesk-SemiBold.ttf")
-    (vox.ui.main.FACE_TITLE, "FamiljenGrotesk-Bold.ttf")
+    (nounn.ui.main.FACE_TEXT, "FamiljenGrotesk-Regular.ttf")
+    (nounn.ui.main.FACE_STRONG, "FamiljenGrotesk-SemiBold.ttf")
+    (nounn.ui.main.FACE_TITLE, "FamiljenGrotesk-Bold.ttf")
 ]
 
 /// The first folder with every font. `.None` leaves every slot empty, and an empty slot draws the system sans.
 fn font_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let data = std.sys.Env.var_non_empty("VOX_DATA_DIR")
+    let data = std.sys.Env.var_non_empty("NOUNN_DATA_DIR")
     for dir in font_dirs(std.path.host_flavor(), data, std.sys.Process.self_path() ?? "") {
         if has_fonts(dir) { return .Some(dir.clone()) }
     }
     .None
 }
 
-/// Best first. `VOX_DATA_DIR` comes first, as it does for the model catalog, then what came with `program`.
+/// Best first. `NOUNN_DATA_DIR` comes first, as it does for the model catalog, then what came with `program`.
 fn font_dirs(flavor: std.path.PathFlavor, data: Option<str>, program: str) -> Vec<str> {
     let dirs: Vec<str> = []
     if data is .Some(dir) { dirs.push(std.path.join_in(flavor, dir, "fonts")) }
@@ -27,9 +27,9 @@ fn font_dirs(flavor: std.path.PathFlavor, data: Option<str>, program: str) -> Ve
     if folder != "" {
         // A Windows folder holds everything side by side.
         dirs.push(std.path.join_in(flavor, folder, "fonts"))
-        // Vox.app/Contents, then /usr or an AppImage.
+        // Nounn.app/Contents, then /usr or an AppImage.
         let prefix = std.path.parent_in(flavor, folder) ?? folder
-        for below in ["Resources/fonts", "share/vox/fonts"] { dirs.push(std.path.join_in(flavor, prefix, below)) }
+        for below in ["Resources/fonts", "share/nounn/fonts"] { dirs.push(std.path.join_in(flavor, prefix, below)) }
     }
     for dir in FONT_DIRS { dirs.push(dir.clone()) }
     dirs

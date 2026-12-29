@@ -1,0 +1,15 @@
+Package {
+    name: "nounn.macos.inject"
+    caps: [.Clock]
+    deps: [
+        Dep { name: "nounn.contracts" }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        macos: Link {
+            c_sources: ["inject.m"]
+            c_flags: ["-std=gnu11", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "Carbon"]
+        }
+    }
+}

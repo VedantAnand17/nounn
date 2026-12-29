@@ -16,19 +16,19 @@ root=$work/root
 python3 "$here/stage.py" "$bins" "$root"
 
 # Minimal Ubuntu images drop /usr/share/doc except this file.
-mkdir -p "$root/usr/share/doc/vox"
+mkdir -p "$root/usr/share/doc/nounn"
 {
-    echo "Vox is distributed under the license below."
-    echo "Bundled components are listed in /usr/share/licenses/vox/THIRD_PARTY.md."
+    echo "Nounn is distributed under the license below."
+    echo "Bundled components are listed in /usr/share/licenses/nounn/THIRD_PARTY.md."
     echo
     cat "$here/../../LICENSE"
-} > "$root/usr/share/doc/vox/copyright"
+} > "$root/usr/share/doc/nounn/copyright"
 
 # shlibdeps wants a source tree. The private wgpu library belongs to no package.
 mkdir "$work/debian" "$root/DEBIAN"
-printf 'Source: vox\n\nPackage: vox\nArchitecture: amd64\n' > "$work/debian/control"
-libs=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -lroot/usr/lib/vox \
-    root/usr/bin/* root/usr/lib/vox/libwgpu_native.so | sed -n 's/^shlibs:Depends=//p')
+printf 'Source: nounn\n\nPackage: nounn\nArchitecture: amd64\n' > "$work/debian/control"
+libs=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -lroot/usr/lib/nounn \
+    root/usr/bin/* root/usr/lib/nounn/libwgpu_native.so | sed -n 's/^shlibs:Depends=//p')
 [ -n "$libs" ] || { echo "build-deb: dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 
 size=$(du -sk --apparent-size "$root/usr" | cut -f1)
@@ -36,10 +36,10 @@ size=$(du -sk --apparent-size "$root/usr" | cut -f1)
 # miniaudio loads PulseAudio or ALSA at run time and wgpu loads Vulkan, so shlibdeps misses them.
 # libsecret-tools has secret-tool, which keeps the polish key in the keyring.
 cat > "$root/DEBIAN/control" <<EOF
-Package: vox
+Package: nounn
 Version: $version
 Architecture: amd64
-Maintainer: Vox packagers <packaging@vox.invalid>
+Maintainer: Nounn packagers <packaging@nounn.invalid>
 Installed-Size: $size
 Depends: $libs, curl, wl-clipboard, libpulse0 | libasound2t64, libvulkan1
 Recommends: mesa-vulkan-drivers | vulkan-icd, libsecret-tools, wtype, xclip | xsel, xdg-desktop-portal, ydotool
@@ -48,9 +48,9 @@ Priority: optional
 Description: local push-to-talk dictation
  Hold a key, speak, and the text lands in the focused app.
  Speech recognition runs on this computer.
- Bare modifier shortcuts need keyboard and uinput access for vox-keys.
+ Bare modifier shortcuts need keyboard and uinput access for nounn-keys.
 EOF
 find "$root/DEBIAN" "$root/usr/share/doc" -type d -exec chmod 755 {} +
 find "$root/DEBIAN" "$root/usr/share/doc" -type f -exec chmod 644 {} +
 
-dpkg-deb --root-owner-group --build "$root" "$out/vox_${version}_amd64.deb"
+dpkg-deb --root-owner-group --build "$root" "$out/nounn_${version}_amd64.deb"

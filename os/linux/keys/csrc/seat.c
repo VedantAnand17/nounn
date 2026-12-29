@@ -180,9 +180,9 @@ int await_session(const Filter *f, int pulse) {
     for (bool told = false;; told = true) {
         int answer = session();
         if (answer == EXIT_OFF)
-            fprintf(stderr, "vox-keys: needs a local logind session on seat0\n");
+            fprintf(stderr, "nounn-keys: needs a local logind session on seat0\n");
         if (answer >= 0) return answer;
-        if (!told) fprintf(stderr, "vox-keys: waiting for an active, unlocked session on seat0\n");
+        if (!told) fprintf(stderr, "nounn-keys: waiting for an active, unlocked session on seat0\n");
         if (eventfd_write(pulse, SETUP_BEAT) || poll(&hangup, 1, 500)) return EXIT_LOST;
     }
 }
@@ -225,7 +225,7 @@ bool start_guard(Filter *f, int stop) {
     pthread_t thread;
     if (inotify_add_watch(guard.changes, "/dev/input", IN_CREATE | IN_ATTRIB | IN_MOVED_TO) < 0 ||
         !active() || !covered(f) || pthread_create(&thread, NULL, watch, NULL)) {
-        fprintf(stderr, "vox-keys: seat0 or its keyboards changed during the start\n");
+        fprintf(stderr, "nounn-keys: seat0 or its keyboards changed during the start\n");
         return false;
     }
     return true;

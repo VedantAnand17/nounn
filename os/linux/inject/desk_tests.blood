@@ -1,5 +1,5 @@
 /// The simulated desktop behind `inject_tests.blood`: helpers, both selections and their owner.
-namespace vox.linux.inject
+namespace nounn.linux.inject
 
 /// Labels name a program and the option that sets its role, such as `wl-copy --primary`.
 struct DeskState {
@@ -75,11 +75,11 @@ fn label_of(h: Helper) -> str {
 layer FakeProcess: Process, Desk {
     let state: Shared<Mutex<DeskState>> = Shared.new_mutex(DeskState {})
 
-    fn spawn(move helper: Helper) -> u64 fails { vox.contracts.HostError } {
+    fn spawn(move helper: Helper) -> u64 fails { nounn.contracts.HostError } {
         state.with_mutex { mut d =>
             // Everyone on the machine can read argv.
             for a in helper.args { assert !a.contains("hello") && !a.contains("old") }
-            if d.missing.contains(helper.program) { fail vox.contracts.HostError.Unsupported }
+            if d.missing.contains(helper.program) { fail nounn.contracts.HostError.Unsupported }
             let label = label_of(helper)
             let job = d.next
             d.next += 1

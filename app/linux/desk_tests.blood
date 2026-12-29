@@ -1,0 +1,342 @@
+/// Which desktop this is, where files go, and which key and clipboard program fit it.
+namespace nounn.app.linux
+
+/// Files of one test. Inside the package, so that a crash leaves nothing elsewhere.
+fn scratch() -> std.r#test.TempDir needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.new_in(std.sys.Fs.resolve("app/linux")?, "nounn-app")?
+}
+
+test "folders follow the XDG variables, and relative ones are ignored" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            assert places() is .None && desktop() is .None
+            std.sim.EnvCtrl.set("HOME", "/home/me")
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", "data")
+            let .Some(p) = places() else { assert false; return }
+            assert p.data == "/home/me/.local/share/nounn" && p.socket == "/home/me/.local/share/nounn/nounn.sock"
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", "/data")
+            std.sim.EnvCtrl.set("XDG_RUNTIME_DIR", "/run/me")
+            let .Some(q) = places() else { assert false; return }
+            assert q.data == "/data/nounn" && q.socket == "/run/me/nounn.sock"
+            assert q.programs != "" && q.shares == ["${q.programs}/../share/nounn", "/usr/share/nounn"] && shares("") == ["/usr/share/nounn"]
+            std.sim.EnvCtrl.set("DISPLAY", ":7")
+            let .Some(x) = desktop() else { assert false; return }
+            assert x.display is .X11 && x.bus == "unix:path=/run/me/bus" && x.floats_pills()
+            std.sim.EnvCtrl.set("WAYLAND_DISPLAY", "wayland-0")
+            std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+            std.sim.EnvCtrl.set("DBUS_SESSION_BUS_ADDRESS", "unix:path=/x")
+            let .Some(w) = desktop() else { assert false; return }
+            assert w.display is .Wayland && w.bus == "unix:path=/x" && w.floats_pills() && w.pill_backend() is .XWayland
+            std.sim.EnvCtrl.set("DISPLAY", "")
+            let .Some(native) = desktop() else { assert false; return }
+            assert native.display is .Wayland && !native.floats_pills() && native.pill_backend() is .Disabled
+            assert Desktop { display: .X11, name: "GNOME", bus: "" }.pill_backend() is .Native
+            assert Desktop { display: .Wayland, name: "KDE", bus: "", has_x11: true }.pill_backend() is .Native
+        }
+    }
+}
+
+test "only a key that neither X11 nor the portal can take leads to the evdev reader" {
+    assert listener(.X11, "F8") == .Some(.X11) && listener(.Wayland, "F8") == .Some(.Portal)
+    for key in ["Alt_R", "Right Alt", "Control_L", "Shift_R", "Super_L"] {
+        // X11 needs no permission for them.
+        assert listener(.X11, key) == .Some(.X11)
+        assert listener(.Wayland, key) == .Some(.Evdev)
+    }
+    assert listener(.X11, "Caps_Lock") == .Some(.Evdev) && listener(.Wayland, "Caps_Lock") == .Some(.Evdev)
+    assert listener(.X11, "Ctrl+Alt+D") == .Some(.X11) && listener(.X11, "nonsense") is .None && listener(.X11, "d") is .None
+    assert listener(.Wayland, "Ctrl+Alt+D") == .Some(.Portal) && listener(.Wayland, "Alt_R") == .Some(.Evdev)
+    assert listener(.Wayland, "nonsense") is .None
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert !may_read_keys(tmp.path()) && !may_read_keys("/nonexistent")
+        std.sys.write_text("${tmp.path()}/mouse0", "")?
+        assert !may_read_keys(tmp.path())
+        std.sys.write_text("${tmp.path()}/event0", "")?
+        assert may_read_keys(tmp.path())
+        // Reading is half of it: without uinput nobody could type any more.
+        let d = Devices { inputs: tmp.path().clone(), uinput: "${tmp.path()}/uinput" }
+        assert !may_grab_keys(d) && !std.sys.Fs.exists(d.uinput)?
+        std.sys.write_text(d.uinput, "")?
+        assert may_grab_keys(d)
+        d.inputs = "/nonexistent"
+        assert !may_grab_keys(d)
+    }
+}
+
+test "a first run gets Right Alt only where it types nothing and Nounn can take it" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let d = Devices { inputs: dir.clone(), uinput: "$dir/uinput", layouts: ["$dir/none", "$dir/keyboard"]
+                gsettings: "$dir/none", setxkbmap: "$dir/none" }
+            assert default_chord(.X11, d) == "F8"
+            std.sys.write_text("$dir/keyboard", "# XKBLAYOUT=de\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"us\"\nXKBVARIANT=\"\"\nXKBOPTIONS=\"\"\n")?
+            assert default_chord(.X11, d) == "Alt_R" && default_chord(.Wayland, d) == "F8"
+            std.sys.write_text("$dir/event0", "")?
+            assert default_chord(.Wayland, d) == "F8"
+            std.sys.write_text(d.uinput, "")?
+            assert default_chord(.Wayland, d) == "Alt_R"
+            for (name, value) in [("LANG", "de_DE.UTF-8"), ("LC_ALL", "fr_FR.UTF-8"), ("XKB_DEFAULT_LAYOUT", "de"), ("XKB_DEFAULT_LAYOUT", "us,ru")] {
+                std.sim.EnvCtrl.set(name, value)
+                assert default_chord(.X11, d) == "F8" && default_chord(.Wayland, d) == "F8"
+                std.sim.EnvCtrl.set(name, "")
+            }
+            for lines in ["XKBLAYOUT=de", "XKBLAYOUT=us,de", "XKBLAYOUT=us\nXKBVARIANT=altgr-intl", "XKBLAYOUT=us\nXKBVARIANT='intl'"
+                "XKBLAYOUT=us\nXKBOPTIONS=caps:none,compose:ralt", "XKBLAYOUT=us\nXKBOPTIONS=grp:toggle", "KEYMAP=us", ""] {
+                std.sys.write_text("$dir/keyboard", lines)?
+                assert default_chord(.X11, d) == "F8" && default_chord(.Wayland, d) == "F8"
+            }
+            // The environment knows better than the file.
+            std.sim.EnvCtrl.set("LANG", "en_GB.UTF-8")
+            std.sim.EnvCtrl.set("XKB_DEFAULT_LAYOUT", "us")
+            assert default_chord(.X11, d) == "Alt_R" && default_chord(.Wayland, d) == "Alt_R"
+            std.sim.EnvCtrl.set("XKB_DEFAULT_VARIANT", "intl")
+            assert default_chord(.X11, d) == "F8"
+        }
+    }
+}
+
+test "the layout of GNOME, KDE and X11 is read from what they print" {
+    let gnome: Vec<(str, str, bool)> = [
+        ("[('xkb', 'us')]\n", "@as []\n", true)
+        ("[('xkb', 'us')]", "['caps:escape']", true)
+        ("[('xkb', 'us')]", "['compose:ralt']", false)
+        ("[('xkb', 'in+eng')]", "@as []", false)
+        ("[('xkb', 'us+intl')]", "@as []", false)
+        ("[('xkb', 'us+altgr-intl')]", "@as []", false)
+        ("[('xkb', 'us'), ('xkb', 'de')]", "@as []", false)
+        ("[('xkb', 'us'), ('ibus', 'hangul')]", "@as []", false)
+        ("[('ibus', 'us')]", "@as []", false)
+    ]
+    for (sources, options, plain) in gnome {
+        let .Some(k) = gnome_keymap(sources, options) else { assert false; return }
+        assert k.plain_us() == plain
+    }
+    for nothing in ["", "@a(ss) []\n", "No such schema"] { assert gnome_keymap(nothing, "") is .None }
+    let kde: Vec<(str, bool)> = [
+        ("[Layout]\nDisplayNames=\nLayoutList=us\nUse=true\nVariantList=\n", true)
+        ("[Layout]\nLayoutList=us\nOptions=compose:ralt\n", false)
+        ("[Layout]\nLayoutList=us\nVariantList=intl\n", false)
+        ("[Layout]\nLayoutList=us,de\nVariantList=,\n", false)
+        ("[Layout]\nLayoutList=in\nVariantList=eng\n", false)
+    ]
+    for (text, plain) in kde {
+        let .Some(k) = keymap(text, layout: "LayoutList=", variant: "VariantList=", options: "Options=") else { assert false; return }
+        assert k.plain_us() == plain
+    }
+    assert keymap("[Layout]\nLayoutList=\nUse=false\n", layout: "LayoutList=", variant: "VariantList=", options: "Options=") is .None
+    let x11: Vec<(str, bool)> = [
+        ("rules:      evdev\nmodel:      pc105\nlayout:     us\n", true)
+        ("layout:     us\nvariant:    altgr-intl\n", false)
+        ("layout:     us,ru\nvariant:    ,\n", false)
+        ("layout:     de\n", false)
+        ("layout:     us\noptions:    grp:toggle\n", false)
+    ]
+    for (text, plain) in x11 {
+        let .Some(k) = keymap(text, layout: "layout:", variant: "variant:", options: "options:") else { assert false; return }
+        assert k.plain_us() == plain
+    }
+    assert keymap("Cannot open display\n", layout: "layout:", variant: "variant:", options: "options:") is .None
+}
+
+test "the layout of the session beats the environment and the files" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let d = Devices { layouts: ["$dir/keyboard"], gsettings: "$dir/gsettings", setxkbmap: "$dir/setxkbmap" }
+            std.sys.write_text("$dir/keyboard", "XKBLAYOUT=us")?
+            for tool in ["gsettings", "setxkbmap"] {
+                std.sys.write_text("$dir/$tool", "#!/bin/sh\ncat \"$$0.$${3:-txt}\"\n")?
+                let chmod = std.sys.command("chmod")
+                chmod.args = ["755", "$dir/$tool"]
+                let _ = std.sys.Process.run(chmod)?
+            }
+            std.sim.EnvCtrl.set("XDG_CONFIG_HOME", dir)
+            // Helpers that fail leave the answer to the file.
+            std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+            assert frees_right_alt(.X11, d) && frees_right_alt(.Wayland, d)
+            std.sys.write_text("$dir/gsettings.xkb-options", "@as []")?
+            std.sys.write_text("$dir/gsettings.sources", "[('xkb', 'in+eng')]")?
+            assert !frees_right_alt(.X11, d) && !frees_right_alt(.Wayland, d)
+            std.sys.write_text("$dir/gsettings.sources", "[('xkb', 'us')]")?
+            std.sys.write_text("$dir/keyboard", "XKBLAYOUT=de")?
+            std.sys.write_text("$dir/kxkbrc", "[Layout]\nLayoutList=de\n")?
+            std.sys.write_text("$dir/setxkbmap.txt", "layout: de")?
+            std.sim.EnvCtrl.set("XKB_DEFAULT_LAYOUT", "de")
+            assert frees_right_alt(.X11, d) && frees_right_alt(.Wayland, d)
+            std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "KDE")
+            assert !frees_right_alt(.Wayland, d)
+            std.sys.write_text("$dir/kxkbrc", "[Layout]\nLayoutList=us\n")?
+            assert frees_right_alt(.X11, d) && frees_right_alt(.Wayland, d)
+            // Another desktop: the file of KDE is left over, and only X11 has something to ask.
+            std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "sway")
+            assert !frees_right_alt(.X11, d) && !frees_right_alt(.Wayland, d)
+            std.sys.write_text("$dir/setxkbmap.txt", "layout: us")?
+            assert frees_right_alt(.X11, d) && !frees_right_alt(.Wayland, d)
+        }
+    }
+}
+
+test "a shortcut is shown under the name on the key" {
+    for (chord, label) in [("Alt_R", "Right Alt"), ("ISO_Level3_Shift", "Right Alt"), ("left ctrl", "Left Ctrl"), ("Super_L", "Left Super")
+        ("Shift_R", "Right Shift"), ("Caps_Lock", "Caps Lock"), ("F8", "F8"), ("Ctrl+Alt+D", "Ctrl+Alt+D"), ("Menu", "Menu")] {
+        assert chord_label(chord) == label
+    }
+}
+
+struct HelperLog { programs: Vec<str> = [], end: Option<bool> = .None, asked: Vec<(str, str)> = [], killed: u64 = 0, visible: bool = true }
+
+service Helpers {
+    fn change(f: (mut HelperLog) -> ())
+    fn log() -> HelperLog
+}
+
+/// Clipboard programs that only write down what they were given, and a panel.
+layer FakeHelpers: Helpers, nounn.linux.inject.Process, nounn.linux.tray.TrayStatus {
+    let state: Mutex<HelperLog> = Mutex.new(HelperLog {})
+
+    fn change(f: (mut HelperLog) -> ()) { state.with { mut s => f(mut s) } }
+    fn log() -> HelperLog { state.with { mut s => s.clone() } }
+
+    fn spawn(move helper: nounn.linux.inject.Helper) -> u64 fails { nounn.contracts.HostError } {
+        state.with { mut s =>
+            if !s.programs.contains(helper.program) { fail nounn.contracts.HostError.Unsupported }
+            s.asked.push((helper.program.clone(), helper.input.clone()))
+            s.asked.len()
+        }
+    }
+    fn poll(_job: u64) -> Option<nounn.linux.inject.HelperEnd> {
+        state.with { mut s => if s.end.take() is .Some(ok) { .Some(nounn.linux.inject.HelperEnd { ok, output: .None }) } else { .None } }
+    }
+    fn kill(_job: u64) { state.with { mut s => s.killed += 1 } }
+    fn release(_job: u64) {}
+    fn visible() -> bool { state.with { mut s => s.visible } }
+}
+
+test "a copy goes to the first clipboard program that is installed" {
+    provide { std.sys.Host, FakeHelpers } {
+        provide { LinuxDesk(.X11) } {
+            assert nounn.app.shell.Desk.copy("none") == .Refused { why: "Install xclip to copy from here." }
+            Helpers.change({ mut s => s.programs = ["xclip", "xsel"] })
+            let .Began { job } = nounn.app.shell.Desk.copy("one") else { assert false; return }
+            assert nounn.app.shell.Desk.copied(job) is .None
+            for ok in [true, false] {
+                Helpers.change({ mut s => s.end = .Some(ok) })
+                assert nounn.app.shell.Desk.copied(job) == .Some(ok)
+            }
+            Helpers.change({ mut s => s.programs = ["xsel"] })
+            let .Began { job: hung } = nounn.app.shell.Desk.copy("two") else { assert false; return }
+            nounn.app.shell.Desk.drop_copy(hung)
+            assert Helpers.log().asked == [("xclip", "one"), ("xsel", "two")] && Helpers.log().killed == 1
+        }
+        provide { LinuxDesk(.Wayland) } {
+            assert nounn.app.shell.Desk.copy("three") == .Refused { why: "Install wl-clipboard to copy from here." }
+            Helpers.change({ mut s => s.programs = ["wl-copy"] })
+            assert nounn.app.shell.Desk.copy("four") is .Began { .. } && Helpers.log().asked[2] == ("wl-copy", "four")
+        }
+    }
+}
+
+test "Linux needs no permission, names the key, and says how to get an exclusive shortcut back" {
+    provide { std.sys.Host, FakeHelpers } {
+        provide { LinuxDesk(.Wayland) } {
+            for kind in [nounn.contracts.Permission.Microphone, .InputMonitoring, .Accessibility] {
+                assert nounn.app.shell.Desk.permission(kind) is .NotNeeded && !nounn.app.shell.Desk.ask(kind)
+            }
+            assert nounn.app.shell.Desk.listener("Alt_R") == .Some(.Evdev) && nounn.app.shell.Desk.listener("F8") == .Some(.Portal)
+            assert nounn.app.shell.Desk.barred(.Portal) is .None && nounn.app.shell.Desk.label("Alt_R") == "Right Alt"
+            assert nounn.app.shell.Desk.remedy(.Lost) is .Some(_) && nounn.app.shell.Desk.remedy(.Denied) is .Some(_)
+            for state in [nounn.app.shell.KeyState.Waiting, .Ready, .Unavailable] { assert nounn.app.shell.Desk.remedy(state) is .None }
+            assert !nounn.app.shell.Desk.cancelled() && nounn.app.shell.Desk.visible()
+            Helpers.change({ mut s => s.visible = false })
+            assert !nounn.app.shell.Desk.visible()
+        }
+    }
+}
+
+test "startup moves the old database, models and private files into the XDG data directory" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", tmp.path())
+            std.sim.EnvCtrl.set("XDG_RUNTIME_DIR", tmp.path())
+            let .Some(p) = places() else { assert false; return }
+            let old = "${tmp.path()}/vox"
+            std.sys.Fs.make_dir_all("$old/models/tiny")?
+            std.sys.write_text("$old/models/tiny/model.bin", "model")?
+            for file in ["whisper-prompt.txt", "secrets.key", "secrets.kv"] {
+                std.sys.write_text("$old/$file", "saved")?
+            }
+            provide { sql.sqlite.Open("$old/vox.db", .{}) } {
+                nounn.store.migrate()?
+                nounn.store.set_setting("settings", "my settings")?
+            }
+            p.prepare()?
+            assert migrate_vox(p.data)?
+            provide { sql.sqlite.Open("${p.data}/nounn.db", .{}) } {
+                assert nounn.store.get_setting("settings")? == .Some("my settings")
+            }
+            assert std.sys.Fs.read_text("${p.data}/models/tiny/model.bin")? == "model"
+            for file in ["whisper-prompt.txt", "secrets.key", "secrets.kv"] {
+                assert std.sys.Fs.read_text("${p.data}/$file")? == "saved"
+            }
+            assert !std.sys.Fs.exists("$old/vox.db")?
+            provide { std.sys.Threads.Live, nounn.fakes.FakeSecrets } {
+                let .Some(shelf) = nounn.app.shell.open_shelf(p, "F8", true) else { assert false; return }
+                defer std.sync.Shared.release_mutex(move shelf)
+                assert std.sys.Fs.read_text("${p.data}/whisper-prompt.txt")? == "saved"
+            }
+        }
+    }
+}
+
+test "startup waits for Vox to quit and never replaces existing Nounn files or a database" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            std.sim.EnvCtrl.set("HOME", tmp.path())
+            let .Some(p) = places() else { assert false; return }
+            let old = "${tmp.path()}/.local/share/vox"
+            let data = p.data.clone()
+            p.prepare()?
+            for dir in [old.clone(), data.clone()] {
+                std.sys.Fs.make_dir_all("$dir/models")?
+                for file in ["models/tiny", "whisper-prompt.txt", "secrets.key", "secrets.kv"] {
+                    std.sys.write_text("$dir/$file", dir)?
+                }
+            }
+            std.sys.write_text("$old/models/other", "missing")?
+            std.sys.write_text("$old/vox.db", "history")?
+            {
+                let lock = std.sys.Fs.lock_path("$old/vox.sock")?
+                defer std.sys.Fs.Lock.release(move lock)
+                assert try { let _ = migrate_vox(data)?; false } catch { std.sys.IoError { kind: .WouldBlock, .. } => true, _ => ? }
+                assert !std.sys.Fs.exists("$data/nounn.db")?
+            }
+            std.sys.write_text("$old/vox.db-wal", "legacy log")?
+            std.sys.write_text("$data/nounn.db-journal", "existing journal")?
+            assert try { let _ = migrate_vox(data)?; false } catch { std.sys.IoError { kind: .Exists, .. } => true, _ => ? }
+            assert std.sys.Fs.read_text("$data/nounn.db-journal")? == "existing journal"
+            assert std.sys.Fs.read_text("$old/vox.db-wal")? == "legacy log" && !std.sys.Fs.exists("$data/nounn.db")?
+            std.sys.Fs.remove("$data/nounn.db-journal")?
+            assert migrate_vox(data)?
+            assert std.sys.Fs.read_text("$data/nounn.db-wal")? == "legacy log"
+            assert std.sys.Fs.read_text("$data/models/other")? == "missing"
+            for file in ["models/tiny", "whisper-prompt.txt", "secrets.key", "secrets.kv"] {
+                assert std.sys.Fs.read_text("$data/$file")? == data
+            }
+            std.sys.write_text("$old/vox.db", "other history")?
+            assert !migrate_vox(data)?
+            assert std.sys.Fs.read_text("$data/nounn.db")? == "history"
+            assert std.sys.Fs.read_text("$old/vox.db")? == "other history"
+        }
+    }
+}

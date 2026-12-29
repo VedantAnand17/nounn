@@ -1,5 +1,5 @@
 /// Only Warm may cross the pipe before Ready. Finish always has its own slot.
-namespace vox.asr_client
+namespace nounn.asr_client
 
 struct Frame {
     bytes: Vec<u8>
@@ -24,24 +24,24 @@ struct Session {
 
 fn idle() -> Session { Session { queue: std.VecDeque.new() } }
 
-fn enqueue(mut s: Session, cmd: vox.contracts.AsrCommand) fails { vox.contracts.HostError } {
+fn enqueue(mut s: Session, cmd: nounn.contracts.AsrCommand) fails { nounn.contracts.HostError } {
     let bytes = std.bytes.Bytes.new()
-    try { vox.contracts.put_asr_command(mut bytes, cmd)? } catch {
-        std.Malformed { .. } => fail vox.contracts.HostError.Failed { code: -4 }
+    try { nounn.contracts.put_asr_command(mut bytes, cmd)? } catch {
+        std.Malformed { .. } => fail nounn.contracts.HostError.Failed { code: -4 }
     }
     s.queue.push_back(Frame { bytes: std.bytes.Bytes.into_vec(move bytes) })
 }
 
-fn queue_pcm(mut s: Session, samples: [f32]) fails { vox.contracts.HostError } {
-    if samples.len() > vox.contracts.PCM_QUEUE - s.pcm || s.finishing {
-        fail vox.contracts.HostError.Failed { code: -5 }
+fn queue_pcm(mut s: Session, samples: [f32]) fails { nounn.contracts.HostError } {
+    if samples.len() > nounn.contracts.PCM_QUEUE - s.pcm || s.finishing {
+        fail nounn.contracts.HostError.Failed { code: -5 }
     }
     let at: u64 = 0
     while at < samples.len() {
-        let end = std.num.min(at + vox.contracts.PCM_CHUNK, samples.len())
+        let end = std.num.min(at + nounn.contracts.PCM_CHUNK, samples.len())
         let bytes = std.bytes.Bytes.new()
-        try { vox.contracts.put_pcm(mut bytes, s.id, samples[at..end])? } catch {
-            std.Malformed { .. } => fail vox.contracts.HostError.Failed { code: -4 }
+        try { nounn.contracts.put_pcm(mut bytes, s.id, samples[at..end])? } catch {
+            std.Malformed { .. } => fail nounn.contracts.HostError.Failed { code: -4 }
         }
         s.queue.push_back(Frame { bytes: std.bytes.Bytes.into_vec(move bytes), samples: end - at })
         s.pcm += end - at
@@ -68,7 +68,7 @@ fn pump(mut s: Session, mut child: std.sys.IoChild) fails { std.sys.IoError } {
     }
 }
 
-fn receive(mut s: Session, mut child: std.sys.IoChild) -> Option<vox.contracts.AsrEvent>
+fn receive(mut s: Session, mut child: std.sys.IoChild) -> Option<nounn.contracts.AsrEvent>
     fails { std.Malformed, std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
     let _ = try { child.read_stderr_within(mut bytes, 0)? } catch {
@@ -77,8 +77,8 @@ fn receive(mut s: Session, mut child: std.sys.IoChild) -> Option<vox.contracts.A
     }
     let read = false
     loop {
-        while vox.contracts.take_frame(mut s.input)? is .Some(frame) {
-            let e = vox.contracts.read_asr_event(frame)?
+        while nounn.contracts.take_frame(mut s.input)? is .Some(frame) {
+            let e = nounn.contracts.read_asr_event(frame)?
             if e.session() != Option.Some(s.id) { continue }
             match e {
                 .Ready { .. } => {

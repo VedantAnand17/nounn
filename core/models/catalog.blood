@@ -1,4 +1,4 @@
-namespace vox.models
+namespace nounn.models
 
 @derive(std.Json, Eq, Show) @std.Json(deny_unknown_fields)
 pub struct Download { pub url: str, pub bytes: u64, pub sha256: str, pub format: str }
@@ -46,11 +46,11 @@ priv fn basename(name: str) -> bool {
 }
 
 /// Qwen keeps its tokenizer in a folder of its own. No other catalog file may name a path.
-priv fn file_name(kind: vox.contracts.Backend, name: str) -> bool {
+priv fn file_name(kind: nounn.contracts.Backend, name: str) -> bool {
     basename(if kind is .Qwen { name.strip_prefix("tokenizer/") ?? name.clone() } else { name.clone() })
 }
 
-priv fn backend(model: Model) -> vox.contracts.Backend fails { StoreError } {
+priv fn backend(model: Model) -> nounn.contracts.Backend fails { StoreError } {
     match model.backend {
         "parakeet" => .Parakeet
         "moonshine" => .Moonshine
@@ -89,7 +89,7 @@ pub fn parse_catalog(json: str) -> Catalog fails { StoreError } {
     catalog
 }
 
-priv fn archive_job(model: Model, manifest: Manifest) -> vox.contracts.ArchiveJob fails { StoreError } {
+priv fn archive_job(model: Model, manifest: Manifest) -> nounn.contracts.ArchiveJob fails { StoreError } {
     for p in manifest.archives {
         if p.id != model.id { continue }
         if p.bytes != model.download.bytes || p.sha256 != model.download.sha256 ||
@@ -97,8 +97,8 @@ priv fn archive_job(model: Model, manifest: Manifest) -> vox.contracts.ArchiveJo
            p.required_files.len() != model.files.len() || p.max_expanded_bytes < p.installed_bytes ||
            p.max_entries < model.files.len() { fail .Invalid }
         let remaining = p.installed_bytes
-        let required: Vec<vox.contracts.ArchiveFile> = []
-        let skip: Vec<vox.contracts.ArchiveFile> = []
+        let required: Vec<nounn.contracts.ArchiveFile> = []
+        let skip: Vec<nounn.contracts.ArchiveFile> = []
         for name in model.files {
             let bytes = p.required_files.get(name) ?? fail .Invalid
             if bytes == 0 || bytes > remaining { fail .Invalid }

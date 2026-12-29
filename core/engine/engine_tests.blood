@@ -1,4 +1,4 @@
-namespace vox.engine
+namespace nounn.engine
 
 priv fn transcribing(polish: bool) -> Engine {
     let e = Engine { polish }

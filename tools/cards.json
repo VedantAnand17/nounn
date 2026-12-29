@@ -34,7 +34,7 @@
     "Hotkeys": {
       "allow": [
         "os/linux/evdev/*", "os/linux/evdev/csrc/*", "os/linux/keys/**",
-        "os/hotkey_queue.h", "os/macos/hotkeys/*", "os/windows/hotkeys/*", "app/linux/*.blood",
+        "os/macos/hotkeys/*", "os/windows/hotkeys/*", "app/linux/*.blood", "app/shell/*.blood",
         "core/session/session.blood", "core/session/lifecycle_tests.blood",
         "packaging/linux/*", "tools/gate", "tools/boundaries.py", "tools/test_gate.py",
         "tools/cards.json", "workspace.blood", "TASK_CARDS.md", ".github/workflows/ci.yml"
@@ -155,7 +155,7 @@
       "allow": ["core/session/*.blood"]
     },
     "A1": {
-      "allow": ["app/linux/*.blood", "blood-lint.json", "docs/linux-alpha.md", "workspace.blood", "package.lock"]
+      "allow": ["app/linux/*.blood", "app/shell/*.blood", "blood-lint.json", "docs/linux-alpha.md", "workspace.blood", "package.lock"]
     },
     "P1": {
       "allow": ["packaging/linux/*"],
@@ -166,7 +166,7 @@
       "allow": ["os/macos/hotkeys/*", "os/macos/**/package.blood", "app/macos/package.blood", "app/macos/main.blood", "os/macos/inject/*", "os/macos/tray/*", "os/macos/permissions/*", "workspace.blood", "package.lock"]
     },
     "A2": {
-      "allow": ["app/macos/*", "packaging/macos/**", "docs/macos-alpha.md", "workspace.blood", "package.lock"]
+      "allow": ["app/macos/*", "app/shell/*.blood", "packaging/macos/**", "docs/macos-alpha.md", "workspace.blood", "package.lock"]
     },
     "M2": {
       "allow": ["os/macos/inject/*"],
@@ -185,7 +185,7 @@
       "allow": ["os/windows/probe/*", "os/windows/**/package.blood", "app/windows/package.blood", "app/windows/main.blood", "os/windows/hotkeys/*", "os/windows/inject/*", "os/windows/tray/*", "workspace.blood", "package.lock", "docs/windows-findings.md"]
     },
     "A3": {
-      "allow": ["app/windows/*", "packaging/windows/**", "docs/windows-alpha.md", "workspace.blood", "package.lock", "ui/app/main.blood", "ui/app/ipc.blood"]
+      "allow": ["app/windows/*", "app/shell/*.blood", "packaging/windows/**", "docs/windows-alpha.md", "workspace.blood", "package.lock", "ui/app/main.blood", "ui/app/ipc.blood"]
     },
     "W1a": {
       "allow": ["os/windows/hotkeys/*"]

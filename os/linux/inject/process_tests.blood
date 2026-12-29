@@ -1,5 +1,5 @@
 /// `HelperProcess` against `cat` and `sh`. No clipboard, typing or paste program runs here.
-namespace vox.linux.inject
+namespace nounn.linux.inject
 
 fn sh(script: str, capture: Capture) -> Helper {
     Helper { program: "sh", args: ["-c", script.clone()], capture }
@@ -34,8 +34,8 @@ test "exit status, errors, unread input and oversized output are reported" {
         for _ in 0..100_000 { big.push("0123456789") }
         assert !finish(Process.spawn(Helper { program: "true", args: [], input: move big })?).ok
         assert finish(Process.spawn(sh("head -c 3000000 /dev/zero", .Output))?) == HelperEnd { ok: true, output: .None }
-        assert try { let _ = Process.spawn(Helper { program: "vox-no-such-helper", args: [] })?; false } catch {
-            vox.contracts.HostError.Unsupported => true, _ => ?
+        assert try { let _ = Process.spawn(Helper { program: "nounn-no-such-helper", args: [] })?; false } catch {
+            nounn.contracts.HostError.Unsupported => true, _ => ?
         }
     }
 }

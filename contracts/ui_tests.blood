@@ -1,4 +1,4 @@
-namespace vox.contracts
+namespace nounn.contracts
 
 const SETTINGS: str = r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null,"polish_endpoint":"https://h/v1","polish_model":"m"}"#
 
@@ -38,7 +38,7 @@ fn put_refused(m: UiMessage) -> bool {
     refused && out.is_empty()
 }
 
-const SNAPSHOT: str = r#"{"revision":9,"settings":<settings>,"devices":[{"id":"d","name":"Mic \"1\"","default":true}],"permissions":[{"kind":"Microphone","state":"Granted"}],"models":[<model>],"history":[{"id":-1,"at_ms":2,"raw":"a","final":"A 😀","app":"x","model":"m","ms":3}],"next":<next>,"rules":[{"id":1,"from_text":"vox","to_text":"Vox","enabled":true}],"polish_key":true}"#
+const SNAPSHOT: str = r#"{"revision":9,"settings":<settings>,"devices":[{"id":"d","name":"Mic \"1\"","default":true}],"permissions":[{"kind":"Microphone","state":"Granted"}],"models":[<model>],"history":[{"id":-1,"at_ms":2,"raw":"a","final":"A 😀","app":"x","model":"m","ms":3}],"next":<next>,"rules":[{"id":1,"from_text":"nounn","to_text":"Nounn","enabled":true}],"polish_key":true}"#
 
 const MODEL: str = r#"{"id":"m","name":"M","backend":"Moonshine","license":"MIT","installed_bytes":5,"state":"<state>","progress":<progress>,"error":<error>}"#
 

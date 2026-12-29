@@ -1,4 +1,4 @@
-namespace vox.contracts
+namespace nounn.contracts
 
 fn frame_of(out: std.bytes.Bytes) -> Frame fails { std.Malformed } {
     let buf = out.view_of().to_vec()

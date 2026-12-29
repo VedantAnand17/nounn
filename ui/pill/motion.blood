@@ -1,5 +1,5 @@
 /// What moves in the pill. `tick` takes the time, so every frame can be tested.
-namespace vox.ui.pill
+namespace nounn.ui.pill
 
 /// How many of the last levels count as now. The newest comes first.
 pub const RINGS: u64 = 12

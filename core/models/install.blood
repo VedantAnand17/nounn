@@ -1,10 +1,10 @@
 /// Run install, recovery and deletion on a worker. The owner polls Transfer from the UI loop.
-namespace vox.models
+namespace nounn.models
 
 @derive(Copy)
 priv struct Status {
     cancelled: bool = false
-    state: vox.contracts.InstallState = .Downloading
+    state: nounn.contracts.InstallState = .Downloading
     received: u64 = 0
 }
 
@@ -24,7 +24,7 @@ pub fn Inventory.prepare(mut inv: Inventory, id: str) -> Transfer fails { StoreE
 pub fn Transfer.cancel(t: Transfer) { t.status.with_mutex { mut s => s.cancelled = true } }
 priv fn cancelled(t: Transfer) -> bool { t.status.with_mutex { mut s => s.cancelled } }
 
-pub fn Transfer.progress(t: Transfer) -> vox.contracts.ModelState {
+pub fn Transfer.progress(t: Transfer) -> nounn.contracts.ModelState {
     let row = t.entry.row.clone()
     let state = t.status.with_mutex { mut s => s }
     row.state = state.state
@@ -84,20 +84,20 @@ priv fn partial(path: str, max: u64) -> u64 needs { std.sys.Fs } fails { StoreEr
     info.len
 }
 
-priv fn fetch(t: Transfer, part: str) needs { std.sys.Fs, std.sys.Clock, vox.contracts.Net }
+priv fn fetch(t: Transfer, part: str) needs { std.sys.Fs, std.sys.Clock, nounn.contracts.Net }
         fails { StoreError, std.sys.IoError } {
     let d = t.entry.model.download
     let start = partial(part, d.bytes)?
     t.status.with_mutex { mut s => s.received = start }
     if cancelled(t) { fail .Cancelled }
     if start < d.bytes {
-        vox.contracts.Net.download(d.url, part, d.bytes) ?? fail .Transfer
-        errdefer vox.contracts.Net.download_cancel()
+        nounn.contracts.Net.download(d.url, part, d.bytes) ?? fail .Transfer
+        errdefer nounn.contracts.Net.download_cancel()
         loop {
             if cancelled(t) { fail .Cancelled }
             let received = partial(part, d.bytes)?
             t.status.with_mutex { mut s => s.received = received }
-            let result = vox.contracts.Net.download_poll() ?? fail .Transfer
+            let result = nounn.contracts.Net.download_poll() ?? fail .Transfer
             if result is .Some(.Failed { .. }) { fail .Transfer }
             if result is .Some(.Done) { break }
             std.sys.Clock.sleep(std.time.millis(15))
@@ -114,13 +114,13 @@ priv fn fetch(t: Transfer, part: str) needs { std.sys.Fs, std.sys.Clock, vox.con
     }
 }
 
-priv fn extract(t: Transfer, job: vox.contracts.ArchiveJob)
-        needs { vox.contracts.Archive, std.sys.Clock } fails { StoreError } {
-    vox.contracts.Archive.start(job) ?? fail .Extraction
+priv fn extract(t: Transfer, job: nounn.contracts.ArchiveJob)
+        needs { nounn.contracts.Archive, std.sys.Clock } fails { StoreError } {
+    nounn.contracts.Archive.start(job) ?? fail .Extraction
     loop {
-        if cancelled(t) { vox.contracts.Archive.cancel() }
-        let result = vox.contracts.Archive.poll() ?? {
-            vox.contracts.Archive.cancel()
+        if cancelled(t) { nounn.contracts.Archive.cancel() }
+        let result = nounn.contracts.Archive.poll() ?? {
+            nounn.contracts.Archive.cancel()
             fail .Extraction
         }
         match result {
@@ -164,7 +164,7 @@ priv fn cleanup(base: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 pub fn Transfer.run(t: Transfer, root: str)
-        needs { std.sys.Fs, std.sys.Clock, vox.contracts.Net, vox.contracts.Archive }
+        needs { std.sys.Fs, std.sys.Clock, nounn.contracts.Net, nounn.contracts.Archive }
         fails { StoreError, std.sys.IoError } {
     errdefer t.status.with_mutex { mut s =>
         if s.state is .Installed { return }

@@ -1,0 +1,63 @@
+name: Pages
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - branding/**
+      - ui/fonts/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Assemble the site
+        shell: bash
+        run: |
+          mkdir -p _site/ui
+          cp -R site/. _site/
+          cp -R branding _site/branding
+          cp -R ui/fonts _site/ui/fonts
+          sed -i -e 's#\.\./branding/#branding/#g' -e 's#\.\./ui/fonts/#ui/fonts/#g' _site/index.html
+          touch _site/.nojekyll
+      - name: Check that every local asset exists
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          html = Path("_site/index.html").read_text()
+          refs = re.findall(r"""(?:src|href)=["']([^"']+)|url\(["']?([^"')]+)""", html)
+          local = {a or b for a, b in refs if not re.match(r"[a-z]+:|#|//", a or b)}
+          bad = [r for r in sorted(local) if ".." in r or not Path("_site", r).is_file()]
+          if "../" in html or bad or not local:
+              sys.exit(f"broken asset references: {bad}")
+          print("\n".join(sorted(local)))
+          PY
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+          include-hidden-files: true
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

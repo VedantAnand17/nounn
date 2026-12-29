@@ -1,11 +1,11 @@
 Package {
-    name: "vox.ui.app"
-    entry: "vox.ui.app.main"
+    name: "nounn.ui.app"
+    entry: "nounn.ui.app.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "vox.contracts" }
-        Dep { name: "vox.ui.pill", allow_ffi: true }
-        Dep { name: "vox.ui.main", allow_ffi: true }
+        Dep { name: "nounn.contracts" }
+        Dep { name: "nounn.ui.pill", allow_ffi: true }
+        Dep { name: "nounn.ui.main", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]

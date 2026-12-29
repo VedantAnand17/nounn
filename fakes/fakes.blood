@@ -1,12 +1,12 @@
 /// One log per provided layer. Record attempts even when the next fallible call fails.
-namespace vox.fakes
+namespace nounn.fakes
 
 priv struct Calls {
     names: Vec<str> = []
-    error: Option<vox.contracts.HostError> = .None
+    error: Option<nounn.contracts.HostError> = .None
 }
 
-priv fn attempt(mut calls: Calls, name: str) fails { vox.contracts.HostError } {
+priv fn attempt(mut calls: Calls, name: str) fails { nounn.contracts.HostError } {
     calls.names.push(name.clone())
     if calls.error.take() is .Some(err) { fail err }
 }

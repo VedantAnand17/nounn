@@ -1,5 +1,5 @@
 /// Strict JSON for the wire: every field present once, nothing extra, symbols as plain strings.
-namespace vox.contracts
+namespace nounn.contracts
 
 /// The wire form of `Command`: `args` holds the action's fields as one JSON object.
 @derive(std.Json) @std.Json(deny_unknown_fields)

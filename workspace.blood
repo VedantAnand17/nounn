@@ -25,7 +25,13 @@ Workspace {
         "ui/main"
         "ui/app"
         "ui/web"
+        "os/macos/hotkeys"
+        "os/macos/inject"
+        "os/macos/permissions"
+        "os/macos/tray"
+        "app/shell"
         "app/linux"
+        "app/macos"
     ]
     grants: [
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }

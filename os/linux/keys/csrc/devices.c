@@ -12,7 +12,7 @@
 static int mirror(Keyboard *k, const uint8_t *keys) {
     int fd = k->mirror = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        perror("vox-keys: cannot open /dev/uinput");
+        perror("nounn-keys: cannot open /dev/uinput");
         return EXIT_OFF;
     }
     struct uinput_setup setup = {.id = MIRROR_ID};
@@ -84,7 +84,7 @@ static int attach(Filter *f, sd_device *d) {
         fd = -ENOSPC;
     }
     if (fd < 0) {
-        fprintf(stderr, "vox-keys: leaving out %s (%s)\n", n.path,
+        fprintf(stderr, "nounn-keys: leaving out %s (%s)\n", n.path,
                 fd == -ENOTSUP ? "not only a keyboard" : strerror(-fd));
         f->denied |= fd == -EACCES || fd == -EPERM;
         return EXIT_DONE;
@@ -141,7 +141,7 @@ int discover(Filter *f) {
     int failed = each(f, attach);
     if (failed) return failed;
     if (!f->count) {
-        fprintf(stderr, "vox-keys: no keyboard on seat0 can be mirrored\n");
+        fprintf(stderr, "nounn-keys: no keyboard on seat0 can be mirrored\n");
         return f->denied ? EXIT_OFF : EXIT_LOST;
     }
     pid_t server = display_server();
@@ -152,7 +152,7 @@ int discover(Filter *f) {
         if (ready && desktop_ready(f, server)) return EXIT_DONE;
         usleep(25000);
     }
-    fprintf(stderr, "vox-keys: desktop did not open all keyboard mirrors\n");
+    fprintf(stderr, "nounn-keys: desktop did not open all keyboard mirrors\n");
     return EXIT_LOST;
 }
 

@@ -1,4 +1,4 @@
-namespace vox.linux.keys
+namespace nounn.linux.keys
 
 extern service Rig {
     fn frames() -> i32 = "vx_keys_test_frames"

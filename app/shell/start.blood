@@ -1,0 +1,149 @@
+/// What every `nounn` does before its main loop: find its files, talk to another one, open the shelf.
+namespace nounn.app.shell
+
+const VERSION: str = "0.1.0"
+pub const DATABASE: str = "nounn: cannot open the database"
+const USAGE: str = "usage: nounn [--version | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, Nounn starts, or opens Settings if it is already running."
+
+pub struct Places {
+    /// Folder of the running program. Empty if unknown.
+    pub programs: str
+    /// Folders with the installed data, best first.
+    pub shares: Vec<str>
+    pub data: str
+    pub socket: str
+}
+
+pub fn folder(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = std.sys.Env.var(name) else { return .None }
+    if dir.starts_with("/") { .Some(dir) } else { .None }
+}
+
+/// The program installed beside this one, or its bare name for a search on PATH.
+pub fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
+    let sibling = "${p.programs}/$name"
+    if p.programs != "" && (std.sys.Fs.exists(sibling) ?? false) { sibling } else { name.clone() }
+}
+
+/// `nounn-asr` and `nounn-qwen-asr` cannot read the environment, so both start in the folder of the speech detector.
+pub fn Places.workers(p: Places, detector: Option<str>) -> nounn.asr_client.Workers needs { std.sys.Fs } {
+    let asr = std.sys.command(p.program("nounn-asr"))
+    let qwen = std.sys.command(p.program("nounn-qwen-asr"))
+    if detector is .Some(dir) {
+        std.sys.in_dir(mut asr, dir)
+        std.sys.in_dir(mut qwen, dir)
+    }
+    nounn.asr_client.Workers { asr: move asr, whisper: std.sys.command(p.program("nounn-whisper")), qwen: move qwen }
+}
+
+/// The first folder with an intact speech detector.
+pub fn Places.detector(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs = p.places()
+    dirs.push("fixtures")
+    for dir in dirs {
+        nounn.models.verify_silero(dir) ?? continue
+        return .Some(dir.clone())
+    }
+    .None
+}
+
+/// The first folder with the whole catalog. The working folder comes after the installed ones,
+/// because its hashes decide what is trusted.
+pub fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs = p.places()
+    dirs.append_move([".", "core/models"])
+    for dir in dirs {
+        if (std.sys.Fs.exists("$dir/models.json") ?? false) && (std.sys.Fs.exists("$dir/archive-policy.json") ?? false) {
+            return .Some(dir.clone())
+        }
+    }
+    .None
+}
+
+/// The database holds everything the user has dictated, so nobody else may enter the folder.
+pub fn Places.prepare(p: Places) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(p.data) ?? "/")?
+    if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700)? }
+}
+/// `NOUNN_DATA_DIR` comes before the installed folders.
+fn Places.places(p: Places) -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    if folder("NOUNN_DATA_DIR") is .Some(dir) { dirs.push(dir) }
+    dirs.append_move(p.shares.clone())
+    dirs
+}
+
+fn print(line: str) -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("$line\n")?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+pub fn complain(line: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    code
+}
+
+/// What the command line asks for. `.None` without arguments, which means to start.
+pub fn errand(places: Option<Places>) -> Option<u8> needs { Machine } {
+    let .Some(flag) = std.sys.Env.arg(0) else { return .None }
+    if std.sys.Env.arg(1) is .Some(_) { return .Some(complain(USAGE, 2)) }
+    .Some(command(flag, places))
+}
+
+fn command(flag: str, home: Option<Places>) -> u8 needs { Machine } {
+    let request: Request = match flag {
+        "--version" => return print("nounn $VERSION")
+        "--help" => return print(USAGE)
+        "--toggle" => .Toggle
+        "--start" => .Start
+        "--stop" => .Stop
+        "--cancel" => .Cancel
+        "--quit" => .Quit
+        _ => return complain(USAGE, 2)
+    }
+    let .Some(places) = home else { return complain("nounn: HOME is not set", 1) }
+    report(tell(places.socket, request))
+}
+
+pub fn report(answer: Answer) -> u8 needs { std.sys.Stdio } {
+    match answer {
+        .Done => 0
+        .NotRunning => complain("nounn: not running", 1)
+        .Failed => complain("nounn: the running Nounn did not answer", 1)
+    }
+}
+
+/// `.None` if another `nounn` is running.
+pub fn open_doors(places: Places) -> Option<Doors> needs { Machine } fails { std.sys.IoError } {
+    places.prepare()?
+    let .Some(control) = Control.open(places.socket)? else { return .None }
+    errdefer Control.close(move control)
+    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
+    .Some(Doors { control: move control, signals: move signals })
+}
+
+/// The catalog, what is installed of it, and the settings. `.None` once it has said what is wrong.
+pub fn open_shelf(places: Places, first: str, migrated: bool = false) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, nounn.contracts.Secrets } {
+    let .Some(dir) = places.catalog() else {
+        std.sys.Stdio.eprintln("nounn: models.json is not installed")
+        return .None
+    }
+    // An unreadable file is an empty one, which is damaged too.
+    let json = std.sys.Fs.read_text("$dir/models.json") ?? ""
+    let policy = std.sys.Fs.read_text("$dir/archive-policy.json") ?? ""
+    let inventory = nounn.models.inventory(json, policy, V02) ?? {
+        std.sys.Stdio.eprintln("nounn: the model catalog in $dir is damaged")
+        return .None
+    }
+    let root = "${places.data}/models"
+    inventory.recover(root) ?? std.sys.Stdio.eprintln("nounn: could not check every model in $root")
+    let library = Library.open(move inventory, root, Records { path: "${places.data}/nounn.db" }, first) ?? {
+        std.sys.Stdio.eprintln(DATABASE)
+        return .None
+    }
+    if library.salvaged { std.sys.Stdio.eprintln("nounn: the saved settings are from another version, so some of them start over") }
+    // Preserve an existing hint during migration. Later dictionary edits regenerate it.
+    if !migrated || !(std.sys.Fs.exists("${places.data}/$PROMPT_FILE") ?? true) { library.write_prompt() }
+    // Reading the keyring may ask the user to unlock it, so only do it for someone who uses polish.
+    if library.settings.polish_endpoint != "" { library.keyed = has_key() }
+    .Some(std.sync.Shared.new_mutex(move library))
+}

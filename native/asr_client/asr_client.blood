@@ -1,5 +1,5 @@
 /// Provide `WorkerAsr` for the lifetime of the capture loop. At most one worker runs at a time.
-namespace vox.asr_client
+namespace nounn.asr_client
 
 /// The worker programs. Each links a native runtime that the others must not.
 pub struct Workers {
@@ -11,7 +11,7 @@ pub struct Workers {
 @derive(Copy, Eq)
 enum Program { Asr, Whisper, Qwen }
 
-fn program(backend: vox.contracts.Backend) -> Program {
+fn program(backend: nounn.contracts.Backend) -> Program {
     match backend {
         .Parakeet | .Moonshine => .Asr
         .Whisper => .Whisper
@@ -19,7 +19,7 @@ fn program(backend: vox.contracts.Backend) -> Program {
     }
 }
 
-fn Workers.start(w: Workers, p: Program) -> std.sys.IoChild needs { std.sys.Process } fails { vox.contracts.HostError } {
+fn Workers.start(w: Workers, p: Program) -> std.sys.IoChild needs { std.sys.Process } fails { nounn.contracts.HostError } {
     let options = std.sys.SpawnOptions.piped()
     try {
         match p {
@@ -27,7 +27,7 @@ fn Workers.start(w: Workers, p: Program) -> std.sys.IoChild needs { std.sys.Proc
             .Whisper => std.sys.spawn_io(w.whisper, options)?
             .Qwen => std.sys.spawn_io(w.qwen, options)?
         }
-    } catch { std.sys.IoError { .. } => fail vox.contracts.HostError.DeviceLost }
+    } catch { std.sys.IoError { .. } => fail nounn.contracts.HostError.DeviceLost }
 }
 
 /// Slow computers need time for even a short clip, and up to four times the length of a long one.
@@ -35,7 +35,7 @@ const DECODE_FLOOR_MS: u64 = 45_000
 const DECODE_FACTOR: u64 = 4
 
 fn decode_limit_ms(samples: u64) -> u64 {
-    std.num.max(DECODE_FLOOR_MS, samples * 1_000 / vox.contracts.SAMPLE_RATE.to_u64() * DECODE_FACTOR)
+    std.num.max(DECODE_FLOOR_MS, samples * 1_000 / nounn.contracts.SAMPLE_RATE.to_u64() * DECODE_FACTOR)
 }
 
 /// Loading has its own deadline, so the time to decode starts once the worker is ready.
@@ -74,7 +74,7 @@ fn close(move state: Mutex<Client>) needs { Reaper } {
     if move child is .Some(worker) { Reaper.retire(move worker, session.id == 0) }
 }
 
-fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, Reaper } {
+fn tick(mut c: Client) -> Option<nounn.contracts.AsrEvent> needs { std.sys.Clock, Reaper } {
     let now = std.sys.Clock.now()
     let elapsed = (now - c.session.since) / 1_000_000
     let session_id = c.session.id
@@ -82,7 +82,7 @@ fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, 
         if c.child.is_some() && elapsed >= 60_000 { retire(mut c) }
         return .None
     }
-    if !c.session.ready && elapsed >= vox.contracts.LOAD_TIMEOUT_MS {
+    if !c.session.ready && elapsed >= nounn.contracts.LOAD_TIMEOUT_MS {
         retire(mut c)
         return .Some(.Failed { session_id, code: -5 })
     }
@@ -95,8 +95,8 @@ fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, 
         pump(mut c.session, mut child)?
         receive(mut c.session, mut child)?
     } catch {
-        std.sys.IoError { .. } => Option.Some(vox.contracts.AsrEvent.Exited)
-        std.Malformed { .. } => Option.Some(vox.contracts.AsrEvent.Failed { session_id, code: -4 })
+        std.sys.IoError { .. } => Option.Some(nounn.contracts.AsrEvent.Exited)
+        std.Malformed { .. } => Option.Some(nounn.contracts.AsrEvent.Failed { session_id, code: -4 })
     }
     if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { Reaper.retire(move old, false) }
     if event is .Some(.Failed { .. }) | .Some(.Exited) {
@@ -108,18 +108,18 @@ fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, 
     event
 }
 
-pub layer WorkerAsr(move workers: Workers): vox.contracts.AsrLink needs { std.sys.Process, std.sys.Clock, Reaper } {
+pub layer WorkerAsr(move workers: Workers): nounn.contracts.AsrLink needs { std.sys.Process, std.sys.Clock, Reaper } {
     let state: Mutex<Client> = Mutex.new(Client { session: idle() })
     defer close(move state)
 
-    fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
+    fn warm(session_id: u64, model: nounn.contracts.ModelRef) fails { nounn.contracts.HostError } {
         state.with { mut c =>
             let wanted = program(model.backend)
             if c.session.id != 0 || c.program != wanted { retire(mut c) } else { retire_dead(mut c) }
             let fresh = idle()
             fresh.id = session_id
             fresh.since = std.sys.Clock.now()
-            enqueue(mut fresh, .Warm(vox.contracts.Warm { session_id, backend: model.backend, dir: model.dir.clone(), threads: 4 }))?
+            enqueue(mut fresh, .Warm(nounn.contracts.Warm { session_id, backend: model.backend, dir: model.dir.clone(), threads: 4 }))?
             if c.child.is_none() {
                 let child = workers.start(wanted)?
                 c.program = wanted
@@ -128,21 +128,21 @@ pub layer WorkerAsr(move workers: Workers): vox.contracts.AsrLink needs { std.sy
             c.session = move fresh
         }
     }
-    fn feed(session_id: u64, pcm: [f32]) fails { vox.contracts.HostError } {
+    fn feed(session_id: u64, pcm: [f32]) fails { nounn.contracts.HostError } {
         state.with { mut c =>
             if session_id == 0 || c.session.id != session_id { return }
             errdefer retire(mut c)
             queue_pcm(mut c.session, pcm)?
         }
     }
-    fn finish(session_id: u64) fails { vox.contracts.HostError } {
+    fn finish(session_id: u64) fails { nounn.contracts.HostError } {
         state.with { mut c =>
             if session_id == 0 || c.session.id != session_id || c.session.finishing { return }
             enqueue(mut c.session, .Finish { session_id })?
             c.session.finishing = true
         }
     }
-    fn poll() -> Option<vox.contracts.AsrEvent> {
+    fn poll() -> Option<nounn.contracts.AsrEvent> {
         state.with { mut c => tick(mut c) }
     }
     fn kill() { state.with { mut c => retire(mut c) } }

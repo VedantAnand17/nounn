@@ -1,19 +1,19 @@
 /// Runs engine actions against the services and turns their results into events.
-namespace vox.session
+namespace nounn.session
 
-/// The app backs this with `vox.store` and the model inventory. Nothing here may block.
+/// The app backs this with `nounn.store` and the model inventory. Nothing here may block.
 pub service Store {
     /// The installed model with this ID, if it can be used.
-    fn resolve(id: str) -> Option<vox.contracts.ModelRef>
+    fn resolve(id: str) -> Option<nounn.contracts.ModelRef>
     /// One finished dictation. The implementation adds the wall time and the focused app.
-    fn record(raw: str, final: str, model: str, ms: u64) fails { vox.contracts.HostError }
+    fn record(raw: str, final: str, model: str, ms: u64) fails { nounn.contracts.HostError }
     /// Current settings, rules and the newest history page, with a fresh revision.
-    fn snapshot() -> vox.contracts.Snapshot fails { vox.contracts.HostError }
+    fn snapshot() -> nounn.contracts.Snapshot fails { nounn.contracts.HostError }
 }
 
 pub bundle Effects = {
-    vox.contracts.Mic, vox.contracts.AsrLink, vox.contracts.Injector, vox.contracts.Net,
-    vox.contracts.Secrets, vox.contracts.Notify, vox.contracts.Tray, vox.contracts.Hotkeys, Store
+    nounn.contracts.Mic, nounn.contracts.AsrLink, nounn.contracts.Injector, nounn.contracts.Net,
+    nounn.contracts.Secrets, nounn.contracts.Notify, nounn.contracts.Tray, nounn.contracts.Hotkeys, Store
 }
 
 /// Longest wait during a session, and during clipboard cleanup.
@@ -30,13 +30,13 @@ pub enum Control { Start, Stop, Toggle, Cancel }
 /// Call `tick` from the main loop, then take `pill`, `open` and `snapshot`.
 pub struct Session {
     priv v02: bool
-    priv engine: vox.engine.Engine = vox.engine.Engine {}
-    priv gesture: vox.engine.Gesture
+    priv engine: nounn.engine.Engine = nounn.engine.Engine {}
+    priv gesture: nounn.engine.Gesture
     /// The physical key, so that repeats of a held key cannot start a session.
     priv key_down: bool = false
-    priv settings: vox.contracts.Settings
-    priv rules: Vec<vox.text.Rule> = []
-    priv client: vox.polish.Client
+    priv settings: nounn.contracts.Settings
+    priv rules: Vec<nounn.text.Rule> = []
+    priv client: nounn.polish.Client
     priv polish_end: u64 = 0
     priv capture: Capture
     /// The user knows that the chosen microphone is missing.
@@ -53,31 +53,31 @@ pub struct Session {
     priv queued: bool = false
     priv cleanup_end: u64 = 0
     priv error_end: u64 = 0
-    priv tray: Option<vox.contracts.TrayFace> = .None
-    priv shown: Option<vox.contracts.Pill> = .None
+    priv tray: Option<nounn.contracts.TrayFace> = .None
+    priv shown: Option<nounn.contracts.Pill> = .None
     priv quitting: bool = false
-    pub pill: Option<vox.contracts.Pill> = .None
-    pub open: Option<vox.contracts.OpenMain> = .None
-    pub snapshot: Option<vox.contracts.Snapshot> = .None
+    pub pill: Option<nounn.contracts.Pill> = .None
+    pub open: Option<nounn.contracts.OpenMain> = .None
+    pub snapshot: Option<nounn.contracts.Snapshot> = .None
 }
 
 /// Without `v02`, settings that V0.1 lacks are ignored even if they are stored.
-pub fn Session.new(snapshot: vox.contracts.Snapshot, v02: bool) -> Session {
+pub fn Session.new(snapshot: nounn.contracts.Snapshot, v02: bool) -> Session {
     let s = Session {
         v02, settings: snapshot.settings.clone(), gesture: new_gesture(snapshot.settings.mode, v02)
-        client: vox.polish.Client.new(), capture: new_capture()
+        client: nounn.polish.Client.new(), capture: new_capture()
     }
     s.configure(snapshot)
     s
 }
 
-pub fn Session.phase(s: Session) -> vox.contracts.Phase { s.engine.phase }
+pub fn Session.phase(s: Session) -> nounn.contracts.Phase { s.engine.phase }
 pub fn Session.id(s: Session) -> u64 { s.engine.session_id }
 /// True once the user has quit and no delivery or clipboard restore is left to finish.
 pub fn Session.done(s: Session) -> bool { s.quitting && s.phase() is .Idle && s.cleanup_end == 0 }
 
 /// Reloads settings, rules and history. Call it after every change to the store.
-pub fn Session.refresh(mut s: Session, now: u64) needs { Effects } fails { vox.contracts.HostError } {
+pub fn Session.refresh(mut s: Session, now: u64) needs { Effects } fails { nounn.contracts.HostError } {
     let snapshot = Store.snapshot()?
     // The release of the old key may never arrive.
     if s.rebinds(snapshot.settings) { s.control(.Stop, now) }
@@ -110,7 +110,7 @@ pub fn Session.control_with_start(mut s: Session, command: Control, now: u64, st
         .Cancel => {
             s.gesture.reset()
             // Too late once a key or paste is out: that delivery and its cleanup continue.
-            if s.phase() is .Injecting && !s.queued && !vox.contracts.Injector.cancel(s.id()) { return }
+            if s.phase() is .Injecting && !s.queued && !nounn.contracts.Injector.cancel(s.id()) { return }
             s.dispatch(.Cancel, now)
         }
         .Start | .Stop | .Toggle => {}
@@ -132,19 +132,19 @@ pub fn Session.tick_with_start(mut s: Session, now: u64, starting: u64 -> ()) ->
     s.sleep(now)
 }
 
-priv fn new_gesture(mode: vox.contracts.ActivationMode, v02: bool) -> vox.engine.Gesture {
-    vox.engine.Gesture.new(match mode {
+priv fn new_gesture(mode: nounn.contracts.ActivationMode, v02: bool) -> nounn.engine.Gesture {
+    nounn.engine.Gesture.new(match mode {
         .Hold => .Hold
         .Toggle => .Toggle
         .Lock => if v02 { .Lock } else { .Hold }
     })
 }
 
-priv fn Session.rebinds(s: Session, next: vox.contracts.Settings) -> bool {
+priv fn Session.rebinds(s: Session, next: nounn.contracts.Settings) -> bool {
     s.settings.mode != next.mode || s.settings.chord != next.chord
 }
 
-priv fn Session.configure(mut s: Session, snapshot: vox.contracts.Snapshot) {
+priv fn Session.configure(mut s: Session, snapshot: nounn.contracts.Snapshot) {
     if s.rebinds(snapshot.settings) {
         s.gesture = new_gesture(snapshot.settings.mode, s.v02)
         s.key_down = s.key_down && s.settings.chord == snapshot.settings.chord
@@ -158,7 +158,7 @@ priv fn Session.configure(mut s: Session, snapshot: vox.contracts.Snapshot) {
     if !s.v02 { return }
     s.engine.unload_after_ms = s.settings.unload_ms ?? std.u64.MAX
     for r in snapshot.rules {
-        s.rules.push(vox.text.Rule { from: r.from_text.clone(), to: r.to_text.clone(), enabled: r.enabled })
+        s.rules.push(nounn.text.Rule { from: r.from_text.clone(), to: r.to_text.clone(), enabled: r.enabled })
     }
 }
 
@@ -175,9 +175,9 @@ priv fn Session.save(mut s: Session, now: u64) needs { Effects } {
     s.refresh(now) ?? alert("Could not reload History.")
 }
 
-fn Session.dispatch(mut s: Session, move event: vox.engine.Event, now: u64) needs { Effects } { s.dispatch_with_start(move event, now, { _ => () }) }
+fn Session.dispatch(mut s: Session, move event: nounn.engine.Event, now: u64) needs { Effects } { s.dispatch_with_start(move event, now, { _ => () }) }
 
-fn Session.dispatch_with_start(mut s: Session, move event: vox.engine.Event, now: u64, starting: u64 -> ()) needs { Effects } {
+fn Session.dispatch_with_start(mut s: Session, move event: nounn.engine.Event, now: u64, starting: u64 -> ()) needs { Effects } {
     let next = Option.Some(move event)
     while next.take() is .Some(ev) {
         for action in s.engine.step(move ev, now) {
@@ -190,7 +190,7 @@ fn Session.dispatch_with_start(mut s: Session, move event: vox.engine.Event, now
 }
 
 /// Returns an event only for a result that is known at once.
-priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> Option<vox.engine.Event>
+priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -> Option<nounn.engine.Event>
     needs { Effects } {
     match action {
         .StartMic { session_id } => {
@@ -201,14 +201,14 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
             s.start_mic() ?? return .Some(.Failed { session_id, stage: .Mic })
         }
         .StopMic { .. } => {
-            vox.contracts.Mic.stop()
+            nounn.contracts.Mic.stop()
             s.duration = std.u64.saturating_sub(now, s.started)
         }
         .WarmModel { session_id } => if !s.warm() { return .Some(.Failed { session_id, stage: .Asr }) }
         .Finish { session_id } => {
-            vox.contracts.AsrLink.finish(session_id) ?? return .Some(.Failed { session_id, stage: .Asr })
+            nounn.contracts.AsrLink.finish(session_id) ?? return .Some(.Failed { session_id, stage: .Asr })
         }
-        .KillWorker => if s.worker.take() is .Some(_) { vox.contracts.AsrLink.kill() }
+        .KillWorker => if s.worker.take() is .Some(_) { nounn.contracts.AsrLink.kill() }
         .Polish { session_id, text } => {
             if s.start_polish(session_id, text, now) is .Some(why) {
                 s.tell_polish(why)
@@ -218,7 +218,7 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
         .CancelPolish { session_id } => s.client.cancel(session_id)
         .Inject { session_id, text } => {
             // Rules come last, so that neither polish nor `tidy` can change a replacement.
-            s.final = vox.text.apply(vox.text.tidy(text), s.rules)
+            s.final = nounn.text.apply(nounn.text.tidy(text), s.rules)
             // Rules may delete every word. That is silence, not a delivery.
             if s.final.trim().is_empty() { return .Some(.Injected { session_id, delivery: .Typed }) }
             return s.inject(now)
@@ -242,36 +242,36 @@ priv fn Session.warm(mut s: Session) -> bool needs { Effects } {
     if model.backend is .Whisper | .Qwen && !s.v02 { return false }
     // `WorkerExited` names no session. Whatever a killed worker left behind must not reach this one.
     if s.worker is .None {
-        for _ in 0..vox.contracts.CONTROL_QUEUE {
-            if (vox.contracts.AsrLink.poll() ?? Option.None) is .None { break }
+        for _ in 0..nounn.contracts.CONTROL_QUEUE {
+            if (nounn.contracts.AsrLink.poll() ?? Option.None) is .None { break }
         }
     }
     s.model = move id
     s.worker = .Some(s.id())
-    vox.contracts.AsrLink.warm(s.id(), model) ?? return false
+    nounn.contracts.AsrLink.warm(s.id(), model) ?? return false
     true
 }
 
 fn Session.inputs(mut s: Session, now: u64, starting: u64 -> ()) needs { Effects } {
-    for _ in 0..vox.contracts.CONTROL_QUEUE {
+    for _ in 0..nounn.contracts.CONTROL_QUEUE {
         if s.quitting { return }
-        let .Some(command) = vox.contracts.Tray.poll() else { break }
+        let .Some(command) = nounn.contracts.Tray.poll() else { break }
         match command {
             .Toggle => s.control_with_start(.Toggle, now, starting)
-            .OpenSettings => s.open = .Some(vox.contracts.OpenMain { tab: .Settings })
+            .OpenSettings => s.open = .Some(nounn.contracts.OpenMain { tab: .Settings })
             .Quit => {
                 s.quitting = true
                 s.control(.Cancel, now)
             }
         }
     }
-    for _ in 0..vox.contracts.CONTROL_QUEUE {
-        let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
+    for _ in 0..nounn.contracts.CONTROL_QUEUE {
+        let .Some(edge) = nounn.contracts.Hotkeys.poll() else { break }
         s.key(edge, now, starting)
     }
 }
 
-priv fn Session.key(mut s: Session, edge: vox.contracts.HotkeyEdge, now: u64, starting: u64 -> ()) needs { Effects } {
+priv fn Session.key(mut s: Session, edge: nounn.contracts.HotkeyEdge, now: u64, starting: u64 -> ()) needs { Effects } {
     let down = edge is .Down
     if down && s.key_down { return }
     s.key_down = down
@@ -282,9 +282,9 @@ priv fn Session.key(mut s: Session, edge: vox.contracts.HotkeyEdge, now: u64, st
 
 /// An idle worker is left alone: `kill` and `warm` are all it needs.
 priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
-    for _ in 0..vox.contracts.CONTROL_QUEUE {
+    for _ in 0..nounn.contracts.CONTROL_QUEUE {
         if !(s.phase() is .Arming | .Recording | .Transcribing) { return }
-        let reply = vox.contracts.AsrLink.poll() ?? {
+        let reply = nounn.contracts.AsrLink.poll() ?? {
             s.dispatch(.Failed { session_id: s.id(), stage: .Asr }, now)
             return
         }
@@ -299,10 +299,10 @@ priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
     }
 }
 
-fn Session.inject(mut s: Session, now: u64) -> Option<vox.engine.Event> needs { Effects } {
+fn Session.inject(mut s: Session, now: u64) -> Option<nounn.engine.Event> needs { Effects } {
     let session_id = s.id()
     s.queued = false
-    vox.contracts.Injector.start(session_id, s.final) ?? {
+    nounn.contracts.Injector.start(session_id, s.final) ?? {
         // It refuses new work while it restores the clipboard of a cancelled session.
         if now < s.cleanup_end {
             s.queued = true
@@ -319,14 +319,14 @@ priv fn Session.deliver(mut s: Session, now: u64) needs { Effects } {
     let session_id = s.id()
     if s.cleanup_end != 0 {
         // Its session is over, so there is nobody to tell about the result.
-        let _ = vox.contracts.Injector.poll() ?? Option.None
+        let _ = nounn.contracts.Injector.poll() ?? Option.None
         if s.queued && s.inject(now) is .Some(event) { s.dispatch(move event, now) }
         if now >= s.cleanup_end { s.cleanup_end = 0 }
         return
     }
     if !(s.phase() is .Injecting) { return }
-    let result = vox.contracts.Injector.poll() ?? {
-        let _ = vox.contracts.Injector.cancel(session_id)
+    let result = nounn.contracts.Injector.poll() ?? {
+        let _ = nounn.contracts.Injector.cancel(session_id)
         s.cleanup_end = now + CLEANUP_MS
         s.save(now)
         s.dispatch(.Failed { session_id, stage: .Inject }, now)

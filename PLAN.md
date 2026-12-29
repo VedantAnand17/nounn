@@ -1,10 +1,10 @@
-# vox - master plan
+# Nounn - master plan
 
 Local push-to-talk dictation: hold a key, speak, and the text lands in the focused app.
 
 | | |
 |---|---|
-| Working name | `vox` |
+| Name | `Nounn`, or `nounn` in commands, packages and paths |
 | License | MIT |
 | Language | Blood, pinned to `0.0.25` (tag commit `427981f4`) |
 | First target | Ubuntu 26.04, GNOME Wayland |
@@ -46,7 +46,7 @@ Local push-to-talk dictation: hold a key, speak, and the text lands in the focus
 ## 2. Process and memory architecture
 
 ```text
- vox  (resident, no renderer linked)
+ nounn  (resident, no renderer linked)
  ┌──────────────────────────────────────────┐
  │ std.sys.Poll loop: hotkey, tray, socket  │
  │ Engine.step ─▶ [Action]                  │
@@ -55,7 +55,7 @@ Local push-to-talk dictation: hold a key, speak, and the text lands in the focus
  └───────┬──────────────────────────┬───────┘
          │ frames on pipes          │ frames on pipes
          ▼                          ▼
- vox-asr  (disposable)      vox-ui  (on demand)
+ nounn-asr  (disposable)    nounn-ui  (on demand)
  ┌──────────────────────┐   ┌──────────────────────┐
  │ sherpa-onnx, static  │   │ ui.app.Runner, wgpu  │
  │ VAD + one recognizer │   │ pill, main window    │
@@ -79,19 +79,19 @@ No descriptor can wake it, and a declared `Shell.fd` drops to 4 ms polling.
 
 | Process | Lives | Ends by | Memory |
 |---|---|---|---|
-| `vox` | Login to quit | User | Target 30 MiB or less. The full process is not measured yet: card A1 measures it. |
-| `vox-asr` | First key press to 60 s idle | Exit. Cancel and hang recovery are a kill. | Moonshine: 157 MiB peak, *run here*. Parakeet: 0.9-1.8 GiB estimate. |
-| `vox-ui` | While a pill or window is needed, plus 10 s | Exit | 134 MiB, plus wgpu's default 128 MiB device and 64 MiB host-visible blocks |
+| `nounn` | Login to quit | User | Target 30 MiB or less. The full process is not measured yet: card A1 measures it. |
+| `nounn-asr` | First key press to 60 s idle | Exit. Cancel and hang recovery are a kill. | Moonshine: 157 MiB peak, *run here*. Parakeet: 0.9-1.8 GiB estimate. |
+| `nounn-ui` | While a pill or window is needed, plus 10 s | Exit | 134 MiB, plus wgpu's default 128 MiB device and 64 MiB host-visible blocks |
 
 First pill turn took **221 ms** in that probe.
-Start `vox-ui` on key down, in parallel with the mic and `vox-asr`.
+Start `nounn-ui` on key down, in parallel with the mic and `nounn-asr`.
 
-### Idle behaviour of `vox`
+### Idle behaviour of `nounn`
 
 | State | Poll timeout |
 |---|---|
 | Recording, loading or any other active session | At most 15 ms |
-| `vox-ui` alive (including settings and grace period), pending pipe I/O, download, verification, injection/restore or polish | At most 25 ms |
+| `nounn-ui` alive (including settings and grace period), pending pipe I/O, download, verification, injection/restore or polish | At most 25 ms |
 | Only a ready, idle ASR worker remains | Time remaining to its 60 s unload |
 | No work, children or timers | `.None` until a descriptor fires |
 
@@ -102,7 +102,7 @@ Use `write_some` with an offset into the current frame, retrying the suffix on a
 Use the same discipline for child-side pipes, with a dedicated I/O worker wherever a platform call may wait.
 Never block the capture loop on a pipe, process exit or model load.
 
-Queue PCM in `vox` from key down until the matching Ready, then send FIFO in chunks of at most 4,096 samples.
+Queue PCM in `nounn` from key down until the matching Ready, then send FIFO in chunks of at most 4,096 samples.
 Limit unsent PCM to 480,000 samples (30 s at 16 kHz), including a partially sent chunk.
 Reserve room for Finish after all PCM, even if key up came before Ready.
 On overflow, ring drops, 30 s load timeout or broken ASR pipe, stop capture, kill and reap, fail the session visibly and discard its audio.
@@ -151,18 +151,18 @@ Drop stale replies, level updates and cancellations without side effects.
 
 | Direction | Tag | Payload |
 |---|---:|---|
-| vox to asr | 1 Warm | JSON {session_id:u64, backend:Backend, dir:str, threads:u32} |
+| nounn to asr | 1 Warm | JSON {session_id:u64, backend:Backend, dir:str, threads:u32} |
 | | 2 Pcm | session_id:u64, then finite f32 samples at 16 kHz mono |
 | | 3 Finish | session_id:u64 |
-| asr to vox | 16 Ready | session_id:u64 |
+| asr to nounn | 16 Ready | session_id:u64 |
 | | 17 Speech | session_id:u64, active:u8 (0 or 1) |
 | | 18 Text | session_id:u64, remaining bytes UTF-8, possibly empty |
 | | 19 Failed | session_id:u64, code:i32 |
-| vox to ui | 32 Pill | JSON {session_id:u64, face:Face, level:f32} |
+| nounn to ui | 32 Pill | JSON {session_id:u64, face:Face, level:f32} |
 | | 33 OpenMain | JSON {tab:Tab} |
 | | 34 Snapshot | JSON Snapshot |
 | | 35 Reply | JSON Reply |
-| ui to vox | 48 Cancel | session_id:u64 |
+| ui to nounn | 48 Cancel | session_id:u64 |
 | | 49 Command | JSON Command |
 
 #### Frozen UI schema
@@ -206,7 +206,7 @@ Bound page size by both rows and encoded bytes, returning TooLarge if even one r
 Send progress snapshots during transfer, preserve received bytes on cancellation and expose an error code only for Failed.
 V0.1 rejects Lock, polish, custom unload times, dictionary mutations and Whisper actions even if requested directly.
 
-`vox` is the only process that opens the database.
+`nounn` is the only process that opens the database.
 
 ---
 
@@ -253,7 +253,7 @@ enum { VX_PARAKEET = 1, VX_MOONSHINE = 2, VX_WHISPER = 3 };
  * Text getters return the full byte length and copy min(len, cap), so a short buffer is visible. */
 uint32_t vx_abi_version(void);
 
-/* mic half: voice_mic.c, linked into `vox` only */
+/* mic half: voice_mic.c, linked into `nounn` only */
 int64_t  vx_mic_devices(uint8_t *out, size_t cap);            /* JSON [{id,name,default}] */
 int32_t  vx_mic_open(const uint8_t *dev, size_t dev_len, uint64_t *out); /* "" = default */
 int64_t  vx_mic_read(uint64_t mic, float *out, size_t cap);   /* never blocks; samples or VX_E_ */
@@ -261,7 +261,7 @@ uint64_t vx_mic_dropped(uint64_t mic);                        /* overflow is cou
 void     vx_mic_close(uint64_t mic);
 uint64_t vx_test_push(uint64_t mic, const float *in, size_t n); /* what the audio callback does */
 
-/* asr half: voice_asr.c, linked into `vox-asr` only; calls may block */
+/* asr half: voice_asr.c, linked into `nounn-asr` only; calls may block */
 int32_t  vx_asr_open(int32_t backend, const uint8_t *dir, size_t dir_len, int32_t threads, uint64_t *out);
 int32_t  vx_asr_decode(uint64_t asr, const float *pcm, size_t n, int32_t sample_rate,
                        const uint8_t *lang, size_t lang_len, const uint8_t *prompt, size_t prompt_len);
@@ -313,9 +313,9 @@ C7 leaves Transcribing for Idle without polish, history or paste on blank text.
 ## 5. Static linking
 
 Blood refuses `$ORIGIN` in Linux `ld_flags`, so a private `.so` beside the binary cannot be found.
-Linking sherpa-onnx statically into `vox-asr` avoids the problem.
+Linking sherpa-onnx statically into `nounn-asr` avoids the problem.
 
-*Run here:* Blood built one 31.7 MB `vox-asr` with no sherpa or ONNX `.so`.
+*Run here:* Blood built one 31.7 MB `nounn-asr` with no sherpa or ONNX `.so`.
 It transcribed a 3.85 s clip in 0.50 s wall time at 157 MiB peak RSS, with Moonshine Tiny on 4 CPU threads.
 
 ```blood
@@ -533,10 +533,10 @@ Kill and reap on overflow, cancellation or timeout, returning the raw text on po
 |---|---|---|---|---|
 | **GNOME Wayland** | GlobalShortcuts portal v1, live here | Clipboard, then `ydotool` paste | **No layer-shell.** Tray and notification. | StatusNotifierItem through the AppIndicator extension Ubuntu enables |
 | **KDE Wayland** | GlobalShortcuts portal | Clipboard, then `ydotool` paste | `OverlayHud` on layer-shell | StatusNotifierItem |
-| **Hyprland** | Portal, or `bind` to `vox --start/--stop` | `wtype`, then clipboard paste | `OverlayHud` on layer-shell | StatusNotifierItem in the bar |
-| **Sway** | `bindsym` to `vox --start/--stop`, or evdev | `wtype`, then clipboard paste | `OverlayHud` on layer-shell | StatusNotifierItem in the bar |
+| **Hyprland** | Portal, or `bind` to `nounn --start/--stop` | `wtype`, then clipboard paste | `OverlayHud` on layer-shell | StatusNotifierItem in the bar |
+| **Sway** | `bindsym` to `nounn --start/--stop`, or evdev | `wtype`, then clipboard paste | `OverlayHud` on layer-shell | StatusNotifierItem in the bar |
 | **X11** | `XGrabKey`, detectable auto-repeat | XTest for mapped keys, UTF8_STRING clipboard paste otherwise | `OverlayHud` | StatusNotifierItem |
-| **macOS** | Listen-only `CGEventTap` | `NSPasteboard` and Cmd+V, restore if `changeCount` is unchanged | `OverlayHud` (NSPanel) | `NSStatusItem` in a small `.m` |
+| **macOS** | Active `CGEventTap`, so the held key does not type. Needs Accessibility. | `NSPasteboard` and Cmd+V, restore if `changeCount` is unchanged | `OverlayHud` (NSPanel) | `NSStatusItem` in a small `.m` |
 | **Windows** | `WH_KEYBOARD_LL` on its own thread | `SendInput` Unicode, then clipboard | `OverlayHud` | `Shell_NotifyIcon` |
 
 **Facts that shape this table**
@@ -553,12 +553,12 @@ Kill and reap on overflow, cancellation or timeout, returning the raw text on po
   It is opt-in, and the settings page says so.
 - macOS blocks synthetic paste into secure fields, and Windows blocks it into elevated windows.
   Report `ClipboardOnly`.
-- Every Linux desktop also gets `vox --toggle`, `--start`, `--stop` and `--cancel` over a local socket.
+- Every Linux desktop also gets `nounn --toggle`, `--start`, `--stop` and `--cancel` over a local socket.
 - Compositor and OS API behaviour beyond the live GNOME probe is *unverified* until cards L0, M1 and W0.
 
 ### Platform prerequisites
 
-- macOS needs Xcode Command Line Tools 16.3+ and a stable signing identity and bundle ID (proposed `com.vedant.vox`).
+- macOS needs Xcode Command Line Tools 16.3+ and a stable signing identity and bundle ID (proposed `com.vedant.nounn`).
   Add `NSMicrophoneUsageDescription` and the hardened-runtime `com.apple.security.device.audio-input` entitlement to the capturing app.
   Sign nested libraries and helpers first, then the app, verify, notarize and staple.
   Keep AppKit on the main thread and wake its run loop to drain queued hotkey edges.
@@ -606,8 +606,8 @@ These install commands were not run, because nothing on the system was changed.
 
 | Topic | Options | Chosen | Why |
 |---|---|---|---|
-| Process count | R2: desktop and worker. R3: UI process and `vox-asr`. | **Three processes** | Measured: 110 MiB stays after the last window closes, and a windowless Runner cannot be woken by a descriptor |
-| Mic location | R2: in the worker. R3: in the main process. | **`vox`** | Capture starts while the model loads and a worker crash leaves the resident process alive |
+| Process count | R2: desktop and worker. R3: UI process and `nounn-asr`. | **Three processes** | Measured: 110 MiB stays after the last window closes, and a windowless Runner cannot be woken by a descriptor |
+| Mic location | R2: in the worker. R3: in the main process. | **`nounn`** | Capture starts while the model loads and a worker crash leaves the resident process alive |
 | C API shape | R2: `vb_*`, `void *`, C-owned strings. R3: `vx_*`, `u64`, caller buffers. | **R3's shape in R2's file name** | No allocator crosses the boundary. R2's device list, prompt and VAD calls are kept. |
 | Ring buffer | R2: miniaudio `ma_pcm_rb`. R3: use `pkg/audio`. | **Small C11 atomic ring**, with `pkg/audio` for everything after it | `audio.Ring` has no atomics. The C ring is 20 lines and tested. |
 | ASR linking | R2: shared libraries. R3: static. | **Static** | Built and run here. `$ORIGIN` is refused. |
@@ -634,4 +634,4 @@ R1 is the Blood syntax and host report, R2 the Handy and OpenWhispr blueprint, R
 
 ## 10. Not measured yet
 
-Microphone capture on real hardware, Parakeet and Whisper inference, GPU inference, full `vox` idle memory, any real on-screen window, and everything on macOS and Windows.
+Microphone capture on real hardware, Parakeet and Whisper inference, GPU inference, full `nounn` idle memory, any real on-screen window, and everything on macOS and Windows.
