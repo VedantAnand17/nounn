@@ -63,7 +63,7 @@
       "allow": ["native/mic/*.blood", "native/mic/csrc/voice_mic.c"]
     },
     "U0": {
-      "allow": ["ui/app/main.blood", "ui/app/hud.blood", "ui/app/ipc.blood", "ui/app/lifecycle_tests.blood", "ui/main/main.blood", "ui/main/settings.blood", "ui/main/models.blood", "ui/main/history.blood", "ui/main/dictionary.blood", "ui/main/permissions.blood", "ui/pill/pill.blood", "fixtures/ui/**", "docs/overlay-findings.md", "ui/app/pipes.blood", "ui/app/script.blood", "ui/main/parts.blood"]
+      "allow": ["ui/app/main.blood", "ui/app/hud.blood", "ui/app/ipc.blood", "ui/app/lifecycle_tests.blood", "ui/main/main.blood", "ui/main/settings.blood", "ui/main/models.blood", "ui/main/history.blood", "ui/main/dictionary.blood", "ui/main/permissions.blood", "ui/pill/pill.blood", "ui/pill/motion.blood", "ui/pill/motion_tests.blood", "fixtures/ui/**", "docs/overlay-findings.md", "ui/app/pipes.blood", "ui/app/script.blood", "ui/main/parts.blood"]
     },
     "L0": {
       "allow": ["docs/linux-findings.md", "spikes/linux/*"]
@@ -75,9 +75,9 @@
       "allow": ["native/asr/*.blood", "native/asr/csrc/voice_asr.c", "native/asr_client/*.blood"]
     },
     "U1": {
-      "allow": ["ui/pill/pill.blood"],
-      "prepare": ["ui/pill/pill.blood", "ui/pill/pill_tests.blood", "ui/pill/headless.blood", "fixtures/ui/pill/**"],
-      "transfer": ["ui/pill/pill.blood"]
+      "allow": ["ui/pill/pill.blood", "ui/pill/motion.blood"],
+      "prepare": ["ui/pill/pill.blood", "ui/pill/pill_tests.blood", "ui/pill/motion.blood", "ui/pill/motion_tests.blood", "ui/pill/headless.blood", "fixtures/ui/pill/**"],
+      "transfer": ["ui/pill/pill.blood", "ui/pill/motion.blood"]
     },
     "U2a": {
       "allow": ["ui/main/settings.blood"],
