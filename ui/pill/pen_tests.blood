@@ -1,0 +1,51 @@
+namespace vox.ui.pill
+
+/// A pill that has heard `level` for `ms`, with a level every 40 ms and a frame every 8.
+fn heard(level: f32, ms: u64) -> Pill {
+    let p = Pill {}
+    reset(mut p)
+    p.face = .Listening
+    let t: u64 = 1_000
+    tick(mut p, t)
+    while t < 1_000 + ms {
+        t += 8
+        if t % 40 == 0 { apply(mut p, .Listening, level) }
+        tick(mut p, t)
+    }
+    p
+}
+
+/// How far the ink reaches up and down.
+fn height(p: Pill) -> f32 {
+    let (top, low): (f32, f32) = (PEN_H, 0.0)
+    let n = p.motion.ink.len()
+    for i in 0..n {
+        let y = inked(p, p.motion.now / GRID_MS * GRID_MS - (n - 1 - i) * GRID_MS, p.motion.ink[i]).y
+        top = std.f32.min(top, y)
+        low = std.f32.max(low, y)
+    }
+    low - top
+}
+
+test "the line loops as loud as the voice and lies flat in silence" {
+    let (hush, soft, loud) = (height(heard(0.0, 1_500)), height(heard(0.2, 1_500)), height(heard(1.0, 1_500)))
+    assert hush < 2.0 && soft > 3.0 * hush && loud > 1.4 * soft
+    // It stays on the key even when shouting.
+    assert LINE_Y + loud / 2.0 < PEN_H && LINE_Y - loud / 2.0 > 0.0
+}
+
+test "the ink is a fixed length, moves left and keeps its shape" {
+    let p = heard(0.7, 5_000)
+    assert p.motion.ink.len() == INKED
+    let at = p.motion.now / GRID_MS * GRID_MS
+    let before = inked(p, at, 0.5)
+    p.motion.now += 100
+    let after = inked(p, at, 0.5)
+    assert (before.x - after.x - 4.0).abs() < 0.01 && before.y == after.y
+    tick(mut p, 900_000)
+    assert p.motion.ink.len() == INKED
+}
+
+test "only a voice makes the key glow" {
+    assert heard(0.0, 1_000).motion.energy < 0.01 && heard(0.5, 1_000).motion.energy > 0.4
+}

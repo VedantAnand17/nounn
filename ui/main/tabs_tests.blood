@@ -111,12 +111,25 @@ test "each model state offers its own actions" {
     let g = stage(1.0, 1_200.0)
     let p = Peer { s: sample(.Models) }
     show(mut g, p)
-    let want: [(str, vox.contracts.CommandAction); 7] = [
+    // The model in use is deleted only after a second click, and that one is not under the first.
+    let asked = control(3, "delete")
+    tap(mut g, mut p, asked)
+    assert p.sent.is_empty() && g.w.rect_of(asked) is .None && g.w.rect_of(control(3, "active")) is .None
+    tap(mut g, mut p, control(3, "keep"))
+    assert p.sent.is_empty() && g.w.rect_of(control(3, "active")) is .Some(_)
+    let .Some(first) = g.w.rect_of(asked) else { assert false; return }
+    tap(mut g, mut p, asked)
+    let .Some(second) = g.w.rect_of(control(3, "confirm")) else { assert false; return }
+    assert first.x + first.w <= second.x
+    tap(mut g, mut p, control(3, "confirm"))
+    assert p.sent == [vox.contracts.CommandAction.DeleteModel { id: "d" }] && g.w.rect_of(asked) is .Some(_)
+
+    let want: [(str, vox.contracts.CommandAction); 6] = [
         ("download", .Download { id: "a" }), ("cancel", .CancelDownload { id: "b" }), ("download", .Download { id: "c" })
-        ("delete", .DeleteModel { id: "d" }), ("use", .Activate { id: "e" }), ("download", .Download { id: "f" }), ("delete", .DeleteModel { id: "f" })
+        ("use", .Activate { id: "e" }), ("download", .Download { id: "f" }), ("delete", .DeleteModel { id: "f" })
     ]
-    let rows: [u64; 7] = [0, 1, 2, 3, 4, 5, 5]
-    for i in 0..7u64 {
+    let rows: [u64; 6] = [0, 1, 2, 4, 5, 5]
+    for i in 0..6u64 {
         tap(mut g, mut p, control(rows[i], want[i].0))
         assert p.sent == [want[i].1.clone()]
     }

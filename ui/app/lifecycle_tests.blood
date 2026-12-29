@@ -171,7 +171,7 @@ test "the scripted session draws a full pill" {
     let s = scripted()?
     assert s.pill.levels[0] == 1.0 / 12.0 && s.pill.levels[1] == 8.0 / 12.0
     let .Some(line) = describe_pill(s) else { assert false; return }
-    assert line == "pill 220x40 24 bars"
+    assert line == "pill 220x40 pen 118x32"
     assert describe_pill(Shell.new()) is .None
 }
 

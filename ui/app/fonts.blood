@@ -1,0 +1,17 @@
+/// Finds Familjen Grotesk and puts it in the slots the pill and the window ask for.
+namespace vox.ui.app
+
+/// Installed, beside the data in an AppImage, and in the repository.
+const FONT_DIRS: [str; 3] = ["/usr/share/vox/fonts", "./fonts", "ui/fonts"]
+/// Slot, file. The slots are `FACE_TEXT`, `FACE_STRONG` and `FACE_TITLE` in `ui/main/theme.blood`.
+const FONTS: [(u8, str); 3] = [
+    (vox.ui.main.FACE_TEXT, "FamiljenGrotesk-Regular.ttf")
+    (vox.ui.main.FACE_STRONG, "FamiljenGrotesk-SemiBold.ttf")
+    (vox.ui.main.FACE_TITLE, "FamiljenGrotesk-Bold.ttf")
+]
+
+/// `.None` leaves every slot empty, and an empty slot draws the system sans.
+fn font_dir() -> Option<str> needs { std.sys.Fs } {
+    for dir in FONT_DIRS { if std.sys.Fs.exists("$dir/${FONTS[0].1}") ?? false { return .Some(dir.clone()) } }
+    .None
+}

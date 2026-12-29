@@ -22,9 +22,10 @@
   "cards": {
     "Brand": {
       "allow": [
-        "README.md", "branding/**", "docs/brand/**", "site/**",
-        "ui/main/*.blood", "ui/web/index.html", "packaging/linux/vox.svg",
-        "tools/cards.json"
+        "README.md", "THIRD_PARTY.md", "branding/**", "docs/brand/**", "docs/licenses/*", "site/**",
+        "ui/app/*.blood", "ui/fonts/*", "ui/main/*.blood", "ui/pill/pill.blood", "ui/pill/motion.blood", "ui/pill/pen.blood", "ui/pill/pen_tests.blood", "ui/pill/leave_tests.blood", "ui/pill/pill_tests.blood",
+        "ui/web/view.blood", "ui/web/script.blood", "ui/web/index.html", "ui/web/build.sh", "ui/web/README.md",
+        "os/linux/tray/csrc/vx_tray_icon.h", "packaging/linux/*", "tools/cards.json"
       ]
     },
     "Hotkeys": {

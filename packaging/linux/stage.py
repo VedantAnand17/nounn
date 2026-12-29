@@ -69,6 +69,8 @@ def assets(root):
     }
     for path in sorted((root / "docs/licenses").iterdir()):
         files[f"{licenses}/docs/licenses/{path.name}"] = read(path)
+    for path in sorted((root / "ui/fonts").glob("*.ttf")):
+        files[f"{share}/fonts/{path.name}"] = read(path)
     for name in BLOOD_NOTICES:
         data = read(native / "blood" / name)
         row = f"| `{name}` | `{hashlib.sha256(data).hexdigest()}` |"

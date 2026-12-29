@@ -1,7 +1,7 @@
 /// What moves in the pill. `tick` takes the time, so every frame can be tested.
 namespace vox.ui.pill
 
-/// Half the waveform. The other half mirrors it.
+/// How many of the last levels count as now. The newest comes first.
 pub const RINGS: u64 = 12
 /// How long the farewell stays before `visible` turns false.
 pub const DONE_MS: u64 = 840
@@ -22,9 +22,18 @@ pub struct Motion {
     pub leaving: Option<End> = .None
     pub width: f32 = 0.0
     speed: f32 = 0.0
-    /// Center first.
+    /// The key: 0 is up, 1 is down. Kept from frame to frame, so it never jumps.
+    down: f32 = 0.0
+    lift: f32 = 0.0
+    /// How red and how yellow it is.
+    lit: f32 = 0.0
+    fault: f32 = 0.0
+    /// The last levels, smoothed. The newest comes first and moves the pen.
     pub wave: Vec<f32> = []
+    /// How loud it has been lately. The glow follows it.
     pub energy: f32 = 0.0
+    /// The loudness behind the pen's line, oldest first.
+    pub ink: Vec<f32> = []
 }
 
 /// Call right after `apply` hides a pill that was on screen.
@@ -41,6 +50,7 @@ pub fn visible(p: Pill) -> bool { !(p.face is .Hidden) || p.motion.leaving is .S
 pub fn tick(mut p: Pill, now: u64) {
     if !visible(p) || now < p.motion.now { return }
     let first = p.motion.now == 0
+    let before = if first { now } else { p.motion.now }
     let dt = if first { 0 } else { std.num.min(now.saturating_sub(p.motion.now), 100) }
     p.motion.now = now
     if first {
@@ -66,6 +76,7 @@ pub fn tick(mut p: Pill, now: u64) {
         spring(mut p.motion, target, step.to_f32() / 1000.0)
         left -= step
     }
+    turn_key(mut p.motion, key_target(p), dt, first)
     let sum: f32 = 0.0
     for d in 0..RINGS {
         let aim = if p.face is .Listening { p.levels[BARS - 1 - d] * taper(d) } else { 0.0 }
@@ -73,6 +84,43 @@ pub fn tick(mut p: Pill, now: u64) {
         sum += p.motion.wave[d]
     }
     p.motion.energy = std.f32.min(1.0, sum / 5.0)
+    if p.face is .Listening { write(mut p.motion, before) }
+}
+
+/// Down is quick like a finger. Up is a spring letting go, with a small rebound.
+fn turn_key(mut m: Motion, to: (f32, f32, f32), dt: u64, first: bool) {
+    let (down, lit, fault) = to
+    m.lit = if first { lit } else { toward(m.lit, lit, 40.0, dt) }
+    m.fault = if first { fault } else { toward(m.fault, fault, 30.0, dt) }
+    if down > 0.0 {
+        m.down = std.f32.min(1.0, m.down + dt.to_f32() / 75.0)
+        m.lift = 0.0
+        return
+    }
+    let left = dt
+    while left > 0 {
+        let step = std.num.min(left, STEP_MS)
+        let s = step.to_f32() / 1000.0
+        m.lift += (-34.0 * 34.0 * m.down - 34.0 * m.lift) * s
+        m.down += m.lift * s
+        left -= step
+    }
+}
+
+/// Where the key is heading: down, red, yellow. A key that leaves lets go of red but stays yellow.
+/// `Done` strikes it once, like Return.
+fn key_target(p: Pill) -> (f32, f32, f32) {
+    if p.motion.leaving is .Some(end) {
+        let at = p.motion.now - p.motion.face_at
+        let struck = end is .Done && at >= 60 && at < 140
+        return (if struck { 1.0 } else { 0.0 }, 0.0, if p.motion.face is .Error { 1.0 } else { 0.0 })
+    }
+    match p.face {
+        .Arming => (1.0, 0.0, 0.0)
+        .Listening => (1.0, 1.0, 0.0)
+        .Error => (0.0, 0.0, 1.0)
+        .Hidden | .Working => (0.0, 0.0, 0.0)
+    }
 }
 
 /// 270 ms spring with one small overshoot.
@@ -85,9 +133,10 @@ fn spring(mut m: Motion, target: f32, dt: f32) {
 
 /// Up in about 35 ms, down in about 150 ms.
 fn follow(from: f32, to: f32, dt_ms: u64) -> f32 {
-    let tau: f32 = if to > from { 35.0 } else { 150.0 }
-    from + (to - from) * (1.0 - std.f32.exp(-dt_ms.to_f32() / tau))
+    toward(from, to, if to > from { 35.0 } else { 150.0 }, dt_ms)
 }
+
+fn toward(from: f32, to: f32, tau: f32, dt_ms: u64) -> f32 { from + (to - from) * (1.0 - std.f32.exp(-dt_ms.to_f32() / tau)) }
 
 fn taper(d: u64) -> f32 {
     let x = d.to_f32() / RINGS.to_f32()
@@ -116,7 +165,7 @@ fn inside(p: Pill, reach: f32) -> f32 {
 fn presence(p: Pill) -> f32 {
     let m = p.motion
     if m.now == 0 { return 1.0 }
-    let entered = ease(m.now - m.shown_at, 180)
+    let entered = ease(m.now - m.shown_at, 90)
     let .Some(end) = m.leaving else { return entered }
     let (life, fade) = if end is .Done { (DONE_MS, FADE_MS) } else { (QUIET_MS, QUIET_MS) }
     let gone = (m.now - m.face_at).saturating_sub(life - fade)

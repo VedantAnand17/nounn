@@ -25,7 +25,6 @@ fn describe_pill(s: Shell) -> Option<str> {
     let sh = ui.Window.headless(.Dark)
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_pill)
     let .Some(r) = scene.rect_of(ui.key("pill")) else { return .None }
-    let bars: u64 = 0
-    while scene.rect_of(ui.key("pill").child("bars").index(bars)) is .Some(_) { bars += 1 }
-    .Some("pill ${r.w.to_u64()}x${r.h.to_u64()} $bars bars")
+    let .Some(pen) = scene.rect_of(ui.key("pill").child("pen")) else { return .None }
+    .Some("pill ${r.w.to_u64()}x${r.h.to_u64()} pen ${pen.w.to_u64()}x${pen.h.to_u64()}")
 }

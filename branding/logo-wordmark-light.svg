@@ -1,32 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="64" viewBox="0 0 160 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 166 64">
   <title>vox</title>
-  <defs>
-    <linearGradient id="vox-w-light" x1="4" y1="14" x2="60" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0c6c87"/>
-      <stop offset="50%" stop-color="#057a55"/>
-      <stop offset="100%" stop-color="#0c6c87"/>
-    </linearGradient>
-    <linearGradient id="vox-c-light" x1="32" y1="25" x2="32" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#057a55"/>
-      <stop offset="100%" stop-color="#0c6c87"/>
-    </linearGradient>
-  </defs>
-  <!-- Geometric V-crest acoustic mark (WCAG AA light palette) -->
-  <g transform="translate(4 8) scale(0.75)">
-    <circle cx="32" cy="13" r="4.2" fill="#c72c22"/>
-    <rect x="4"  y="14" width="8" height="20" rx="4" fill="url(#vox-w-light)" opacity="0.82"/>
-    <rect x="16" y="19" width="8" height="28" rx="4" fill="url(#vox-w-light)" opacity="0.94"/>
-    <rect x="28" y="25" width="8" height="31" rx="4" fill="url(#vox-c-light)"/>
-    <rect x="40" y="19" width="8" height="28" rx="4" fill="url(#vox-w-light)" opacity="0.94"/>
-    <rect x="52" y="14" width="8" height="20" rx="4" fill="url(#vox-w-light)" opacity="0.82"/>
-  </g>
-  <!-- Handcrafted geometric lowercase wordmark: v o x -->
-  <g fill="#111318">
-    <!-- v -->
-    <path d="M 66 22 L 71.1 22 L 77.5 39.8 L 83.9 22 L 89 22 L 80.2 45 L 74.8 45 Z"/>
-    <!-- o -->
-    <path fill-rule="evenodd" d="M 105.5 21.5 C 113.5 21.5 118.4 26.2 118.4 33.5 C 118.4 40.8 113.5 45.5 105.5 45.5 C 97.5 45.5 92.6 40.8 92.6 33.5 C 92.6 26.2 97.5 21.5 105.5 21.5 Z M 105.5 25.6 C 100.2 25.6 97.2 28.6 97.2 33.5 C 97.2 38.4 100.2 41.4 105.5 41.4 C 110.8 41.4 113.8 38.4 113.8 33.5 C 113.8 28.6 110.8 25.6 105.5 25.6 Z"/>
-    <!-- x -->
-    <path d="M 123.5 22 L 128.9 22 L 135 30.1 L 141.1 22 L 146.5 22 L 137.8 33.5 L 146.5 45 L 141.1 45 L 135 36.9 L 128.9 45 L 123.5 45 L 132.2 33.5 Z"/>
-  </g>
+  <rect x="4" y="14" width="56" height="46" rx="14" fill="#8f2309"/>
+  <rect x="4" y="4" width="56" height="44" rx="14" fill="#d83a12"/>
+  <rect x="16" y="12" width="8" height="28" rx="1" fill="#ffffff"/>
+  <path fill="#1c1a19" d="M82.94 48 74.58 19.29V19H82.51L88.74 41.62H89.9L96.19 19H103.39V19.29L95.03 48ZM118.18 48.73Q110.97 48.73 107.42 44.59Q103.87 40.46 103.87 33.5Q103.87 26.54 107.42 22.41Q110.97 18.28 118.18 18.28Q125.38 18.28 128.93 22.41Q132.48 26.54 132.48 33.5Q132.48 40.46 128.93 44.59Q125.38 48.73 118.18 48.73ZM118.18 43.51Q121.37 43.51 122.86 40.99Q124.36 38.48 124.36 33.45Q124.36 28.47 122.86 25.98Q121.37 23.5 118.18 23.5Q114.99 23.5 113.49 25.98Q111.99 28.47 111.99 33.45Q111.99 38.48 113.49 40.99Q114.99 43.51 118.18 43.51ZM132.97 48V47.71L141.76 32.92L133.88 19.29V19H142.44L147.08 27.7H148.24L152.69 19H160.56V19.29L153.17 32.73L161.77 47.71V48H153.07L147.56 37.85H146.4L141.09 48Z"/>
 </svg>

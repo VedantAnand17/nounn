@@ -64,7 +64,7 @@ test "hidden draws nothing and every other face is forty points high" {
         show(mut s, at(face))
         let .Some(r) = s.w.rect_of(ui.key("pill")) else { assert false; return }
         assert r.h == 40.0 && r.w == 220.0
-        assert (part(s, "bars") is .Some(_)) == (face is .Listening)
+        assert (part(s, "pen") is .Some(_)) == (face is .Listening)
         assert (part(s, "status") is .Some(_)) == !(face is .Listening)
         assert (part(s, "cancel") is .Some(_)) == !(face is .Error)
     }
@@ -72,16 +72,25 @@ test "hidden draws nothing and every other face is forty points high" {
     assert s.w.rect_of(ui.key("pill")) is .None
 }
 
-test "twenty-four bars follow their levels inside the pill" {
+test "the pen follows its levels inside the pill" {
     let s = stage()
     let p = at(.Listening)
-    for i in 0..24u64 { push_level(mut p, i.to_f32() / 23.0) }
     show(mut s, p)
-    let bars = ui.key("pill").child("bars")
-    let (.Some(first), .Some(last)) = (s.w.rect_of(bars.index(0)), s.w.rect_of(bars.index(23))) else { assert false; return }
-    assert first.h == 3.0 && last.h == 24.0
-    let .Some(cancel) = part(s, "cancel") else { assert false; return }
-    assert last.x + last.w <= cancel.x && last.y >= 0.0 && last.y + last.h <= 40.0
+    let (.Some(pen), .Some(cancel)) = (part(s, "pen"), part(s, "cancel")) else { assert false; return }
+    assert pen.x >= 0.0 && pen.x + pen.w <= cancel.x && pen.y >= 0.0 && pen.y + pen.h <= 40.0
+    p.motion.now = LOOP_MS
+    let tallest: f32 = 0.0
+    for i in 0..24u64 {
+        let (top, low): (f32, f32) = (pen.h, 0.0)
+        for ms in 0..LOOP_MS {
+            let y = inked(p, ms, i.to_f32() / 23.0).y
+            top = std.f32.min(top, y)
+            low = std.f32.max(low, y)
+        }
+        assert low - top > tallest && top >= 0.0 && low <= pen.h
+        tallest = low - top
+    }
+    assert tallest > 16.0
 }
 
 test "every status fits beside the cancel button" {

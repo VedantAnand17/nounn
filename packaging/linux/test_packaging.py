@@ -29,6 +29,7 @@ EXPECTED = {
     "usr/share/licenses/vox/blood/UNICODE-LICENSE.txt",
     "usr/share/licenses/vox/docs/licenses/Apache-2.0.txt",
     "usr/share/licenses/vox/docs/licenses/bzip2.txt",
+    "usr/share/licenses/vox/docs/licenses/familjen-grotesk.txt",
     "usr/share/licenses/vox/docs/licenses/kissfft.txt",
     "usr/share/licenses/vox/docs/licenses/libarchive.txt",
     "usr/share/licenses/vox/docs/licenses/spirv-headers.txt",
@@ -37,6 +38,9 @@ EXPECTED = {
     "usr/share/vox/70-vox-evdev.rules",
     "usr/share/vox/archive-policy.json",
     "usr/share/vox/autostart/vox.desktop",
+    "usr/share/vox/fonts/FamiljenGrotesk-Bold.ttf",
+    "usr/share/vox/fonts/FamiljenGrotesk-Regular.ttf",
+    "usr/share/vox/fonts/FamiljenGrotesk-SemiBold.ttf",
     "usr/share/vox/models.json",
     "usr/share/vox/silero_vad.onnx",
 }

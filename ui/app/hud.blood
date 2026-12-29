@@ -11,17 +11,18 @@ pub struct Hud {
 
 /// Opens hidden, then shows only where the desktop lets it float without taking focus.
 /// Native Wayland uses layer-shell. On GNOME the daemon selects XWayland for this child.
-pub fn open_hud() -> Option<Hud> needs { ui.WindowHost, ui.WaylandHost } {
+pub fn open_hud(fonts: Option<str>) -> Option<Hud> needs { ui.WindowHost, ui.WaylandHost } {
     // The shadow needs room around the pill.
     let (w, h) = (vox.ui.pill.W + 2.0 * vox.ui.pill.HALO, vox.ui.pill.H + 2.0 * vox.ui.pill.HALO)
     // The Cancel button needs the mouse. A HUD still never takes the keyboard.
-    let sh = ui.Window.open_layer(w, h, "vox", .Dark, .OverlayHud { start_hidden: true, ignores_mouse: false },
+    let sh = ui.Window.open_layer(w, h, "vox", .Light, .OverlayHud { start_hidden: true, ignores_mouse: false },
         ui.WaylandOptions { bottom: .Some((BOTTOM - vox.ui.pill.HALO).to_i32()), keyboard: .None })
     let placed = sh.is_open() && (sh.uses_layer_shell() || sit_at_bottom(mut sh))
     if !placed {
         sh.close()
         return .None
     }
+    if fonts is .Some(dir) { for font in FONTS { let _ = sh.font(font.0, "$dir/${font.1}", 0) } }
     let scene = ui.Scene.open<vox.ui.pill.Msg>(64, w, h)
     sh.set_visible(true)
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }

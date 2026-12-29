@@ -1,9 +1,13 @@
-/// Models: crafted model cards with hardware/language badges, tabular metadata, progress and actions.
+/// Models: one row each, with what it understands, where it runs, its size and what can be done with it.
 namespace vox.ui.main
 
 pub fn draw_models(s: UiState, mut v: ui.View<TabMsg>) { draw_catalog(s, V02, mut v) }
 
-pub fn on_models(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> { on_tab(mut s, move msg) }
+/// Any command settles the question about deleting the model in use.
+pub fn on_models(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+    if msg is .Submit { .. } { s.drafts = [""] }
+    on_tab(mut s, move msg)
+}
 
 fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     let shown: u64 = 0
@@ -12,73 +16,81 @@ fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         if m.backend is .Whisper | .Qwen && !v02 { continue }
         shown += 1
         let active = if s.snapshot.settings.active_model is .Some(id) { id == m.id } else { false }
-        v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, mut v) }
+        if shown > 1 { rule(mut v, "rule-$i") }
+        v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, active && s.drafts.len() == 1 && s.drafts[0] == m.id, mut v) }
     }
     if shown == 0 {
-        empty_card(mut v, "empty", EmptyCopy { title: "No models available", detail: "The local model catalog is empty." })
+        empty(mut v, "empty", "No models", "The list that ships with vox is missing. Reinstall vox to get it back.")
     }
 }
 
-fn draw_model(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
-    let accent: Option<Tone> = if active { .Some(.Emerald) } else { .None }
-    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_card_title() })
-    let meta_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_mono(11.5) })
-    card_accent(mut v, "model", "", "", accent) { mut v =>
-        v.row("top", ui.Box { gap: SP_2, align: .Center }) { mut v =>
-            v.text("name", m.name, title_st)
-            let (hw_label, hw_tone) = hardware_badge(m)
-            badge(mut v, "hw", hw_label, hw_tone)
-            let lang = language_badge(m)
-            if lang != "" { badge(mut v, "lang", lang, .Neutral) }
-            v.spacer("push", .Fill, .Fixed(0.0))
-            v.text("meta", "${megabytes(m.installed_bytes)} · ${m.license}", meta_st)
-        }
-        hairline(mut v, "div")
-        let detail = if m.error is .Some(code) { "Error $code — check network connection and disk space." } else { "" }
-        line(mut v, "state", state_name(m), detail) { mut v =>
-            if m.state is .Downloading && m.progress is .Some(p) {
-                let pct = (fraction(p) * 100.0).to_u64()
-                mono_chip(mut v, "pct", "$pct%", .Cyan)
-                progress_bar(mut v, "progress", fraction(p), 116.0)
+/// `asking` holds back the delete of the model in use until a second click, on another button.
+priv fn draw_model(m: vox.contracts.ModelState, active: bool, asking: bool, mut v: ui.View<TabMsg>) {
+    v.col("model", ui.Box {}) { mut v =>
+        if asking && m.state is .Installed {
+            line(mut v, "state", "Delete ${m.name}?", "vox is using it. Frees ${megabytes(m.installed_bytes)}, then you pick another.") { mut v =>
+                btn(mut v, "keep", "Keep", .Quiet, false, .Edit { field: 0, text: "" })
+                button(mut v, "confirm", "Delete", .Primary, .DeleteModel { id: m.id.clone() }, .Fixed(ACTION_W))
             }
-            if active { dot_badge(mut v, "active", "Active", .Emerald) }
-            draw_model_actions(m, active, mut v)
+            return
         }
+        line(mut v, "state", m.name, model_detail(m)) { mut v =>
+            if m.state is .Downloading && m.progress is .Some(p) {
+                progress_bar(mut v, "progress", fraction(p), 96.0)
+                v.row("pct", ui.Box { w: .Fixed(34.0) }) { mut v => note(mut v, "value", "${(fraction(p) * 100.0).to_u64()}%", INK) }
+            }
+            if m.state is .Failed { tag(mut v, "failed", "Failed") }
+            draw_model_actions(m, active, mut v)
+            if active {
+                v.row("active", ui.Box { w: .Fixed(ACTION_W), gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                    let lamp = v.style(ui.Style { corners: .Circle, bg: .Some(solid(INK)) })
+                    v.col("lamp", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: lamp }) { mut v => v.decorative() }
+                    let ink = v.style(text_style(INK, 13.0, FACE_STRONG))
+                    v.text("label", "In use", ink)
+                }
+            }
+        }
+    }
+}
+
+/// Whatever is happening replaces the facts, so a row never says two things at once.
+fn model_detail(m: vox.contracts.ModelState) -> str {
+    match m.state {
+        .Absent | .Installed => {
+            let speaks = languages(m)
+            let place = if m.backend is .Whisper { "best on a GPU" } else { "runs on the CPU" }
+            "${if speaks == "" { "" } else { "$speaks, " }}$place, ${megabytes(m.installed_bytes)}"
+        }
+        .Failed => if m.error is .Some(code) { "Check the connection and disk space. Error $code." } else { "Check the connection and disk space." }
+        .Partial | .Downloading | .Verifying => state_name(m)
     }
 }
 
 fn draw_model_actions(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
     match m.state {
-        .Absent => button(mut v, "download", "Download", .Primary, .Download { id: m.id.clone() })
-        .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() })
-        .Verifying => mono_chip(mut v, "verifying", "SHA-256…", .Cyan)
+        .Absent => button(mut v, "download", "Download", .Secondary, .Download { id: m.id.clone() }, .Fixed(ACTION_W))
+        .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() }, .Fixed(ACTION_W))
+        .Verifying => {}
         .Partial => {
             button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-            button(mut v, "download", "Resume", .Primary, .Download { id: m.id.clone() })
+            button(mut v, "download", "Resume", .Secondary, .Download { id: m.id.clone() }, .Fixed(ACTION_W))
         }
         .Failed => {
             button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-            button(mut v, "download", "Retry", .Primary, .Download { id: m.id.clone() })
+            button(mut v, "download", "Retry", .Secondary, .Download { id: m.id.clone() }, .Fixed(ACTION_W))
         }
         .Installed => {
-            button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-            if !active { button(mut v, "use", "Use", .Primary, .Activate { id: m.id.clone() }) }
+            if active { btn(mut v, "delete", "Delete", .Danger, false, .Edit { field: 0, text: m.id.clone() }) } else {
+                button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+                button(mut v, "use", "Use", .Primary, .Activate { id: m.id.clone() }, .Fixed(ACTION_W))
+            }
         }
     }
 }
 
-fn hardware_badge(m: vox.contracts.ModelState) -> (str, Tone) {
-    match m.backend {
-        .Whisper => ("Vulkan GPU", .Cyan)
-        .Parakeet => ("CPU Fast", .Indigo)
-        .Moonshine => ("Ultra-Light", .Mint)
-        .Qwen => ("ONNX CPU", .Neutral)
-    }
-}
-
-fn language_badge(m: vox.contracts.ModelState) -> str {
-    if m.id == "whisper-large-v3-turbo-q5_0" || m.backend is .Qwen { return "Multilingual" }
-    if m.id == "parakeet-tdt-0.6b-v3-int8" { return "25 Languages" }
+fn languages(m: vox.contracts.ModelState) -> str {
+    if m.id == "whisper-large-v3-turbo-q5_0" || m.backend is .Qwen { return "Many languages" }
+    if m.id == "parakeet-tdt-0.6b-v3-int8" { return "25 languages" }
     if m.backend is .Moonshine || m.id == "parakeet-tdt-0.6b-v2-int8" || m.backend is .Whisper { return "English" }
     ""
 }

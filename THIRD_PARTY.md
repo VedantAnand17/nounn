@@ -64,6 +64,9 @@ Vox downloads the ggml conversions that the whisper.cpp authors publish and chan
 Its [ONNX conversion](https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx) and [exporter](https://github.com/Wasser1462/Qwen3-ASR-onnx) use the same license.
 The sherpa-onnx project quantized it to int8, and Vox makes no further changes.
 
+[Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) is copyright 2021 The Familjen Grotesk Project Authors and licensed under the [SIL Open Font License 1.1](docs/licenses/familjen-grotesk.txt).
+`ui/fonts` holds three fixed weights instanced from the variable font with fontTools.
+
 ## Blood and native dependencies
 
 The [Blood 0.0.25 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.25) includes its runtime, Unicode data and third-party notices.

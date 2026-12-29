@@ -32,7 +32,7 @@ pub fn frame(id: u64, step: u64) -> Option<vox.contracts.Pill> {
     .None
 }
 
-/// Loud on vowels, quiet between words, so the bars follow the line being "said".
+/// Loud on vowels, quiet between words, so the pen follows the line being "said".
 fn level(text: str, i: u64) -> f32 {
     let at = i / STEPS_PER_CHAR
     let ch = text[at..at + 1]

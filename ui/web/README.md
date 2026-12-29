@@ -49,6 +49,6 @@ The second command plays one session without a window and exits 0 once its text 
 
 ## Limits
 
-- The browser host measures text at a fixed width per character. `index.html` condenses labels that a wider system font would overflow.
+- The browser host measures text at a fixed width per character. `index.html` condenses labels that the font draws wider.
 - The host paints a wrapped line as one clipped row, so keep scripted lines within 28 characters.
 - Pages narrower than 680 px show the note and pill without the main window.

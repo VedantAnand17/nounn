@@ -1,399 +1,46 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="A live WebAssembly preview of vox, native GPU push-to-talk dictation built in Blood 0.0.25.">
-  <meta name="theme-color" content="#090a0e">
-  <title>vox · Wasm Demo</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230c0d12'/%3E%3Ccircle cx='32' cy='15' r='3.6' fill='%23ff6b61'/%3E%3Crect x='10' y='16' width='6.5' height='17' rx='3.2' fill='%234fd8f0'/%3E%3Crect x='20' y='20' width='6.5' height='24' rx='3.2' fill='%235ee6d8'/%3E%3Crect x='29' y='25' width='6.5' height='26' rx='3.2' fill='%236ff5c0'/%3E%3Crect x='38' y='20' width='6.5' height='24' rx='3.2' fill='%235ee6d8'/%3E%3Crect x='48' y='16' width='6.5' height='17' rx='3.2' fill='%234fd8f0'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
-  <script>
-    (function () {
-      try {
-        var params = new URLSearchParams(location.search);
-        var q = params.get('theme');
-        var stored = localStorage.getItem('vox-theme');
-        var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-        var theme = (q === 'light' || q === 'dark') ? q : (stored === 'light' || stored === 'dark') ? stored : (prefersLight ? 'light' : 'dark');
-        document.documentElement.dataset.theme = theme;
-        document.documentElement.style.colorScheme = theme;
-      } catch (e) {}
-    })();
-  </script>
+  <title>vox in the browser</title>
+  <meta name="description" content="The vox pill and window, compiled to WebAssembly and playing a scripted dictation.">
+  <meta name="theme-color" content="#c4c3be">
+  <link rel="icon" type="image/svg+xml" href="app-icon.svg">
   <style>
-    *, *::before, *::after { box-sizing: border-box; }
+    @font-face { font-family: Familjen; font-weight: 400; src: url(FamiljenGrotesk-Regular.ttf); }
+    @font-face { font-family: Familjen; font-weight: 600; src: url(FamiljenGrotesk-SemiBold.ttf); }
+    @font-face { font-family: Familjen; font-weight: 700; src: url(FamiljenGrotesk-Bold.ttf); }
 
-    :root,
-    [data-theme="dark"] {
-      color-scheme: dark;
-      --vox-canvas: #090a0e;
-      --vox-pill: #0c0d12;
-      --vox-surface-1: #0f1117;
-      --vox-surface-2: #151821;
-      --vox-surface-3: #1c202c;
-      --vox-well: #0a0b10;
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 840px; padding: 28px 20px 72px; background: #c4c3be; color: #1c1a19; font: 400 18px/1.45 Familjen, system-ui, sans-serif; color-scheme: light; }
+    header img { display: block; height: 42px; }
+    h1 { margin: 56px 0 14px; font-size: clamp(38px, 7vw, 64px); line-height: .98; letter-spacing: -.035em; text-wrap: balance; }
+    p { margin: 0; max-width: 58ch; color: #45423f; text-wrap: pretty; }
+    #error { margin-top: 20px; padding: 12px 16px; border-radius: 8px; background: #f2b417; color: #1c1a19; overflow-wrap: anywhere; }
+    :focus-visible { outline: 3px solid #1c1a19; outline-offset: 2px; }
 
-      --vox-border-subtle: rgba(255, 255, 255, 0.06);
-      --vox-border: rgba(255, 255, 255, 0.09);
-      --vox-border-strong: rgba(255, 255, 255, 0.16);
-      --vox-focus: rgba(79, 216, 240, 0.65);
-
-      --vox-text: #f4f4f7;
-      --vox-text-secondary: #a1a7b8;
-      --vox-text-muted: #7b8299;
-
-      --vox-quiet: #7f8ab8;
-      --vox-amber: #f7b955;
-      --vox-cyan: #4fd8f0;
-      --vox-mint: #6ff5c0;
-      --vox-emerald: #34d399;
-      --vox-coral: #ff6b61;
-
-      --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      --font-mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-      --ease-out: cubic-bezier(0, 0.55, 0.45, 1);
-    }
-
-    [data-theme="light"] {
-      color-scheme: light;
-      --vox-canvas: #fafafa;
-      --vox-pill: #0c0d12;
-      --vox-surface-1: #ffffff;
-      --vox-surface-2: #f1f2f6;
-      --vox-surface-3: #e6e8ef;
-      --vox-well: #eaecf2;
-
-      --vox-border-subtle: rgba(17, 19, 24, 0.07);
-      --vox-border: rgba(17, 19, 24, 0.10);
-      --vox-border-strong: rgba(17, 19, 24, 0.18);
-      --vox-focus: rgba(12, 108, 135, 0.55);
-
-      --vox-text: #111318;
-      --vox-text-secondary: #4b5263;
-      --vox-text-muted: #636b7e;
-
-      --vox-quiet: #55608a;
-      --vox-amber: #a34806;
-      --vox-cyan: #0c6c87;
-      --vox-mint: #047857;
-      --vox-emerald: #057a55;
-      --vox-coral: #c72c22;
-    }
-
-    html {
-      background: var(--vox-canvas);
-      color: var(--vox-text);
-      font-family: var(--font-sans);
-      font-size: 16px;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: var(--vox-canvas);
-      color: var(--vox-text);
-    }
-
-    a, button {
-      transition: background-color 220ms var(--ease-out), border-color 220ms var(--ease-out), color 220ms var(--ease-out);
-    }
-    a:hover, button:hover { transition: none !important; }
-    :focus-visible { outline: 2px solid var(--vox-focus); outline-offset: 2px; }
-
-    .topbar {
-      border-bottom: 1px solid var(--vox-border);
-      background: var(--vox-surface-1);
-    }
-
-    .topbar-inner {
-      width: min(100%, 840px);
-      margin: 0 auto;
-      padding: 0 20px;
-      height: 56px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
-      color: var(--vox-text);
-      text-decoration: none;
-    }
-
-    .brand-tag {
-      padding: 2px 8px;
-      border-radius: 6px;
-      border: 1px solid var(--vox-border);
-      background: var(--vox-surface-2);
-      color: var(--vox-text-secondary);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 500;
-    }
-
-    .top-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .pill-link, .theme-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 30px;
-      padding: 0 10px;
-      border-radius: 7px;
-      border: 1px solid var(--vox-border);
-      background: var(--vox-surface-2);
-      color: var(--vox-text-secondary);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 500;
-      text-decoration: none;
-      cursor: pointer;
-    }
-
-    .pill-link:hover, .theme-btn:hover {
-      color: var(--vox-text);
-      border-color: var(--vox-border-strong);
-      background: var(--vox-surface-3);
-    }
-
-    .theme-btn svg { width: 13px; height: 13px; }
-    [data-theme="dark"] .icon-moon { display: none; }
-    [data-theme="light"] .icon-sun { display: none; }
-
-    main {
-      width: min(100%, 840px);
-      margin: 0 auto;
-      padding: 44px 20px 80px;
-    }
-
-    .eyebrow {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 500;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--vox-cyan);
-      margin: 0 0 10px;
-    }
-
-    h1 {
-      margin: 0;
-      font-size: clamp(32px, 6vw, 48px);
-      line-height: 1.08;
-      letter-spacing: -0.034em;
-      font-weight: 600;
-      text-wrap: balance;
-    }
-
-    .lead {
-      margin: 14px 0 0;
-      max-width: 620px;
-      color: var(--vox-text-secondary);
-      text-wrap: pretty;
-    }
-
-    .notice {
-      margin: 18px 0 0;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--vox-border);
-      background: var(--vox-surface-1);
-      color: var(--vox-text-secondary);
-      font-size: 13.5px;
-      text-wrap: pretty;
-    }
-
-    .notice strong { color: var(--vox-text); font-weight: 600; }
-    .notice code {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: var(--vox-surface-2);
-      color: var(--vox-text);
-    }
-
-    #error {
-      margin: 16px 0 0;
-      padding: 10px 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 107, 97, 0.35);
-      background: rgba(255, 107, 97, 0.10);
-      color: var(--vox-coral);
-      font-family: var(--font-mono);
-      font-size: 13px;
-      overflow-wrap: anywhere;
-    }
-
-    .stage-frame {
-      margin-top: 28px;
-      border: 1px solid var(--vox-border);
-      border-radius: 16px;
-      background: var(--vox-pill);
-      overflow: hidden;
-    }
-
-    .stage-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 14px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      background: #0f1117;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: #a1a7b8;
-      flex-wrap: wrap;
-    }
-
-    .stage-legend {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .legend-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-    }
-
-    .legend-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-    }
-
-    #surface {
-      position: relative;
-      height: 812px;
-      user-select: none;
-      touch-action: pan-y;
-      background: #090a0e;
-    }
-
-    @media (max-width: 679.98px) {
-      #surface { height: 260px; }
-    }
-
-    @media (max-width: 480px) {
-      main { padding: 28px 12px 56px; }
-      .topbar-inner { padding: 0 12px; }
-      .brand-tag { display: none; }
-    }
+    /* `ui/web/view.blood` lays the note, a gap and the window out in these heights. */
+    #surface { position: relative; height: 812px; margin-top: 36px; user-select: none; touch-action: pan-y; }
+    @media (max-width: 679.98px) { #surface { height: 260px; } }
+    @media (max-width: 480px) { body { padding: 20px 12px 48px; } }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="../../site/index.html" aria-label="vox landing page">
-        <svg width="22" height="22" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="dm-w" x1="4" y1="14" x2="60" y2="56" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" style="stop-color:var(--vox-cyan)"/>
-              <stop offset="50%" style="stop-color:var(--vox-mint)"/>
-              <stop offset="100%" style="stop-color:var(--vox-cyan)"/>
-            </linearGradient>
-          </defs>
-          <circle cx="32" cy="13" r="4.2" style="fill:var(--vox-coral)"/>
-          <rect x="4"  y="14" width="8" height="20" rx="4" fill="url(#dm-w)" opacity="0.82"/>
-          <rect x="16" y="19" width="8" height="28" rx="4" fill="url(#dm-w)" opacity="0.94"/>
-          <rect x="28" y="25" width="8" height="31" rx="4" style="fill:var(--vox-mint)"/>
-          <rect x="40" y="19" width="8" height="28" rx="4" fill="url(#dm-w)" opacity="0.94"/>
-          <rect x="52" y="14" width="8" height="20" rx="4" fill="url(#dm-w)" opacity="0.82"/>
-        </svg>
-        <svg height="19" viewBox="64 20 84 28" fill="none" aria-label="vox">
-          <g fill="currentColor">
-            <path d="M 66 22 L 71.1 22 L 77.5 39.8 L 83.9 22 L 89 22 L 80.2 45 L 74.8 45 Z"/>
-            <path fill-rule="evenodd" d="M 105.5 21.5 C 113.5 21.5 118.4 26.2 118.4 33.5 C 118.4 40.8 113.5 45.5 105.5 45.5 C 97.5 45.5 92.6 40.8 92.6 33.5 C 92.6 26.2 97.5 21.5 105.5 21.5 Z M 105.5 25.6 C 100.2 25.6 97.2 28.6 97.2 33.5 C 97.2 38.4 100.2 41.4 105.5 41.4 C 110.8 41.4 113.8 38.4 113.8 33.5 C 113.8 28.6 110.8 25.6 105.5 25.6 Z"/>
-            <path d="M 123.5 22 L 128.9 22 L 135 30.1 L 141.1 22 L 146.5 22 L 137.8 33.5 L 146.5 45 L 141.1 45 L 135 36.9 L 128.9 45 L 123.5 45 L 132.2 33.5 Z"/>
-          </g>
-        </svg>
-        <span class="brand-tag">surface.wasm</span>
-      </a>
-
-      <div class="top-actions">
-        <a class="pill-link" href="../../site/index.html">← Overview</a>
-        <button id="themeToggle" class="theme-btn" type="button" aria-label="Toggle Obsidian and Alabaster theme">
-          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-          </svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-          </svg>
-          <span id="themeLabel">Obsidian</span>
-        </button>
-      </div>
-    </div>
-  </header>
-
+  <header><img src="logo-wordmark-light.svg" alt="vox" width="118" height="42"></header>
   <main>
-    <p class="eyebrow">Blood 0.0.25 · WebAssembly Surface</p>
-    <h1>Hold a key. Speak. It types.</h1>
-    <p class="lead">
-      Native GPU push-to-talk dictation — 100% local, zero Electron. Below is the real <code>vox.ui.pill</code> and <code>vox.ui.main</code> codebase compiled directly to <code>surface.wasm</code>.
-    </p>
-    <p class="notice">
-      <strong>Scripted replay:</strong> This browser preview never accesses a microphone or speech model. Sound levels and transcripts are scripted in <code>ui/web/script.blood</code>.
-    </p>
+    <h1>The real thing, playing a script.</h1>
+    <p>This is the desktop code compiled to WebAssembly. The words and sound levels are made up: the page has no microphone and no speech model.</p>
     <p id="error" role="alert" hidden></p>
-    <noscript><p class="notice">The demo needs JavaScript and WebAssembly.</p></noscript>
-
-    <div class="stage-frame">
-      <div class="stage-bar">
-        <span>vox.ui.web · wasm32-unknown-unknown</span>
-        <div class="stage-legend" aria-hidden="true">
-          <span class="legend-item"><span class="legend-dot" style="background:#f7b955"></span>Starting</span>
-          <span class="legend-item"><span class="legend-dot" style="background:#4fd8f0"></span>Listening</span>
-          <span class="legend-item"><span class="legend-dot" style="background:#818cf8"></span>Transcribing</span>
-          <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>Done</span>
-        </div>
-      </div>
-      <div id="surface" role="group" aria-label="Scripted vox demo">
-        <canvas id="back"></canvas>
-        <canvas id="labels"></canvas>
-        <div id="access"></div>
-      </div>
+    <noscript><p>The demo needs JavaScript and WebAssembly.</p></noscript>
+    <div id="surface" role="group" aria-label="Scripted vox demo">
+      <canvas id="back"></canvas>
+      <canvas id="labels"></canvas>
+      <div id="access"></div>
     </div>
   </main>
 
   <script>
-    // Theme toggle persistence synced with site/index.html
-    (function () {
-      const root = document.documentElement;
-      const btn = document.getElementById('themeToggle');
-      const label = document.getElementById('themeLabel');
-      function sync() {
-        const isLight = root.dataset.theme === 'light';
-        label.textContent = isLight ? 'Alabaster' : 'Obsidian';
-        const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', isLight ? '#fafafa' : '#090a0e');
-      }
-      sync();
-      btn.addEventListener('click', () => {
-        const next = root.dataset.theme === 'light' ? 'dark' : 'light';
-        root.dataset.theme = next;
-        root.style.colorScheme = next;
-        try { localStorage.setItem('vox-theme', next); } catch (e) {}
-        sync();
-      });
-    })();
-
     // The browser host lays text out at 7/13 em per character. Condense a label the real font draws wider, or it is clipped.
     const ink = document.getElementById('labels').getContext('2d');
     const fillText = ink.fillText;
@@ -402,6 +49,10 @@
       fillText.call(ink, text, x, y, [...text].length * size * 7 / 13);
     };
   </script>
-  <script type="module" src="host.js"></script>
+  <script type="module">
+    // A canvas does not wait for fonts, so load them before the first frame.
+    await Promise.all([400, 600, 700].map(weight => document.fonts.load(`${weight} 16px Familjen`)));
+    await import('./host.js');
+  </script>
 </body>
 </html>

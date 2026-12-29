@@ -82,6 +82,7 @@ esac
 
 check "Silero model matches its pin" pinned /usr/share/vox/silero_vad.onnx
 check "models.json matches the source" same core/models/models.json /usr/share/vox/models.json
+check "the window font matches the source" same ui/fonts/FamiljenGrotesk-Regular.ttf /usr/share/vox/fonts/FamiljenGrotesk-Regular.ttf
 check "archive-policy.json matches the source" \
     same core/models/archive-policy.json /usr/share/vox/archive-policy.json
 for name in silero_vad.onnx models.json archive-policy.json; do

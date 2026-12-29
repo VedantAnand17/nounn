@@ -1,0 +1,33 @@
+namespace vox.ui.main
+
+test "an empty history tells you what your own key does" {
+    let now = sample(.History).snapshot.settings
+    let want: [(vox.contracts.ActivationMode, str); 3] = [(.Hold, "Hold this key"), (.Lock, "Hold this key"), (.Toggle, "Tap this key")]
+    for (mode, start) in want {
+        now.mode = mode
+        assert how_to_fill(now).starts_with(start)
+    }
+    now.chord = ""
+    assert how_to_fill(now).starts_with("Pick a key in General")
+
+    let g = stage(1.0)
+    let p = Peer { s: sample(.History) }
+    p.s.snapshot.history = []
+    show(mut g, p)
+    let key = page("history").child("empty").child("key")
+    assert g.w.rect_of(key) is .Some(_)
+    p.s.snapshot.settings.chord = ""
+    show(mut g, p)
+    assert g.w.rect_of(key) is .None
+}
+
+test "each day has one heading, and its rows keep only the time" {
+    let r = row(1, 1_798_553_100_000, "x")
+    assert day_utc(r) == "Tuesday, 29 December 2026" && facts(r) == "14:05 UTC, Firefox, 3.2 s"
+    let g = stage(1.0)
+    let p = Peer { s: sample(.History) }
+    p.s.snapshot.history = [row(1, 1_798_553_100_000, "a"), row(2, 1_798_556_700_000, "b"), row(3, 1_798_466_700_000, "c")]
+    show(mut g, p)
+    let at = page("history")
+    assert g.w.rect_of(at.child("day-2")) is .Some(_) && g.w.rect_of(at.child("day-1")) is .None && g.w.rect_of(at.child("day-3")) is .Some(_)
+}

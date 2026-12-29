@@ -46,11 +46,13 @@ fn headless_render() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.Wi
 }
 
 /// Runs until `vox` closes the pipe or nothing has been on screen for `GRACE_MS`.
-fn serve() -> u8 needs { std.sys.Clock, std.sys.Poll, std.sys.Stdio, ui.WindowHost, ui.WaylandHost } {
+fn serve() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Stdio, ui.WindowHost, ui.WaylandHost } {
     let pipes = try { Pipes.open()? } catch { std.sys.IoError { .. } => return complain("vox-ui: cannot poll its pipes", 1) }
     let s = Shell.new()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
+    let fonts = font_dir()
+    if fonts is .Some(dir) { for font in FONTS { r.font(font.0, "$dir/${font.1}") } }
     r.set_quit_policy(.Explicit)
     // At most one: the open pill window.
     let huds: Vec<Hud> = []
@@ -72,7 +74,7 @@ fn serve() -> u8 needs { std.sys.Clock, std.sys.Poll, std.sys.Stdio, ui.WindowHo
             close_all(mut huds)
             hud_refused = false
         } else if huds.is_empty() && !hud_refused {
-            if open_hud() is .Some(hud) { huds.push(move hud) } else { hud_refused = true }
+            if open_hud(fonts) is .Some(hud) { huds.push(move hud) } else { hud_refused = true }
             if hud_refused { std.sys.Stdio.eprintln("vox-ui: this desktop cannot float a pill, so none is shown") }
         }
         if s.take_changed() {
@@ -99,6 +101,7 @@ fn declare(s: Shell, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.main_open {
         sh.window_with(ui.app.MAIN, "vox", ui.app.WindowSpec {
             kind: .Standard { initial_size: ui.app.Size { w: vox.ui.main.W, h: vox.ui.main.H }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
+            theme: .Light
             capacity: 1_024
         })
         sh.on_close(.CloseMain)

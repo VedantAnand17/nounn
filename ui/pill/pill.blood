@@ -1,4 +1,5 @@
-/// The floating pill. A pure function of `Pill`: no services, no clock.
+/// The floating key. It goes down while vox listens and comes back up to type.
+/// A pure function of `Pill`: no services, no clock.
 namespace vox.ui.pill
 
 pub const W: f32 = 220.0
@@ -8,17 +9,27 @@ pub const BAR_MAX: f32 = 24.0
 /// Room a window leaves on every side for the shadow and glow.
 pub const HALO: f32 = 28.0
 
-const LAYERS: u64 = 16
-/// First bar, measured from the middle of the pill.
-const BARS_X: f32 = -82.5
+/// The key: how far it travels, and what shows of its side when it is down.
+const TRAVEL: f32 = 5.0
+const SLIVER: f32 = 2.0
+const LAYERS: u64 = 10
+const GLOWS: u64 = 14
 
-const INK: u32 = 0xf4f4f7
-const QUIET: u32 = 0x7f8ab8
-const CYAN: u32 = 0x4fd8f0
-const MINT: u32 = 0x6ff5c0
-const CORAL: u32 = 0xff6b61
-const AMBER: u32 = 0xf7b955
-const GREEN: u32 = 0x34d399
+// The same colors as `ui/main/theme.blood`.
+const INK: u32 = 0x1c1a19
+const PAPER: u32 = 0xffffff
+const KEY: u32 = 0xf1f1ee
+const KEY_SIDE: u32 = 0xa9a8a3
+const SIGNAL: u32 = 0xd83a12
+const SIGNAL_SIDE: u32 = 0x8f2309
+/// The light a red key throws while you talk.
+const GLOW: u32 = 0xff4a1c
+const FAULT: u32 = 0xf2b417
+const FAULT_SIDE: u32 = 0x9c6f04
+
+/// Slots `vox-ui` fills with Familjen Grotesk. An empty slot falls back to the system sans.
+const FACE_TEXT: u8 = ui.FACE_USER
+const FACE_STRONG: u8 = ui.FACE_USER + 1
 
 /// `Arming` is local: the wire says Listening before the first sound has arrived.
 @derive(Copy, Eq, Show) pub enum Face { Hidden, Arming, Listening, Working, Error }
@@ -66,7 +77,7 @@ pub fn apply(mut p: Pill, face: vox.contracts.Face, level: f32) {
     }
 }
 
-/// The one status label a face shows. Listening shows bars instead.
+/// The one status label a face shows. Listening shows the pen instead.
 pub fn status(face: Face) -> str {
     match face {
         .Hidden => ""
@@ -89,112 +100,87 @@ fn shell_width(p: Pill) -> f32 {
     }
 }
 
-fn accent(p: Pill) -> u32 {
-    if p.motion.leaving is .Some(.Done) { return GREEN }
-    match p.face {
-        .Hidden => QUIET
-        .Arming => AMBER
-        .Listening => CYAN
-        .Working => QUIET
-        .Error => CORAL
-    }
-}
-
 fn rgb(c: u32, a: f32) -> ui.Color { ui.Color.from_rgb(c, a) }
+
+/// Down, red and yellow, each 0 to 1. Before the first `tick` the key is already at rest.
+fn key(p: Pill) -> (f32, f32, f32) {
+    if p.motion.now == 0 { key_target(p) } else { (p.motion.down, p.motion.lit, p.motion.fault) }
+}
 
 pub fn draw(p: Pill, mut v: ui.View<Msg>) {
     if !visible(p) { return }
     let here = presence(p)
-    let whole = v.style(ui.Style { opacity: here, scale: 0.94 + 0.06 * here })
-    v.row("pill", ui.Box { w: .Fixed(W), h: .Fixed(H), gap: 8.0, align: .Center, justify: .Center, style: whole }) { mut v =>
-        paint_shell(p, mut v)
-        // Content waits until the capsule is wide enough to hold it.
-        let ink = since(p, 50, 170) * inside(p, shell_width(p) / 2.0 - 8.0)
+    // The legend rides on the key top, so it goes down with it.
+    let drop = (TRAVEL - SLIVER) * key(p).0
+    let whole = v.style(ui.Style {
+        opacity: here, scale: 0.94 + 0.06 * here, pad: ui.Insets { left: 0.0, top: drop, right: 0.0, bottom: TRAVEL - drop }
+    })
+    v.row("pill", ui.Box { w: .Fixed(W), h: .Fixed(H), gap: 10.0, align: .Center, justify: .Center, style: whole }) { mut v =>
+        paint_key(p, mut v, drop)
+        // Content waits until the key is wide enough to hold it.
+        let ink = since(p, 0, 140) * inside(p, shell_width(p) / 2.0 - 8.0)
         if p.motion.leaving is .Some(end) {
             if end is .Done { draw_done(p, mut v, ink) }
         } else {
             match p.face {
                 .Hidden => {}
                 .Arming => {
-                    draw_orb(p, mut v, AMBER, ink)
-                    draw_status(p, mut v, ink)
+                    say(mut v, "status", status(p.face), ink)
                     draw_dots(p, mut v, ink)
-                    draw_cancel(mut v, ink)
+                    draw_cancel(mut v, INK, ink)
                 }
                 .Listening => {
-                    draw_orb(p, mut v, CORAL, inside(p, 102.0))
-                    draw_bars(p, mut v)
-                    draw_timer(p, mut v, inside(p, 70.0))
-                    draw_cancel(mut v, inside(p, 102.0))
+                    draw_ink(p, mut v)
+                    draw_timer(p, mut v, inside(p, 64.0))
+                    draw_cancel(mut v, PAPER, inside(p, 98.0))
                 }
                 .Working => {
-                    draw_comet(p, mut v, ink)
-                    draw_status(p, mut v, ink)
-                    draw_cancel(mut v, ink)
+                    draw_words(p, mut v, ink)
+                    say(mut v, "status", status(p.face), ink)
+                    draw_cancel(mut v, INK, ink)
                 }
-                .Error => {
-                    draw_orb(p, mut v, CORAL, ink)
-                    draw_status(p, mut v, ink)
-                }
+                .Error => say(mut v, "status", status(p.face), ink)
             }
         }
     }
     if !(p.face is .Hidden || p.face is .Error) { v.key(.Escape, ui.Mods {}, .Cancel) }
 }
 
-/// Shadow, glow, glass and rim, all behind the content and all centered on the node.
-fn paint_shell(p: Pill, mut v: ui.View<Msg>) {
+/// Shadow, side and top, all centered on the node.
+fn paint_key(p: Pill, mut v: ui.View<Msg>, drop: f32) {
     let w = if p.motion.now == 0 { shell_width(p) } else { p.motion.width }
-    // Layers add up, so the outermost is nearly clear and no edge shows.
+    // Layers add up, so the outermost is nearly clear and no edge shows. A key that is down casts less.
+    let (down, lit, fault) = key(p)
+    let reach = 18.0 - 8.0 * down
     for i in 0..LAYERS {
         let near = (i + 1).to_f32() / LAYERS.to_f32()
-        capsule(mut v, w, 22.0 * (1.0 - near), 5.0, rgb(0x000000, 0.075 * near * near), ui.Color.clear())
+        let out = reach * (1.0 - near)
+        slab(mut v, w + 2.0 * out, -out, H + 2.0 * out + 4.0, 11.0 + out, rgb(0x000000, 0.055 * near * near), ui.Color.clear())
     }
-    let flash = 0.2 + 0.8 * (1.0 - since(p, 120, 700))
-    let glow = match p.face {
-        .Hidden => if p.motion.leaving is .Some(.Done) { flash } else { 0.0 }
-        .Listening => p.motion.energy
-        .Error => flash
-        .Arming | .Working => 0.12
+    // Your voice lights the key from within. It breathes with the last half second, so it never flickers.
+    let glow = lit * std.f32.min(1.0, p.motion.energy * 1.6)
+    if glow > 0.01 {
+        for i in 0..GLOWS {
+            let near = (i + 1).to_f32() / GLOWS.to_f32()
+            let out = (10.0 + (HALO - 12.0) * glow) * (1.0 - near)
+            slab(mut v, w + 2.0 * out, drop - out, H - drop + 2.0 * out, 11.0 + out, rgb(GLOW, 0.2 * glow * near * near), ui.Color.clear())
+        }
     }
-    for i in 0..LAYERS {
-        let near = (i + 1).to_f32() / LAYERS.to_f32()
-        capsule(mut v, w, 20.0 * (1.0 - near), 0.0, rgb(accent(p), 0.030 * glow * near * near), ui.Color.clear())
-    }
-    let body = ui.Color.mix_srgb(rgb(0x0c0d12, 0.97), rgb(accent(p), 0.97), if p.face is .Error { 0.16 } else { 0.03 })
-    let rim = ui.Color.mix_srgb(rgb(0xffffff, 0.16), rgb(accent(p), 0.55), std.f32.min(1.0, glow * 0.8))
-    capsule(mut v, w, 0.0, 0.0, body, rim)
-    capsule(mut v, w, -1.0, 0.0, ui.Color.clear(), rgb(0xffffff, 0.05))
+    let top = ui.Color.mix_srgb(ui.Color.mix_srgb(rgb(KEY, 1.0), rgb(SIGNAL, 1.0), lit), rgb(FAULT, 1.0), fault)
+    let side = ui.Color.mix_srgb(ui.Color.mix_srgb(rgb(KEY_SIDE, 1.0), rgb(SIGNAL_SIDE, 1.0), lit), rgb(FAULT_SIDE, 1.0), fault)
+    // A thin edge, so the key also holds on a white page.
+    slab(mut v, w + 2.0, drop - 1.0, H - drop + 2.0, 12.0, rgb(INK, 0.16), ui.Color.clear())
+    slab(mut v, w, drop, H - drop, 11.0, side, ui.Color.clear())
+    slab(mut v, w, drop, H - TRAVEL, 11.0, top, rgb(PAPER, 0.75 * (1.0 - lit)))
 }
 
-/// A capsule `out` points larger than the shell on every side, `dy` lower.
-fn capsule(mut v: ui.View<Msg>, w: f32, out: f32, dy: f32, fill: ui.Color, rim: ui.Color) {
-    let h = H + 2.0 * out
-    let _ = v.paint_rect(ui.PaintRect {
-        at: ui.Rect.new(0.0, dy, w + 2.0 * out, h)
-        fill, radius: h / 2.0, pin_x: .Center, pin_y: .Center, border_w: 1.0, border_color: rim
-    })
+/// A rounded slab across the middle of the node.
+fn slab(mut v: ui.View<Msg>, w: f32, y: f32, h: f32, radius: f32, fill: ui.Color, rim: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, y, w, h), fill, radius, pin_x: .Center, border_w: 1.0, border_color: rim })
 }
-
-fn disc(mut v: ui.View<Msg>, size: f32, ink: ui.Color) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, size, size), fill: ink, radius: size / 2.0, pin_x: .Center, pin_y: .Center })
-}
-
-fn draw_orb(p: Pill, mut v: ui.View<Msg>, color: u32, ink: f32) {
-    let st = v.style(ui.Style { opacity: ink })
-    v.row("orb", ui.Box { w: .Fixed(10.0), h: .Fixed(12.0), style: st }) { mut v =>
-        let b = breath(p.motion.now, 1500)
-        disc(mut v, 10.0 + 8.0 * b, rgb(color, 0.20 * (1.0 - b)))
-        disc(mut v, 11.0, rgb(color, 0.22))
-        disc(mut v, 7.0 + 0.8 * b, rgb(color, 1.0))
-        v.decorative()
-    }
-}
-
-fn draw_status(p: Pill, mut v: ui.View<Msg>, ink: f32) { say(mut v, "status", status(p.face), ink) }
 
 fn say(mut v: ui.View<Msg>, key: str, text: str, ink: f32) {
-    let st = v.style(ui.Style { color: .Some(rgb(INK, 0.94)), opacity: ink, font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let st = v.style(ui.Style { color: .Some(rgb(INK, 1.0)), opacity: ink, font: ui.Font.sized(14.0, FACE_STRONG) })
     v.text(key, text, st)
     v.describe_live_polite()
 }
@@ -202,86 +188,50 @@ fn say(mut v: ui.View<Msg>, key: str, text: str, ink: f32) {
 /// Three dots lighting up in turn.
 fn draw_dots(p: Pill, mut v: ui.View<Msg>, ink: f32) {
     let st = v.style(ui.Style { opacity: ink })
-    v.row("dots", ui.Box { w: .Fixed(17.0), h: .Fixed(12.0), style: st }) { mut v =>
+    v.row("dots", ui.Box { w: .Fixed(15.0), h: .Fixed(12.0), style: st }) { mut v =>
         for i in 0..3u64 {
-            let lit = breath(p.motion.now + 1200 - i * 180, 1200)
+            let on = breath(p.motion.now + 1200 - i * 180, 1200)
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(i.to_f32() * 6.0, 1.0, 3.0, 3.0), fill: rgb(INK, 0.22 + 0.68 * lit), radius: 1.5, pin_y: .Center
+                at: ui.Rect.new(i.to_f32() * 6.0, 1.0, 3.0, 3.0), fill: rgb(INK, 0.22 + 0.68 * on), radius: 1.5, pin_y: .Center
             })
         }
         v.decorative()
     }
-}
-
-fn bar_ink(level: f32) -> ui.Color {
-    let warm = ui.Color.mix_srgb(rgb(QUIET, 0.9), rgb(CYAN, 1.0), std.f32.min(1.0, level * 2.4))
-    ui.Color.mix_srgb(warm, rgb(MINT, 1.0), unit((level - 0.45) * 1.8))
-}
-
-fn draw_bars(p: Pill, mut v: ui.View<Msg>) {
-    v.row("bars", ui.Box { w: .Hug, h: .Fixed(BAR_MAX), gap: 2.0, align: .Center }) { mut v =>
-        v.describe_image("Microphone level")
-        for i in 0..p.levels.len() {
-            let level = if p.motion.now == 0 { p.levels[i] } else { p.motion.wave[ring(i)] + ripple(p, ring(i)) }
-            let st = v.style(ui.Style { bg: .Some(bar_ink(level)), radius: 1.5, opacity: inside(p, (BARS_X + 5.0 * i.to_f32()).abs() + 2.0) })
-            v.row_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(bar_height(level)), style: st }) { mut v => v.decorative() }
-        }
-    }
-}
-
-/// Distance from the middle: bars 11 and 12 are 0, bars 0 and 23 are 11.
-fn ring(i: u64) -> u64 { if i < RINGS { RINGS - 1 - i } else { i - RINGS } }
-
-/// Keeps silence alive: a 2 pt swell moving outward, gone once there is sound.
-fn ripple(p: Pill, d: u64) -> f32 {
-    (0.12 + 0.11 * breath(p.motion.now + 1800 - d * 110, 1800)) * (1.0 - p.motion.energy)
 }
 
 fn draw_timer(p: Pill, mut v: ui.View<Msg>, ink: f32) {
-    let st = v.style(ui.Style { color: .Some(rgb(INK, 0.62)), opacity: ink, font: ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right) })
-    v.text_box("timer", clock(p.motion.now - p.motion.shown_at), .Fixed(28.0), .Fixed(16.0), st)
+    let st = v.style(ui.Style { color: .Some(rgb(PAPER, 1.0)), opacity: ink, font: ui.Font.aligned(13.0, FACE_STRONG, .Right) })
+    v.text_box("timer", clock(p.motion.now - p.motion.shown_at), .Fixed(32.0), .Fixed(18.0), st)
 }
 
-/// Nine bars with one bright crest crossing them.
-fn draw_comet(p: Pill, mut v: ui.View<Msg>, ink: f32) {
-    let st = v.style(ui.Style { opacity: ink })
-    v.row("comet", ui.Box { w: .Fixed(34.0), h: .Fixed(16.0), style: st }) { mut v =>
-        let head = ((p.motion.now - p.motion.face_at) % 1100).to_f32() / 1100.0 * 15.0 - 3.0
-        for i in 0..9u64 {
-            // Short in front of the crest, long behind it.
-            let x = head - i.to_f32()
-            let hot = if x < 0.0 { std.f32.exp(-x * x * 1.6) } else { std.f32.exp(-x * 0.55) }
-            let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(i.to_f32() * 4.0, 0.0, 2.0, 4.0 + 10.0 * hot)
-                fill: ui.Color.mix_srgb(rgb(QUIET, 0.45), rgb(CYAN, 1.0), hot), radius: 1.0, pin_y: .Center
-            })
-        }
-        v.decorative()
-    }
-}
-
+/// The arrow printed on every return key, drawn the way a hand would.
 fn draw_done(p: Pill, mut v: ui.View<Msg>, ink: f32) {
     let drawn = since(p, 60, 300)
-    v.canvas_static("check", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
-        let line = ui.canvas.StrokeStyle { width: 2.2, ink: rgb(GREEN, 1.0), caps: ui.CAP_ROUND }
-        let (start, elbow, tip) = (ui.canvas.Pt.new(2.8, 8.6), ui.canvas.Pt.new(6.4, 12.2), ui.canvas.Pt.new(13.4, 4.0))
-        // A round cap paints a dot even at zero length, so a leg waits for its turn.
-        if drawn > 0.0 { c.line(start, elbow, line.sliced(0.0, std.f32.min(1.0, drawn / 0.35))) }
-        if drawn > 0.35 { c.line(elbow, tip, line.sliced(0.0, (drawn - 0.35) / 0.65)) }
+    v.canvas_static("return", ui.Size { w: 18.0, h: 16.0 }) { mut c =>
+        let line = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(INK, 1.0), caps: ui.CAP_ROUND }
+        let (start, corner, tip) = (ui.canvas.Pt.new(16.0, 3.0), ui.canvas.Pt.new(16.0, 9.5), ui.canvas.Pt.new(2.5, 9.5))
+        // A round cap paints a dot even at zero length, so each part waits for its turn.
+        if drawn > 0.0 { c.line(start, corner, line.sliced(0.0, std.f32.min(1.0, drawn / 0.25))) }
+        if drawn > 0.25 { c.line(corner, tip, line.sliced(0.0, std.f32.min(1.0, (drawn - 0.25) / 0.5))) }
+        if drawn > 0.75 {
+            let barb = line.sliced(0.0, (drawn - 0.75) / 0.25)
+            c.line(tip, ui.canvas.Pt.new(6.5, 5.5), barb)
+            c.line(tip, ui.canvas.Pt.new(6.5, 13.5), barb)
+        }
     }
     v.decorative()
-    say(mut v, "done", "Done", ink)
+    say(mut v, "done", "Typed", ink)
 }
 
-fn draw_cancel(mut v: ui.View<Msg>, ink: f32) {
+fn draw_cancel(mut v: ui.View<Msg>, on: u32, ink: f32) {
     let st = v.style(ui.Style {
-        bg: .Some(rgb(0xffffff, 0.07))
-        hover_bg: .Some(rgb(0xffffff, 0.18))
-        color: .Some(rgb(INK, 0.60))
-        hover_color: .Some(rgb(INK, 1.0))
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(rgb(on, 0.14))
+        color: .Some(rgb(on, 0.75))
+        hover_color: .Some(rgb(on, 1.0))
         opacity: ink
-        radius: 12.0
-        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 7.0
+        font: ui.Font.aligned(16.0, FACE_TEXT, .Center)
     })
     v.button_box("cancel", "×", .Fixed(24.0), .Fixed(24.0), st, .Cancel)
     v.describe_click_label("Cancel dictation")

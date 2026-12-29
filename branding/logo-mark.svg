@@ -1,22 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
-  <title>vox mark</title>
-  <defs>
-    <linearGradient id="vox-wave" x1="4" y1="14" x2="60" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4fd8f0"/>
-      <stop offset="50%" stop-color="#6ff5c0"/>
-      <stop offset="100%" stop-color="#4fd8f0"/>
-    </linearGradient>
-    <linearGradient id="vox-center" x1="32" y1="25" x2="32" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6ff5c0"/>
-      <stop offset="100%" stop-color="#4fd8f0"/>
-    </linearGradient>
-  </defs>
-  <!-- Live REC crown orb nestled in the V acoustic cradle -->
-  <circle cx="32" cy="13" r="4.2" fill="#ff6b61"/>
-  <!-- 5-bar V-crest acoustic waveform (2px bars / 1px gaps on 16px grid) -->
-  <rect x="4"  y="14" width="8" height="20" rx="4" fill="url(#vox-wave)" opacity="0.82"/>
-  <rect x="16" y="19" width="8" height="28" rx="4" fill="url(#vox-wave)" opacity="0.94"/>
-  <rect x="28" y="25" width="8" height="31" rx="4" fill="url(#vox-center)"/>
-  <rect x="40" y="19" width="8" height="28" rx="4" fill="url(#vox-wave)" opacity="0.94"/>
-  <rect x="52" y="14" width="8" height="20" rx="4" fill="url(#vox-wave)" opacity="0.82"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+  <title>vox</title>
+  <path fill-rule="evenodd" d="M18 4H46A14 14 0 0 1 60 18V34A14 14 0 0 1 46 48H18A14 14 0 0 1 4 34V18A14 14 0 0 1 18 4ZM16 12V40H24V12Z"/>
+  <path d="M4 40V46A14 14 0 0 0 18 60H46A14 14 0 0 0 60 46V40A14 14 0 0 1 46 52H18A14 14 0 0 1 4 40Z"/>
 </svg>

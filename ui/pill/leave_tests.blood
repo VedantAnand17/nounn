@@ -1,0 +1,46 @@
+namespace vox.ui.pill
+
+/// Lets `ms` pass in 60 Hz frames and returns the biggest step the key took in one of them.
+fn biggest_step(mut p: Pill, mut t: u64, ms: u64) -> f32 {
+    let most: f32 = 0.0
+    let end = t + ms
+    while t < end {
+        let (down, lit, fault) = key(p)
+        t += 16
+        tick(mut p, t)
+        let (d, l, f) = key(p)
+        most = std.f32.max(most, std.f32.max((d - down).abs(), std.f32.max((l - lit).abs(), (f - fault).abs())))
+    }
+    most
+}
+
+test "a cancelled key lets go of red over several frames" {
+    let p = Pill {}
+    let t: u64 = 1_000
+    apply(mut p, .Listening, 0.6)
+    tick(mut p, t)
+    let _ = biggest_step(mut p, mut t, 400)
+    assert key(p).0 == 1.0 && key(p).1 > 0.99
+    apply(mut p, .Hidden, 0.0)
+    leave(mut p, .Quiet)
+    t += 16
+    tick(mut p, t)
+    assert key(p).0 > 0.6 && key(p).1 > 0.5
+    assert biggest_step(mut p, mut t, 100) < 0.5
+    assert key(p).1 < 0.1
+}
+
+test "an error stays yellow until it is gone" {
+    let p = Pill {}
+    let t: u64 = 1_000
+    apply(mut p, .Error, 0.0)
+    tick(mut p, t)
+    let _ = biggest_step(mut p, mut t, 400)
+    apply(mut p, .Hidden, 0.0)
+    leave(mut p, .Quiet)
+    for _ in 0..8u64 {
+        t += 16
+        tick(mut p, t)
+        assert key(p).2 > 0.99
+    }
+}

@@ -1,65 +1,39 @@
 <p align="center">
-  <img src="branding/readme-hero.svg" alt="vox — Hold a key. Speak. It types." width="100%">
+  <img src="branding/readme-hero.svg" alt="vox. The key that types what you say." width="100%">
 </p>
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-34d399?style=flat-square&labelColor=0f1117" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/blood-0.0.25-4fd8f0?style=flat-square&labelColor=0f1117" alt="Built in Blood 0.0.25">
-  <img src="https://img.shields.io/badge/linux-Wayland%20%26%20X11-6ff5c0?style=flat-square&labelColor=0f1117" alt="Linux Wayland and X11">
-  <img src="https://img.shields.io/badge/inference-100%25%20Local%20GPU%20%26%20CPU-7f8ab8?style=flat-square&labelColor=0f1117" alt="100% Local GPU and CPU">
-  <img src="https://img.shields.io/badge/idle%20RAM-14.5%20MiB-6ff5c0?style=flat-square&labelColor=0f1117" alt="14.5 MiB Idle RAM">
-</p>
+Hold a key, talk, let go.
+vox turns speech into text on your own computer and types it where your cursor is.
+Native, MIT licensed, no account and no cloud.
 
-<p align="center">
-  <strong>Hold a key. Speak. It types.</strong><br>
-  Native GPU push-to-talk dictation — 100% local, zero Electron, MIT open source.
-</p>
+[Site](site/index.html) · [Browser demo](ui/web/README.md) · [How it is built](PLAN.md) · [Brand](docs/brand/BRAND.md) · [Contributing](TASK_CARDS.md)
 
-<p align="center">
-  <a href="site/index.html">Landing Page &amp; Pill Playground</a> ·
-  <a href="ui/web/README.md">Live Wasm Demo</a> ·
-  <a href="PLAN.md">Architecture Plan</a> ·
-  <a href="docs/brand/BRAND.md">Brand Book</a> ·
-  <a href="TASK_CARDS.md">Contributing</a>
-</p>
+![The General page of the vox window](site/window-general.webp)
 
----
+## Why vox
 
-## Why `vox`?
+- **14.5 MiB while idle.** The window and the models are separate programs that exit when you stop.
+- **356 ms for a 3.85 s clip** with Whisper large turbo on an RTX 3050. The graphics memory is back 108 ms after it unloads.
+- **Any key, even Right Alt.** No change to your keymap, and 33 µs added to every other key.
 
-Most desktop voice dictation tools either lock you into a cloud subscription, bundle a gigabyte of Electron/WebView runtime, or leave gigabytes of RAM and GPU VRAM pinned while idle.
+## The pill
 
-`vox` is built from first principles in **Blood `0.0.25`** as an **anodized obsidian acoustic instrument**:
-- **14.5 MiB idle RAM** — the resident daemon links zero GPU renderer and zero ML runtime.
-- **356 ms GPU Whisper Turbo** — local Vulkan inference on an RTX 3050 (`26×` real-time on long clips), reclaiming VRAM (`811 → 26 MiB`) in `108 ms` when idle.
-- **33 µs bare-modifier swallowing** — hold `Right Alt` without `gsettings` or XKB hacks via a supervised `pidfd` keyboard mirror (`vox-keys`).
-- **60 Hz GPU HUD pill** — `270 ms` spring morphs, 24-bar studio VU waveform (`35 ms` attack / `150 ms` release), 9-bar transcribing comet, and progressive emerald stroke checkmark.
+| Pill | Looks like | Means |
+| --- | --- | --- |
+| Starting | Grey, already down | The microphone is opening |
+| Listening | Red, down, glowing, a pen that loops as loud as you talk | It is recording at 16 kHz |
+| Transcribing | Grey, back up, the pen writes two small words | The model is writing |
+| Typed | A return arrow draws itself | The text is in your app |
+| Could not transcribe | Yellow | Nothing was typed and your clipboard is as it was |
 
----
+Try it on the [site](site/index.html), or run the real code in a browser:
 
-## Live Pill States & Wasm Demo
-
-The floating pill (`ui/pill/pill.blood` + `ui/pill/motion.blood`) runs natively on `wgpu` and compiles straight to browser WebAssembly (`ui/web/`):
-
-| State | Width | Visual Telemetry | Meaning |
-| --- | ---: | --- | --- |
-| **Starting** (`Arming`) | `148 px` | Amber breathing orb (`#f7b955`) + 3 staggered dots + cancel | Mic ring opened; worker warming |
-| **Listening** | `220 px` | Coral REC orb (`#ff6b61`) + 24-bar Cyan→Mint VU waveform (`#4fd8f0` → `#6ff5c0`) + mono timer | Live 16 kHz capture |
-| **Transcribing** (`Working`) | `184 px` | 9-bar asymmetric comet (`#7f8ab8` → `#4fd8f0`) + cancel | Local GPU/CPU decode |
-| **Done** | `92 px` | 2-leg `300 ms` emerald stroke checkmark (`#34d399`) | Transcript landed in focused app |
-| **Error** | `176 px` | Coral orb (`#ff6b61`) + `Could not transcribe` | Safe failure; clipboard preserved |
-
-**Try it interactively:**
-- Open [`site/index.html`](site/index.html) for the 60 fps **Hold `Right Alt` / Click-to-Test Pill Playground**.
-- Or run the real compiled Blood `surface.wasm` demo locally:
-  ```sh
-  blood pkg fetch
-  ui/web/build.sh
-  python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
-  # Open http://127.0.0.1:8000
-  ```
-
----
+```sh
+blood pkg fetch
+ui/web/build.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
+# Open http://127.0.0.1:8000
+```
 
 ## Verified Benchmarks
 
@@ -74,8 +48,6 @@ All figures below were measured directly on **AMD Ryzen 7 6800H + NVIDIA RTX 305
 | **Dictionary-guided accuracy** | **16.7% WER** | `28.1% WER` (Parakeet v3) | Custom glossary written to `whisper-prompt.txt` |
 | **GPU VRAM release on unload** | **811 → 26 MiB** | Reclaimed in **108 ms** | Disposable worker process exits after 60 s idle |
 | **Exclusive key swallowing** | **33 µs** | **502 ms** `pidfd` watchdog recovery | Zero `gsettings` / XKB edits; `LShift+RShift+Esc` panic release |
-
----
 
 ## Quick Install
 
@@ -123,8 +95,6 @@ blood build vox.app.linux --release
 
 > **Bare-modifier shortcuts (`vox-keys`):** Choosing a bare modifier like `Right Alt` opts into supervised exclusive keyboard forwarding (`evdev` + `/dev/uinput`) with zero desktop keymap changes. **Hold both Shift keys and press Escape (`LShift + RShift + Esc`)** at any time to immediately release every keyboard. Choose `F8` or a portal chord if you prefer shortcuts without keyboard forwarding.
 
----
-
 ## Speech Models
 
 Every model in [`core/models/models.json`](core/models/models.json) is downloaded over HTTPS with strict size bounds, verified by SHA-256 before extraction, and published atomically. **Silero VAD** (`644 KB`, MIT) ships bundled to filter silence locally.
@@ -140,8 +110,6 @@ Every model in [`core/models/models.json`](core/models/models.json) is downloade
 | **Moonshine Tiny English** (`v2`) | `vox-asr` | Static ONNX CPU (`157 MiB` RSS) | English | 30 MB | 44 MB | MIT |
 
 **Optional BYOK Polish:** Disabled by default. When enabled, `vox` posts transcripts over HTTPS via system `curl` (API keys stored in OS keyring or `0600` file, passed only via stdin, 4 s timeout, automatic fallback to raw transcript on error). Audio never leaves your computer.
-
----
 
 ## Architecture
 
@@ -173,17 +141,15 @@ Closing a GPU window leaves ~110 MiB in driver allocations; keeping ASR weights 
 | **macOS 15+ (Apple Silicon)** | **Native Adapters Built · Awaiting Hardware Verification** | Active `CGEventTap` (`Right Option` / `Fn`) in `os/macos/hotkeys` | `NSPasteboard` + `Cmd+V` (`changeCount` restore) | `OverlayHud` (`NSPanel`) + `NSStatusItem` |
 | **Windows 10/11 (x64)** | **Native Adapters Built · Awaiting Hardware Verification** | `WH_KEYBOARD_LL` (`Right Alt` / `F8`) in `os/windows/hotkeys` | `SendInput` Unicode + clipboard | `OverlayHud` + `Shell_NotifyIcon` |
 
----
-
 ## Contributing
 
 `vox` is structured for clean vertical collaboration by both human contributors and coding agents:
 
-- **[`PLAN.md`](PLAN.md)** — Complete architecture, wire protocol, process model, and OS findings.
-- **[`BLOOD_CHEATSHEET.md`](BLOOD_CHEATSHEET.md)** — Blood `0.0.25` syntax, linear types, and standard library guide.
-- **[`TASK_CARDS.md`](TASK_CARDS.md)** — Modular vertical work orders with strict ownership boundaries and `<= 400` line file caps.
-- **[`CONTRACTS.md`](CONTRACTS.md)** & **`contracts.lock`** — Frozen cross-layer wire types and C ABI hashes.
-- **[`docs/brand/BRAND.md`](docs/brand/BRAND.md)** — Design tokens, WCAG contrast specs, iconography, and motion physics.
+- **[`PLAN.md`](PLAN.md)** - Complete architecture, wire protocol, process model, and OS findings.
+- **[`BLOOD_CHEATSHEET.md`](BLOOD_CHEATSHEET.md)** - Blood `0.0.25` syntax, linear types, and standard library guide.
+- **[`TASK_CARDS.md`](TASK_CARDS.md)** - Modular vertical work orders with strict ownership boundaries and `<= 400` line file caps.
+- **[`CONTRACTS.md`](CONTRACTS.md)** & **`contracts.lock`** - Frozen cross-layer wire types and C ABI hashes.
+- **[`docs/brand/BRAND.md`](docs/brand/BRAND.md)** - Logo, color, type and words.
 
 Run the full local gate (contracts hash check, vertical boundary check, `blood check`, `blood lint`, `blood test`, and ASan C tests) before opening a PR:
 
@@ -193,17 +159,15 @@ python3 tools/gate
 python3 tools/gate core/text
 ```
 
----
-
 ## Acknowledgments & Licenses
 
 `vox` is distributed under the **[MIT License](LICENSE)**. No AGPL or GPL source is copied, translated, or linked. Full provenance, upstream versions, and SHA-256 digests live in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 Built on the shoulders of great open-source work:
-- **[Handy](https://github.com/cjpais/Handy)** (MIT) — inspiration for isolated inference workers, recording-while-loading, compact HUD, and timed model unload.
-- **[OpenWhispr](https://github.com/OpenWhispr/openwhispr)** (MIT) — inspiration for dictionary, history, permission recovery, and model registry ergonomics.
-- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** (MIT) — Vulkan-accelerated Whisper inference.
-- **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (Apache-2.0) — static ONNX Runtime speech recognition and int8 model conversions.
-- **[miniaudio](https://github.com/mackron/miniaudio)** (MIT-0) — zero-dependency cross-platform audio capture.
+- **[Handy](https://github.com/cjpais/Handy)** (MIT) - inspiration for isolated inference workers, recording-while-loading, compact HUD, and timed model unload.
+- **[OpenWhispr](https://github.com/OpenWhispr/openwhispr)** (MIT) - inspiration for dictionary, history, permission recovery, and model registry ergonomics.
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** (MIT) - Vulkan-accelerated Whisper inference.
+- **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (Apache-2.0) - static ONNX Runtime speech recognition and int8 model conversions.
+- **[miniaudio](https://github.com/mackron/miniaudio)** (MIT-0) - zero-dependency cross-platform audio capture.
 - **[NVIDIA Parakeet TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** (CC-BY-4.0), **[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)** (Apache-2.0), **[Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny)** (MIT), and **[Silero VAD](https://github.com/snakers4/silero-vad)** (MIT).
-- **[Blood](https://github.com/anomalyco/blood)** (`0.0.25`, MIT) — native language, `wgpu` UI framework, `bsqlite`, and WebAssembly toolchain.
+- **[Blood](https://github.com/anomalyco/blood)** (`0.0.25`, MIT) - native language, `wgpu` UI framework, `bsqlite`, and WebAssembly toolchain.
