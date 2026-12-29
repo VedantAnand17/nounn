@@ -5,8 +5,8 @@ pub const W: f32 = 760.0
 pub const H: f32 = 520.0
 pub const VERSION: str = "0.1.0"
 
-/// Lock, custom unload times, polish, dictionary edits and Whisper. V0.1 `vox` rejects them all.
-pub const V02: bool = false
+/// Lock, custom unload times, polish, dictionary edits, Whisper and Qwen. The same switch as in `app/linux`.
+pub const V02: bool = true
 
 pub struct UiState {
     pub snapshot: vox.contracts.Snapshot
@@ -56,13 +56,14 @@ pub fn select(mut s: UiState, tab: vox.contracts.Tab) {
 }
 
 /// General: shortcut. History: "older" while past the first page. Dictionary: from, to, rule id.
+/// Advanced: polish endpoint, polish model, new API key.
 fn load_drafts(mut s: UiState) {
     s.drafts = match s.tab {
         .Settings => [s.snapshot.settings.chord.clone()]
         .History => [""]
         .Dictionary => ["", "", "0"]
         .Models => []
-        .Permissions => []
+        .Permissions => [s.snapshot.settings.polish_endpoint.clone(), s.snapshot.settings.polish_model.clone(), ""]
     }
 }
 
@@ -74,7 +75,8 @@ pub fn take_snapshot(mut s: UiState, move next: vox.contracts.Snapshot) {
         .Dictionary => rule_saved(s, next)
         .History => false
         .Models => false
-        .Permissions => false
+        .Permissions => s.drafts.is_empty()
+            || (s.drafts[0] == s.snapshot.settings.polish_endpoint && s.drafts[1] == s.snapshot.settings.polish_model && s.drafts[2] == "")
     }
     s.snapshot = move next
     if untouched { load_drafts(mut s) }

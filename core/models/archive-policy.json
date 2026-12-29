@@ -74,6 +74,47 @@
         "LICENSE": 13344,
         "test_wavs/0.wav": 184608
       }
+    },
+    {
+      "id": "qwen3-asr-0.6b-int8",
+      "archive_root": "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+      "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+      "bytes": 878702423,
+      "max_entries": 27,
+      "max_expanded_bytes": 1000089677,
+      "installed_bytes": 987015347,
+      "required_files": {
+        "conv_frontend.onnx": 44148281,
+        "decoder.int8.onnx": 755914231,
+        "encoder.int8.onnx": 182491662,
+        "tokenizer/merges.txt": 1671853,
+        "tokenizer/tokenizer_config.json": 12487,
+        "tokenizer/vocab.json": 2776833
+      },
+      "skip_directories": [
+        "tokenizer",
+        "test_wavs"
+      ],
+      "skip_files": {
+        "README.md": 328,
+        "test_wavs/README.md": 76,
+        "test_wavs/ar1.wav": 168044,
+        "test_wavs/cantonese.wav": 526444,
+        "test_wavs/codeswitch.wav": 549550,
+        "test_wavs/de.wav": 215084,
+        "test_wavs/es1.wav": 164844,
+        "test_wavs/f1_noise.wav": 1677606,
+        "test_wavs/fast1.wav": 1003794,
+        "test_wavs/fr1.wav": 191916,
+        "test_wavs/ja1.wav": 448100,
+        "test_wavs/noise1-en.wav": 2831516,
+        "test_wavs/noise2.wav": 741186,
+        "test_wavs/qiqiu1.wav": 1631150,
+        "test_wavs/raokouling.wav": 1831074,
+        "test_wavs/rap1.wav": 935868,
+        "test_wavs/ru1.wav": 152364,
+        "test_wavs/transcript.txt": 5386
+      }
     }
   ]
 }

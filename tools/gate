@@ -289,6 +289,8 @@ def main(args):
             for name, path in [
                 ("vox", f"app/{HOST}"),
                 ("vox-asr", "native/asr"),
+                ("vox-whisper", "native/whisper"),
+                ("vox-qwen-asr", "native/qwen_asr"),
                 ("vox-ui", "ui/app"),
             ]:
                 build(Path(tmp) / name, name, packages[path]["entry"])

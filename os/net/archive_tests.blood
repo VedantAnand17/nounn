@@ -68,3 +68,50 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
         }
     }
 }
+
+test "one listed folder is created inside the staging directory and nothing escapes it" {
+    provide { VxArchive, LibArchive, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "folder")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let cases = ["folder", "folder-late", "folder-extra", "folder-climb", "folder-link", "folder-file-link"]
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["os/net/archive_fixtures.py", root.clone()]
+        for name in cases { cmd.args.push(name.clone()) }
+        let _ = std.sys.Process.run(cmd)?
+        let stage = temp.join("stage")?
+        std.sys.Fs.create_dir_mode("${root}/outside", 0o700)?
+        let job = vox.contracts.ArchiveJob {
+            root: "root", archive: "", dest: stage.clone(), required: [.{ name: "tokenizer/vocab", bytes: 3 }]
+            skip_directories: ["tokenizer"], skip_files: [], max_entries: 8, max_expanded_bytes: 30
+        }
+        for name in cases {
+            job.archive = temp.join(name)?
+            std.sys.Fs.create_dir_mode(stage, 0o700)?
+            vox.contracts.Archive.start(job)?
+            let result = archive_result()?
+            if name == "folder" || name == "folder-late" {
+                assert result is .Done
+                assert std.sys.Fs.list(stage)?.len() == 1 && std.sys.Fs.list("${stage}/tokenizer")?.len() == 1
+                assert std.sys.Fs.read_text("${stage}/tokenizer/vocab")? == "abc"
+                assert std.sys.Fs.stat("${stage}/tokenizer")?.mode & 0o777 == 0o700
+                assert std.sys.Fs.stat("${stage}/tokenizer/vocab")?.mode & 0o777 == 0o600
+            } else { assert result is .Failed { .. } }
+            std.sys.Fs.remove_tree(stage)?
+        }
+        job.archive = temp.join("folder")?
+        for scenario in ["unlisted", "deep", "climb", "absolute", "planted"] {
+            std.sys.Fs.create_dir_mode(stage, 0o700)?
+            let bad = job.clone()
+            if scenario == "unlisted" { bad.skip_directories = [] }
+            if scenario == "deep" { bad.required[0].name = "tokenizer/a/vocab" }
+            if scenario == "climb" { bad.required[0].name = "../outside/vocab" }
+            if scenario == "absolute" { bad.required[0].name = "/tokenizer/vocab" }
+            if scenario == "planted" { std.sys.Fs.symlink("${root}/outside", "${stage}/tokenizer")? }
+            vox.contracts.Archive.start(bad)?
+            assert archive_result()? is .Failed { .. }
+            std.sys.Fs.remove_tree(stage)?
+        }
+        assert std.sys.Fs.list("${root}/outside")?.is_empty()
+    }
+}

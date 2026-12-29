@@ -1,0 +1,105 @@
+/// Fetch models into lib/models/<catalog id>/ first.
+namespace vox.whisper
+
+fn words(text: str) -> str {
+    let result = ""
+    for c in std.text.lower(text).chars() {
+        if std.text.is_alphanumeric(c) { result.push_char(c) }
+        else if c == std.text.Char(32u32) { result.push(" ") }
+    }
+    result.trim()
+}
+
+fn whisper(session_id: u64, id: str) -> vox.contracts.Warm {
+    vox.contracts.Warm { session_id, backend: .Whisper, dir: "native/whisper/lib/models/$id", threads: 4 }
+}
+
+@tag("model")
+test "large turbo recognizes the recordings and reports short buffers" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let r = Recognizer.open(whisper(1, "whisper-large-v3-turbo-q5_0"))?
+        defer Recognizer.close(move r)
+        assert !r.device()?.contains("llvmpipe")
+        for name in ["hello_en", "clipped"] {
+            let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/${name}.wav")?)?
+            assert wav.sample_rate == 16_000
+            let actual = r.decode(wav.samples, "")?
+            let short: Vec<u8> = Vec.filled(2, 0)
+            assert VxWhisper.text(r.handle, mut short) == actual.len().to_i64()
+            assert words(actual) == "hello world"
+        }
+        let long: Vec<f32> = Vec.filled(480_001, 0.0)
+        assert VxWhisper.decode(r.handle, long, "") == -4
+        assert r.decode([], "")? == ""
+    }
+}
+
+@tag("model")
+test "speech without a pause is cut before the window is full and nothing is lost" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let r = Recognizer.open(whisper(1, "whisper-base-en-q5_1"))?
+        defer Recognizer.close(move r)
+        let d = Detector.open()?
+        defer Detector.close(move d)
+        let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/hello_en.wav")?)?
+        let u = Utterance.new("")
+        let decoded = false
+        // 35 s, more than one window holds.
+        for _ in 0..28 {
+            accept(mut u, d, r, wav.samples)?
+            assert u.speech.len() < FULL
+            decoded = decoded || u.text.len() > 0
+        }
+        assert decoded
+        finish(mut u, d, r)?
+        assert u.speech.len() == 0
+    }
+}
+
+@tag("model")
+test "framed worker reuses the model and emits exactly one Text per Finish" {
+    provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        let wire = std.bytes.Bytes.new()
+        let fixtures: Vec<str> = ["silence", "zero", "tone", "hello_en", "two_utterances"]
+        for i in 0..fixtures.len() {
+            let session_id = i + 1
+            vox.contracts.put_asr_command(mut wire, .Warm(whisper(session_id, "whisper-base-en-q5_1")))?
+            if fixtures[i] != "zero" {
+                let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/${fixtures[i]}.wav")?)?
+                assert wav.sample_rate == 16_000
+                let at: u64 = 0
+                while at < wav.samples.len() {
+                    let end = std.num.min(at + 997, wav.samples.len())
+                    vox.contracts.put_pcm(mut wire, session_id, wav.samples.view_of()[at..end])?
+                    at = end
+                }
+            }
+            vox.contracts.put_asr_command(mut wire, .Finish { session_id })?
+            vox.contracts.put_asr_command(mut wire, .Finish { session_id })?
+        }
+        std.sys.Stdio.Capture.feed(wire.view_of())
+        serve()?
+        let buf = std.sys.Stdio.Capture.stdout_bytes()
+        let expected: Vec<str> = ["", "", "", "hello world", "hello world hello world"]
+        let done: u64 = 0
+        let ready = false
+        let speech = false
+        while vox.contracts.take_frame(mut buf)? is .Some(frame) {
+            let e = vox.contracts.read_asr_event(frame)?
+            assert e.session() == Option.Some(done + 1)
+            match e {
+                .Ready { .. } => { assert !ready; ready = true }
+                .Speech { active, .. } => { assert ready; speech = speech || active }
+                .Text { text, .. } => {
+                    assert ready && speech == (done >= 3)
+                    assert words(text) == expected[done]
+                    ready = false
+                    speech = false
+                    done += 1
+                }
+                .Failed { .. } | .Exited => assert false
+            }
+        }
+        assert done == fixtures.len() && !ready && buf.len() == 0
+    }
+}

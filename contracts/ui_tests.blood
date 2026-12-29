@@ -1,6 +1,6 @@
 namespace vox.contracts
 
-const SETTINGS: str = r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null}"#
+const SETTINGS: str = r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null,"polish_endpoint":"https://h/v1","polish_model":"m"}"#
 
 fn ui_frame(out: std.bytes.Bytes) -> Frame fails { std.Malformed } {
     let buf = out.view_of().to_vec()
@@ -38,7 +38,7 @@ fn put_refused(m: UiMessage) -> bool {
     refused && out.is_empty()
 }
 
-const SNAPSHOT: str = r#"{"revision":9,"settings":<settings>,"devices":[{"id":"d","name":"Mic \"1\"","default":true}],"permissions":[{"kind":"Microphone","state":"Granted"}],"models":[<model>],"history":[{"id":-1,"at_ms":2,"raw":"a","final":"A 😀","app":"x","model":"m","ms":3}],"next":<next>,"rules":[{"id":1,"from_text":"vox","to_text":"Vox","enabled":true}]}"#
+const SNAPSHOT: str = r#"{"revision":9,"settings":<settings>,"devices":[{"id":"d","name":"Mic \"1\"","default":true}],"permissions":[{"kind":"Microphone","state":"Granted"}],"models":[<model>],"history":[{"id":-1,"at_ms":2,"raw":"a","final":"A 😀","app":"x","model":"m","ms":3}],"next":<next>,"rules":[{"id":1,"from_text":"vox","to_text":"Vox","enabled":true}],"polish_key":true}"#
 
 const MODEL: str = r#"{"id":"m","name":"M","backend":"Moonshine","license":"MIT","installed_bytes":5,"state":"<state>","progress":<progress>,"error":<error>}"#
 
@@ -77,7 +77,7 @@ test "every snapshot field and symbol has its frozen text" {
     let never = SETTINGS.replace("60000", "null").replace("\"active_model\":null", "\"active_model\":\"m\"")
     assert message_golden(34, snapshot_text(never, model, "null"))?
     let text = snapshot_text(SETTINGS, model, "null")
-    for backend in ["Parakeet", "Moonshine", "Whisper"] {
+    for backend in ["Parakeet", "Moonshine", "Whisper", "Qwen"] {
         assert message_golden(34, text.replace("Moonshine", backend))?
     }
     for kind in ["Microphone", "InputMonitoring", "Accessibility"] {
@@ -97,6 +97,7 @@ test "every reply has its frozen text" {
 
 test "every command action has its frozen text" {
     assert command_golden("SetSettings", "{\"settings\":$SETTINGS}")?
+    for key in ["", "sk-1"] { assert command_golden("SetPolishKey", "{\"key\":\"$key\"}")? }
     for action in ["Download", "CancelDownload", "DeleteModel", "Activate"] {
         assert command_golden(action, "{\"id\":\"moonshine-tiny-en\"}")?
     }
@@ -147,6 +148,8 @@ test "missing, extra, duplicate and mistyped fields are refused" {
     assert message_refused(34, good.replace("\"next\":null,", ""))
     assert message_refused(34, good.replace(",\"error\":null", ""))
     assert message_refused(34, good.replace("\"unload_ms\":60000,", ""))
+    assert message_refused(34, good.replace(",\"polish_model\":\"m\"", ""))
+    assert message_refused(34, good.replace(",\"polish_key\":true", ""))
     assert message_refused(34, good.replace("\"ms\":3", "\"ms\":3,\"ms\":3"))
 }
 

@@ -72,9 +72,3 @@ fn may_read_keys(dir: str) -> bool needs { std.sys.Fs } {
     }
     false
 }
-
-/// The API key store of V0.2. Polish stays off without it.
-layer NoSecrets: vox.contracts.Secrets {
-    fn get(_name: str) -> Option<str> fails { vox.contracts.HostError } { fail .Unsupported }
-    fn set(_name: str, _value: str) fails { vox.contracts.HostError } { fail .Unsupported }
-}

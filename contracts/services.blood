@@ -69,7 +69,8 @@ pub service Net {
     fn post_poll() -> Option<PostEnd> fails { HostError }
 }
 
-/// OS keychain. API keys never go in SQL, files or argv.
+/// OS keychain, or a file that only its owner can read where there is none.
+/// API keys never go in SQL, logs or argv. Setting an empty value forgets the old one.
 pub service Secrets {
     fn get(name: str) -> Option<str> fails { HostError }
     fn set(name: str, value: str) fails { HostError }

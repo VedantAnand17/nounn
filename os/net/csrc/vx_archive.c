@@ -134,26 +134,58 @@ static int parse_rules(Job *j, Rule *rules, char **root) {
     *root = strsep(&cursor, "\n");
     if (!safe_name(*root, false)) return -1;
     int count = 0, required = 0;
+    // A required file may have one folder, if the policy lists that folder as well.
     while (cursor && *cursor) {
         char *line = strsep(&cursor, "\n");
         if (count >= 128 || !*line || !strchr("rds", line[0]) || line[1] != ' ') return -1;
         char *end;
         errno = 0;
         unsigned long long n = strtoull(line + 2, &end, 10);
-        if (errno || *end != ' ' || !safe_name(end + 1, line[0] == 's')) return -1;
+        if (errno || *end != ' ' || !safe_name(end + 1, line[0] != 'd')) return -1;
         if ((line[0] == 'd') != (n == 0) || n > j->limit) return -1;
         for (int i = 0; i < count; ++i)
             if (!strcmp(rules[i].name, end + 1)) return -1;
         rules[count++] = (Rule){end + 1, n, line[0], false};
         required += line[0] == 'r';
     }
+    for (int i = 0; i < count; ++i) {
+        const char *slash = strchr(rules[i].name, '/');
+        if (rules[i].type != 'r' || !slash) continue;
+        size_t n = slash - rules[i].name;
+        bool listed = false;
+        for (int k = 0; k < count; ++k)
+            listed |= rules[k].type == 'd' && strlen(rules[k].name) == n && !memcmp(rules[k].name, rules[i].name, n);
+        if (!listed || strchr(slash + 1, '/')) return -1;
+    }
     return required ? count : -1;
+}
+
+// Walks from the private staging descriptor, never through a link. Returns a new file or -1.
+static int create_file(int dir, const char *name) {
+    const int flags = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW;
+    const char *slash = strchr(name, '/');
+    if (!slash) return openat(dir, name, flags, 0600);
+    char folder[256];
+    size_t n = slash - name;
+    if (n >= sizeof(folder)) return -1;
+    memcpy(folder, name, n);
+    folder[n] = 0;
+    if (mkdirat(dir, folder, 0700) && errno != EEXIST) return -1;
+    int parent = openat(dir, folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (parent < 0) return -1;
+    int fd = openat(parent, slash + 1, flags, 0600);
+    if (fd >= 0 && fsync(parent)) {
+        close(fd);
+        fd = -1;
+    }
+    close(parent);
+    return fd;
 }
 
 static bool consume(Job *j, struct archive *a, Rule *rule, int dir, uint64_t *total) {
     int fd = -1;
     if (rule->type == 'r') {
-        fd = openat(dir, rule->name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        fd = create_file(dir, rule->name);
         if (fd < 0) return false;
     }
     unsigned char buf[65536];

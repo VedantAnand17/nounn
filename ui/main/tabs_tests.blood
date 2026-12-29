@@ -43,12 +43,17 @@ test "nothing overlaps on any tab at normal and at 1.5 times text size" {
         assert apart(g, ids)
 
         show(mut g, Peer { s: sample(.Dictionary) })
-        assert apart(g, [page("dictionary").child("later"), page("dictionary").child("rules")])
+        assert apart(g, [page("dictionary").child("editor"), page("dictionary").child("rules")])
 
-        show(mut g, Peer { s: sample(.Permissions) })
+        let advanced = sample(.Permissions)
+        advanced.snapshot.polish_key = true
+        show(mut g, Peer { s: advanced })
         let at = page("permissions")
-        let ids: Vec<ui.Id> = [at.child("about")]
-        ids.append_copy(sides(at.child("polish").child("later")))
+        let polish = at.child("polish")
+        let ids: Vec<ui.Id> = [at.child("about"), polish.child("switch"), polish.child("tls")]
+        for f in ["endpoint", "model"] { ids.append_copy([polish.child("provider").child(f).child("name"), polish.child("provider").child(f).child("field")]) }
+        ids.append_copy([polish.child("provider").child("save"), polish.child("secret").child("key").child("field"), polish.child("secret").child("save")])
+        ids.append_copy(sides(polish.child("stored")))
         for i in 0..2u64 { ids.append_copy(sides(at.child("permissions").index(i).child("permission"))) }
         assert apart(g, ids)
     }
@@ -154,13 +159,16 @@ test "history text is clipped between characters and dated in UTC" {
     assert about(row(1, 1_798_553_100_000, "x")) == "2026-12-29 14:05 UTC, Firefox, 3.2 s"
 }
 
-test "the dictionary is read-only in 0.1" {
-    let g = stage(1.0)
-    show(mut g, Peer { s: sample(.Dictionary) })
-    let at = page("dictionary")
-    assert g.w.rect_of(at.child("later")) is .Some(_) && g.w.rect_of(at.child("editor")) is .None
-    let rule = at.child("rules").index(7).child("rule")
-    assert g.w.rect_of(rule) is .Some(_) && g.w.rect_of(rule.child("controls").child("delete")) is .None
+test "the dictionary can be edited in 0.2 and only read in 0.1" {
+    for v02 in [false, true] {
+        let w = ui.Scene.open<TabMsg>(512, W, H)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(sample(.Dictionary), mut sh, ui.OutlineText {}, |s, mut v| { v.col("g", ui.Box {}) { mut v => draw_rules(s, v02, mut v) } })
+        let at = ui.key("g")
+        assert (w.rect_of(at.child("later")) is .Some(_)) != v02 && (w.rect_of(at.child("editor")) is .Some(_)) == v02
+        let rule = at.child("rules").index(7).child("rule")
+        assert w.rect_of(rule) is .Some(_) && (w.rect_of(rule.child("controls").child("delete")) is .Some(_)) == v02
+    }
 }
 
 test "the 0.2 dictionary edits a rule and clears once the snapshot has it" {
@@ -205,9 +213,47 @@ test "the 0.2 dictionary adds, switches and deletes" {
 }
 
 test "each permission opens its own settings" {
-    let g = stage(1.0)
+    let g = stage(1.0, 1_200.0)
     let p = Peer { s: sample(.Permissions) }
     show(mut g, p)
     tap(mut g, mut p, page("permissions").child("permissions").index(1).child("permission").child("controls").child("open"))
     assert p.sent == [vox.contracts.CommandAction.OpenPermission { kind: .InputMonitoring }]
+}
+
+test "polish saves its endpoint and model, and sends a key only once" {
+    let g = stage(1.0, 1_400.0)
+    let p = Peer { s: sample(.Permissions) }
+    show(mut g, p)
+    let polish = page("permissions").child("polish")
+    let (save, save_key) = (polish.child("provider").child("save"), polish.child("secret").child("save"))
+    for id in [save, save_key] { tap(mut g, mut p, id); assert p.sent.is_empty() }
+    let texts = [" https://api.example.com/v1/chat/completions ", "small-1", " sk-1 "]
+    for i in 0..3u64 { assert on(mut p.s, .Permissions { msg: .Edit { field: i, text: texts[i].clone() } }) is .None }
+    show(mut g, p)
+    let want = edited(p.s, |mut n| { n.polish_endpoint = "https://api.example.com/v1/chat/completions"; n.polish_model = "small-1" })
+    tap(mut g, mut p, save)
+    assert p.sent == [want] && p.s.drafts[2] == " sk-1 "
+    assert g.w.rect_of(polish.child("stored").child("controls").child("remove")) is .None
+    tap(mut g, mut p, save_key)
+    assert p.sent == [vox.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.drafts[2] == ""
+
+    let next = p.s.snapshot.clone()
+    next.revision += 1
+    next.polish_key = true
+    take_snapshot(mut p.s, move next)
+    show(mut g, p)
+    tap(mut g, mut p, polish.child("stored").child("controls").child("remove"))
+    assert p.sent == [vox.contracts.CommandAction.SetPolishKey { key: "" }]
+}
+
+test "a half-typed key survives a snapshot, and saved polish settings replace untouched fields" {
+    let s = sample(.Permissions)
+    let next = s.snapshot.clone()
+    next.settings.polish_model = "small-1"
+    take_snapshot(mut s, next.clone())
+    assert s.drafts == ["", "small-1", ""]
+    assert on(mut s, .Permissions { msg: .Edit { field: 2, text: "sk" } }) is .None
+    next.settings.polish_model = "small-2"
+    take_snapshot(mut s, move next)
+    assert s.drafts == ["", "small-1", "sk"]
 }

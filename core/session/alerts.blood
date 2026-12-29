@@ -1,0 +1,16 @@
+/// What a desktop notification says when a session fails.
+namespace vox.session
+
+fn alert(body: str) needs { vox.contracts.Notify } {
+    // Nothing is left to report a failed notification with. The pill and tray still show the error.
+    vox.contracts.Notify.send("Vox", body) ?? ()
+}
+
+fn message(stage: vox.contracts.Stage) -> str {
+    match stage {
+        .Mic => "Could not capture audio. Check the microphone and its permissions."
+        .Asr => "Could not transcribe. Check the selected model."
+        .Polish => "Could not polish the transcript."
+        .Inject => "Could not deliver the text. The clipboard may not have it, but History does."
+    }
+}

@@ -3,14 +3,19 @@ namespace vox.ui.main
 
 pub fn draw_permissions(s: UiState, mut v: ui.View<TabMsg>) { draw_advanced(s, V02, mut v) }
 
-pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> { on_tab(mut s, move msg) }
+/// A key leaves the window's memory as soon as it is sent.
+pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandAction> {
+    if msg is .Submit { action: .SetPolishKey { .. } } && s.drafts.len() == 3 { s.drafts[2] = "" }
+    on_tab(mut s, move msg)
+}
 
 fn draw_advanced(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     card(mut v, "polish", "Polish", "Cleans up a transcript with your own AI provider. The text leaves this computer.") { mut v =>
         if v02 {
             let on = s.snapshot.settings.polish
             ui.kit.switch(mut v, "switch", "Polish transcripts", on, changed(s, |mut n| { n.polish = !on }), DARK)
-            ui.kit.callout(mut v, "tls", .Warn, "", "The encryption library vox uses for this has not been audited.", DARK)
+            draw_provider(s, mut v)
+            ui.kit.callout(mut v, "tls", .Info, "", "vox sends the text through your system's curl, which encrypts it. Blood's own TLS is not audited, so vox does not use it.", DARK)
         } else {
             line(mut v, "later", "Polish transcripts", "The encryption it needs has not been audited yet.") { mut v => ui.kit.badge(mut v, "soon", "Coming in 0.2", .Neutral, DARK) }
         }
@@ -27,9 +32,44 @@ fn draw_advanced(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     }
 }
 
-const CREDITS: [str; 3] = [
+/// Where polish sends transcripts, and the key it signs in with.
+fn draw_provider(s: UiState, mut v: ui.View<TabMsg>) {
+    if s.drafts.len() != 3 { return }
+    let now = s.snapshot.settings
+    let endpoint = s.drafts[0].trim().clone()
+    let model = s.drafts[1].trim().clone()
+    v.row("provider", ui.Box { gap: 8.0, align: .End }) { mut v =>
+        captioned(mut v, "endpoint", "Endpoint", "Full https:// address", s, 0)
+        captioned(mut v, "model", "Model", "Name at your provider", s, 1)
+        let same = endpoint == now.polish_endpoint && model == now.polish_model
+        ui.kit.button(mut v, "save", "Save", .{ kind: .Primary, disabled: same }, DARK,
+            changed(s, |mut n| { n.polish_endpoint = endpoint.clone(); n.polish_model = model.clone() }))
+    }
+    v.row("secret", ui.Box { gap: 8.0, align: .End }) { mut v =>
+        captioned(mut v, "key", if s.snapshot.polish_key { "Replace the API key" } else { "API key" }, "Paste it here", s, 2)
+        let key = s.drafts[2].trim().clone()
+        ui.kit.button(mut v, "save", "Save key", .{ kind: .Primary, disabled: key == "" }, DARK, .Submit { action: .SetPolishKey { key } })
+    }
+    line(mut v, "stored", if s.snapshot.polish_key { "API key saved" } else { "No API key yet" },
+        "Kept in your keyring, or without one in a file that only you can read.") { mut v =>
+        if s.snapshot.polish_key { button(mut v, "remove", "Remove key", .Danger, .SetPolishKey { key: "" }) }
+    }
+}
+
+/// A field for `s.drafts[field]` with its name above it. An empty one shows `hint`.
+fn captioned(mut v: ui.View<TabMsg>, key: str, name: str, hint: str, s: UiState, field: u64) {
+    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.text("name", name, muted)
+        v.field("field", hint, s.drafts[field], field_spec(mut v), |move text| .Edit { field, text: move text })
+    }
+}
+
+const CREDITS: [str; 5] = [
     "Parakeet TDT 0.6B v2 and v3 by NVIDIA, CC BY 4.0, converted to int8 ONNX by the sherpa-onnx project."
     "Moonshine Tiny English by Useful Sensors, MIT."
+    "Whisper by OpenAI, MIT, run by whisper.cpp from the ggml authors, MIT."
+    "Qwen3-ASR 0.6B by the Qwen team at Alibaba Cloud, Apache 2.0, converted to int8 ONNX by the sherpa-onnx project."
     "Silero VAD by Silero Team, MIT."
 ]
 

@@ -1,0 +1,95 @@
+/// Qwen3-ASR behind the pipes, detector and utterance rules of `vox.asr`.
+namespace vox.qwen_asr
+
+extern service Qwen {
+    fn open(dir: [u8], threads: i32, mut out: u64) -> i32 = "vx_qwen_open"
+    fn decode(handle: u64, pcm: [f32], mut out: [u8]) -> i32 = "vx_qwen_decode"
+    fn close(handle: u64) = "vx_qwen_close"
+}
+
+linear struct Model { handle: u64 }
+
+fn Model.open(w: vox.contracts.Warm) -> Model needs { Qwen } fails { vox.asr.NativeError } {
+    if w.backend != .Qwen { fail vox.asr.NativeError { code: -2 } }
+    let handle: u64 = 0
+    let code = Qwen.open(w.dir, w.threads.to_i32(), mut handle)
+    if code != 0 { fail vox.asr.NativeError { code } }
+    Model { handle }
+}
+
+fn Model.close(move m: Model) needs { Qwen } {
+    let Model { handle } = move m
+    Qwen.close(handle)
+}
+
+fn run(w: vox.contracts.Warm, mut buf: Vec<u8>) -> Option<vox.contracts.Warm>
+    needs { std.sys.Stdio, Qwen, vox.asr.VxAsr } fails { std.sys.IoError, std.Malformed, vox.asr.NativeError } {
+    let model = Model.open(w)?
+    defer Model.close(move model)
+    let detector = vox.asr.Detector.open()?
+    defer vox.asr.Detector.close(move detector)
+    let current = w.session_id
+    let u = vox.asr.Utterance.new()
+    vox.asr.send(.Ready { session_id: current })?
+    while vox.asr.receive(mut buf)? is .Some(cmd) {
+        try {
+            match cmd {
+                .Warm(next) => {
+                    if next.dir != w.dir || next.threads != w.threads || next.backend != w.backend {
+                        return .Some(next.clone())
+                    }
+                    vox.asr.VxAsr.vad_reset(detector.handle)
+                    u = vox.asr.Utterance.new()
+                    current = next.session_id
+                    vox.asr.send(.Ready { session_id: current })?
+                }
+                .Pcm { session_id, samples } => {
+                    if current != session_id { continue }
+                    let was = u.speaking
+                    accept(mut u, model, detector, samples)?
+                    if was != u.speaking { vox.asr.send(.Speech { session_id, active: u.speaking })? }
+                }
+                .Finish { session_id } => {
+                    if current != session_id { continue }
+                    finish(mut u, model, detector)?
+                    vox.asr.send(.Text { session_id, text: u.text.clone() })?
+                    current = 0
+                    u = vox.asr.Utterance.new()
+                }
+            }
+        } catch {
+            vox.asr.NativeError { code } => {
+                vox.asr.send(.Failed { session_id: current, code })?
+                current = 0
+            }
+            _ => ?
+        }
+    }
+    .None
+}
+
+fn serve() needs { std.sys.Stdio, Qwen, vox.asr.VxAsr } fails { std.sys.IoError, std.Malformed } {
+    let buf: Vec<u8> = []
+    while vox.asr.receive(mut buf)? is .Some(cmd) {
+        let .Warm(first) = cmd else { continue }
+        let w = first.clone()
+        loop {
+            try {
+                let .Some(next) = run(w, mut buf)? else { return }
+                w = move next
+            } catch {
+                vox.asr.NativeError { code } => { vox.asr.send(.Failed { session_id: w.session_id, code })?; break }
+                _ => ?
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Qwen, vox.asr.VxAsr } {
+        if !vox.asr.abi_matches() { return 1 }
+        try { serve()?; 0 } catch {
+            std.Malformed { .. } | std.sys.IoError { .. } => 1
+        }
+    }
+}

@@ -28,13 +28,13 @@ mkdir -p "$root/usr/share/doc/vox"
 mkdir "$work/debian" "$root/DEBIAN"
 printf 'Source: vox\n\nPackage: vox\nArchitecture: amd64\n' > "$work/debian/control"
 libs=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -lroot/usr/lib/vox \
-    root/usr/bin/vox root/usr/bin/vox-asr root/usr/bin/vox-ui \
-    root/usr/lib/vox/libwgpu_native.so | sed -n 's/^shlibs:Depends=//p')
+    root/usr/bin/* root/usr/lib/vox/libwgpu_native.so | sed -n 's/^shlibs:Depends=//p')
 [ -n "$libs" ] || { echo "build-deb: dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 
 size=$(du -sk --apparent-size "$root/usr" | cut -f1)
 (cd "$root" && find usr -type f -exec md5sum {} +) > "$root/DEBIAN/md5sums"
 # miniaudio loads PulseAudio or ALSA at run time and wgpu loads Vulkan, so shlibdeps misses them.
+# libsecret-tools has secret-tool, which keeps the polish key in the keyring.
 cat > "$root/DEBIAN/control" <<EOF
 Package: vox
 Version: $version
@@ -42,7 +42,7 @@ Architecture: amd64
 Maintainer: Vox packagers <packaging@vox.invalid>
 Installed-Size: $size
 Depends: $libs, curl, wl-clipboard, libpulse0 | libasound2t64, libvulkan1
-Recommends: mesa-vulkan-drivers | vulkan-icd, wtype, xclip | xsel, xdg-desktop-portal, ydotool
+Recommends: mesa-vulkan-drivers | vulkan-icd, libsecret-tools, wtype, xclip | xsel, xdg-desktop-portal, ydotool
 Section: utils
 Priority: optional
 Description: local push-to-talk dictation

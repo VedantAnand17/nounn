@@ -25,13 +25,14 @@ pub fn main() -> u8 {
             provide {
                 vox.mic.VxMic, vox.mic.MiniaudioMic, vox.net.VxArchive, vox.net.CurlNet, vox.net.LibArchive
                 vox.linux.tray.VxTray, vox.linux.tray.DbusTray(desk.bus), vox.linux.tray.DbusNotify(desk.bus)
-                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper, NoSecrets
+                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper
+                SecretStore("secret-tool", "${places.data}/$SECRETS_FILE")
             } {
                 if !vox.mic.abi_matches() { return complain("vox: voice_bridge ABI mismatch", 1) }
                 let .Some(shelf) = open_shelf(places) else { return 1 }
                 defer std.sync.Shared.release_mutex(move shelf)
                 if !hears_speech() { say("The speech detector is missing or damaged. Install vox again.") }
-                provide { AppStore(shelf), vox.asr_client.WorkerAsr(std.sys.command(places.program("vox-asr"))) } {
+                provide { AppStore(shelf), vox.asr_client.WorkerAsr(places.workers()) } {
                     let .Some(app) = App.new(desk, places.program("vox-ui")) else { return complain(DATABASE, 1) }
                     defer App.close(move app)
                     match desk.display {
@@ -108,7 +109,7 @@ fn open_doors(places: Places) -> Option<Doors> needs { Machine } fails { std.sys
 }
 
 /// The catalog, what is installed of it, and the settings. `.None` once it has said what is wrong.
-fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, std.sys.Env } {
+fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, vox.contracts.Secrets } {
     let .Some(dir) = places.catalog() else {
         std.sys.Stdio.eprintln("vox: models.json is not installed")
         return .None
@@ -126,6 +127,9 @@ fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>
         std.sys.Stdio.eprintln(DATABASE)
         return .None
     }
+    library.write_prompt()
+    // Reading the keyring may ask the user to unlock it, so only do it for someone who uses polish.
+    if library.settings.polish_endpoint != "" { library.keyed = has_key() }
     .Some(std.sync.Shared.new_mutex(move library))
 }
 

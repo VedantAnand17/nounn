@@ -14,7 +14,9 @@ VERSION = "0.1.0"
 EXPECTED = {
     "usr/bin/vox",
     "usr/bin/vox-asr",
+    "usr/bin/vox-qwen-asr",
     "usr/bin/vox-ui",
+    "usr/bin/vox-whisper",
     "usr/lib/systemd/user/vox.service",
     "usr/lib/vox/libwgpu_native.so",
     "usr/share/applications/vox.desktop",
@@ -28,6 +30,7 @@ EXPECTED = {
     "usr/share/licenses/vox/docs/licenses/bzip2.txt",
     "usr/share/licenses/vox/docs/licenses/kissfft.txt",
     "usr/share/licenses/vox/docs/licenses/libarchive.txt",
+    "usr/share/licenses/vox/docs/licenses/spirv-headers.txt",
     "usr/share/licenses/vox/docs/licenses/utf8proc.md",
     "usr/share/licenses/vox/onnxruntime/ThirdPartyNotices.txt",
     "usr/share/vox/70-vox-evdev.rules",
@@ -171,7 +174,10 @@ class Packaging(unittest.TestCase):
         for name in ("libc6", "curl", "wl-clipboard", "libvulkan1"):
             self.assertRegex(depends, rf"\b{name}\b")
         recommends = run("dpkg-deb", "-f", deb, "Recommends")
-        self.assertRegex(recommends, r"\bwtype\b.*\bxclip \| xsel\b.*\bydotool\b")
+        self.assertRegex(
+            recommends,
+            r"\blibsecret-tools\b.*\bwtype\b.*\bxclip \| xsel\b.*\bydotool\b",
+        )
 
     @unittest.skipUnless(
         shutil.which("desktop-file-validate"), "needs desktop-file-utils"

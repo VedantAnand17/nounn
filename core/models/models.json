@@ -118,6 +118,29 @@
         "format": "bin",
         "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
       }
+    },
+    {
+      "id": "qwen3-asr-0.6b-int8",
+      "name": "Qwen3-ASR 0.6B",
+      "backend": "qwen3_asr",
+      "license": "Apache-2.0",
+      "languages": "Multilingual",
+      "installed_bytes": 987015347,
+      "archive_root": "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+      "files": [
+        "conv_frontend.onnx",
+        "decoder.int8.onnx",
+        "encoder.int8.onnx",
+        "tokenizer/merges.txt",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer/vocab.json"
+      ],
+      "download": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
+        "bytes": 878702423,
+        "format": "tar.bz2",
+        "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"
+      }
     }
   ]
 }

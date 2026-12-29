@@ -1,0 +1,17 @@
+/// Words the user expects, such as names from the dictionary. Whisper spells what it hears like them.
+namespace vox.whisper
+
+const PROMPT_VAR: str = "VOX_WHISPER_PROMPT"
+const PROMPT_FILE: str = "whisper-prompt.txt"
+const PROMPT_BYTES: u64 = 65_536
+
+/// Read again for every session, because `vox` keeps the worker while the dictionary changes.
+/// The file sits beside `models`, never in a model's folder: `vox.models` deletes a folder
+/// that holds anything it did not install. A hint that cannot be read is no reason to fail.
+fn read_prompt(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty(PROMPT_VAR) is .Some(text) { return text }
+    let models = std.path.parent(dir) ?? return ""
+    let data = std.path.parent(models) ?? return ""
+    let bytes = std.sys.Fs.read_regular_bounded("$data/$PROMPT_FILE", PROMPT_BYTES) ?? return ""
+    std.text.from_utf8_slice(bytes.view_of()) ?? ""
+}

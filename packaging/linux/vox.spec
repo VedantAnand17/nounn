@@ -23,6 +23,8 @@ Requires:       (pulseaudio-libs%{?_isa} or alsa-lib%{?_isa})
 Requires:       vulkan-loader%{?_isa}
 Requires:       hicolor-icon-theme
 Recommends:     mesa-vulkan-drivers
+# secret-tool, which keeps the polish key in the keyring.
+Recommends:     libsecret
 Recommends:     wtype
 # History copies through one of these on X11.
 Recommends:     (xclip or xsel)
@@ -40,6 +42,8 @@ python3 %{vox_packaging}/stage.py %{vox_bins} %{buildroot}
 %license %{_datadir}/licenses/vox
 %{_bindir}/vox
 %{_bindir}/vox-asr
+%{_bindir}/vox-whisper
+%{_bindir}/vox-qwen-asr
 %{_bindir}/vox-ui
 %{_prefix}/lib/vox
 %{_prefix}/lib/systemd/user/vox.service

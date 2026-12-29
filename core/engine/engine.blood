@@ -15,6 +15,8 @@ pub enum Event {
     Injected { session_id: u64, delivery: vox.contracts.Delivery }
     Failed { session_id: u64, stage: vox.contracts.Stage }
     WorkerExited
+    /// The loaded model is no longer the chosen one.
+    Unload
     Tick
 }
 
@@ -101,6 +103,7 @@ pub fn Engine.step(mut e: Engine, move ev: Event, now_ms: u64) -> Vec<Action> {
             e.worker = .Absent
             e.failed(.Asr, now_ms)
         }
+        .Unload => if e.phase is .Idle { e.kill_worker() } else { [] }
         .Tick => {
             let due = now_ms >= e.idle_since_ms && now_ms - e.idle_since_ms >= e.unload_after_ms
             if !due || !(e.phase is .Idle) { return [] }

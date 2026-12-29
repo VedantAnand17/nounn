@@ -2,6 +2,8 @@
 namespace vox.app.linux
 
 const COPY_MS: u64 = 3_000
+/// The longest key that the network layer sends.
+const KEY_BYTES: u64 = 2_000
 const UNREADABLE: str = "Could not read the database."
 const TOO_LARGE: str = "That entry is too large to show."
 
@@ -34,6 +36,7 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
             let id = c.command_id
             let error = match c.action {
                 .SetSettings { settings } => app.set_settings(shelf, settings, now)
+                .SetPolishKey { key } => app.set_key(shelf, key)
                 .Activate { id: model } => {
                     let next = shelf.with_mutex { mut l => l.settings.clone() }
                     next.active_model = .Some(model.clone())
@@ -56,7 +59,7 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
                     refused
                 }
                 .DeleteHistory { id: row } => app.changed(records(shelf).delete_history(row) ?? false, now)
-                .DeleteRule { id: rule } => if V02 { app.changed(records(shelf).delete_rule(rule) ?? false, now) } else { later() }
+                .DeleteRule { id: rule } => if V02 { app.changed_rules(shelf, records(shelf).delete_rule(rule) ?? false, now) } else { later() }
                 .SaveRule { rule } => if V02 { app.save_rule(shelf, rule, now) } else { later() }
                 .OpenPermission { kind } => app.ask_again(shelf, kind)
             }
@@ -81,21 +84,56 @@ fn App.save_rule(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, 
     if rule.from_text.trim().is_empty() { return refusal(.Invalid, "Say which word to replace.") }
     let row = vox.store.Rule { id: rule.id, from_text: rule.from_text.clone(), to_text: rule.to_text.clone(), enabled: rule.enabled }
     records(shelf).save_rule(row) ?? { return refusal(.Failed, "Could not save the replacement.") }
-    app.changed(true, now)
+    app.changed_rules(shelf, true, now)
+}
+
+fn App.changed_rules(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, ok: bool, now: u64) -> Option<vox.contracts.ReplyError>
+    needs { Machine, Services } {
+    if ok { shelf.with_mutex { mut l => l.write_prompt() } }
+    app.changed(ok, now)
+}
+
+fn has_key() -> bool needs { vox.contracts.Secrets } {
+    (vox.contracts.Secrets.get(vox.session.POLISH_KEY) ?? Option.None) is .Some(_)
+}
+
+/// The key goes to the keyring only. The window learns that there is one, never which.
+fn App.set_key(app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, text: str) -> Option<vox.contracts.ReplyError>
+    needs { vox.contracts.Secrets } {
+    if !V02 { return later() }
+    // The keyring may take a moment that a recording does not have.
+    if !(app.session.phase() is .Idle) { return refusal(.Busy, "Finish dictating first.") }
+    let key = text.trim().clone()
+    if key != "" && (key.len() > KEY_BYTES || !vox.polish.printable(key)) { return refusal(.Invalid, "That is not an API key.") }
+    vox.contracts.Secrets.set(vox.session.POLISH_KEY, key) ?? { return refusal(.Failed, "Could not store the API key.") }
+    shelf.with_mutex { mut l => l.keyed = key != "" }
+    .None
 }
 
 /// What V0.1 lacks is refused even if someone asks for it directly.
-fn refuse_settings(next: vox.contracts.Settings, old: vox.contracts.Settings, devices: Vec<vox.contracts.Device>, v02: bool)
+priv fn refuse_settings(next: vox.contracts.Settings, old: vox.contracts.Settings, devices: Vec<vox.contracts.Device>, keyed: bool, v02: bool)
     -> Option<vox.contracts.ReplyError> {
     if !v02 && (next.mode is .Lock || next.polish || next.unload_ms != .Some(UNLOAD_MS)) { return later() }
+    if next.polish_endpoint != "" && !vox.polish.valid_endpoint(next.polish_endpoint) {
+        return refusal(.Invalid, "The endpoint has to be a full https:// address.")
+    }
+    if next.polish && (next.polish_endpoint == "" || next.polish_model.trim().is_empty()) {
+        return refusal(.Invalid, "Polish needs an endpoint and a model first.")
+    }
+    if next.polish && !old.polish && !keyed { return refusal(.Invalid, "Polish needs an API key first.") }
     let known = next.device_id == "" || next.device_id == old.device_id || devices.any({ d => d.id == next.device_id })
     if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
 }
 
 fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: vox.contracts.Settings, now: u64) -> Option<vox.contracts.ReplyError>
     needs { Machine, Services } {
-    let (old, devices) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone()) }
-    let refused = refuse_settings(next, old, devices, V02)
+    let (old, devices, keyed) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone(), l.keyed) }
+    if !keyed && next.polish_endpoint != "" && next.polish_endpoint != old.polish_endpoint {
+        // One may be left from before, see `open_shelf`.
+        keyed = has_key()
+        shelf.with_mutex { mut l => l.keyed = keyed }
+    }
+    let refused = refuse_settings(next, old, devices, keyed, V02)
     if refused is .Some(_) { return refused }
     if app.work is .Some(w) && w.download is .None && next.active_model == .Some(w.id.clone()) {
         return refusal(.Busy, "That model is being deleted.")

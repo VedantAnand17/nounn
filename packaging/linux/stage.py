@@ -3,7 +3,7 @@
 
 Usage: stage.py BIN_DIR OUT_ROOT
 
-BIN_DIR holds the release builds of vox, vox-asr and vox-ui.
+BIN_DIR holds a release build of every program in PROGRAMS.
 Needs strip, patchelf and the inputs from `tools/fetch-native --ci-assets`.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PROGRAMS = ("vox", "vox-asr", "vox-ui")
+PROGRAMS = ("vox", "vox-asr", "vox-whisper", "vox-qwen-asr", "vox-ui")
 BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
 WGPU_ZIP = "wgpu-linux-x86_64-release.zip"
 

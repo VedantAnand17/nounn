@@ -9,7 +9,7 @@ fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     let shown: u64 = 0
     for i in 0..s.snapshot.models.len() {
         let m = s.snapshot.models[i]
-        if m.backend is .Whisper && !v02 { continue }
+        if m.backend is .Whisper | .Qwen && !v02 { continue }
         shown += 1
         let active = if s.snapshot.settings.active_model is .Some(id) { id == m.id } else { false }
         v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, mut v) }

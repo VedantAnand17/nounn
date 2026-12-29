@@ -65,6 +65,13 @@ fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
     if p.programs != "" && (std.sys.Fs.exists(sibling) ?? false) { sibling } else { name.clone() }
 }
 
+fn Places.workers(p: Places) -> vox.asr_client.Workers needs { std.sys.Fs } {
+    vox.asr_client.Workers {
+        asr: std.sys.command(p.program("vox-asr")), whisper: std.sys.command(p.program("vox-whisper"))
+        qwen: std.sys.command(p.program("vox-qwen-asr"))
+    }
+}
+
 /// The first folder with the whole catalog. The working folder comes after the installed ones,
 /// because its hashes decide what is trusted. An AppImage is found relative to the program.
 fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {

@@ -1,0 +1,80 @@
+namespace vox.whisper
+
+fn failures(warm: vox.contracts.Warm) -> Vec<i32> needs { VxWhisper, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+    fails { std.Malformed, std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    for session_id in 1u64..=2 {
+        let w = warm.clone()
+        w.session_id = session_id
+        vox.contracts.put_asr_command(mut input, .Warm(w))?
+    }
+    std.sys.Stdio.Capture.feed(input.view_of())
+    serve()?
+    let buf = std.sys.Stdio.Capture.stdout_bytes()
+    let codes: Vec<i32> = []
+    while vox.contracts.take_frame(mut buf)? is .Some(frame) {
+        let .Failed { session_id, code } = vox.contracts.read_asr_event(frame)? else { fail std.Malformed { at: 0 } }
+        assert session_id == codes.len() + 1
+        codes.push(code)
+    }
+    assert buf.len() == 0
+    codes
+}
+
+test "failed Warm reports its session and permits another load without stdout logs" {
+    provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        let missing = vox.contracts.Warm { session_id: 1, backend: .Whisper, dir: "/missing/model", threads: 4 }
+        assert failures(missing)? == [-2, -2]
+    }
+}
+
+test "a backend of the other worker is refused" {
+    provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        let other = vox.contracts.Warm { session_id: 1, backend: .Moonshine, dir: "fixtures", threads: 4 }
+        assert failures(other)? == [-2, -2]
+    }
+}
+
+test "a truncated body or oversized header is rejected without any output" {
+    provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed([8, 0, 0, 0, 3, 1])
+        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        std.sys.Stdio.Capture.feed([1, 0, 16, 0, 2])
+        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+    }
+}
+
+test "empty recognizer output leaves a blank transcript and no extra separators" {
+    let u = Utterance.new("")
+    append_text(mut u, "")?
+    assert u.text == ""
+    append_text(mut u, "  Hello  ")?
+    append_text(mut u, " ")?
+    append_text(mut u, "world")?
+    assert u.text == "Hello world"
+}
+
+test "a model folder must hold exactly one model" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/m")?
+        assert try { let _ = model_file("/m")?; false } catch { NativeError { code } => code == -2 }
+        std.sys.write_text("/m/ggml-tiny.bin", "x")?
+        assert model_file("/m")? == "/m/ggml-tiny.bin"
+        std.sys.write_text("/m/other.bin", "x")?
+        assert try { let _ = model_file("/m")?; false } catch { NativeError { code } => code == -6 }
+    }
+}
+
+test "the prompt comes from the environment, then from the file beside the models" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let dir = "/data/models/whisper-base-en-q5_1"
+        assert read_prompt(dir) == ""
+        std.sys.Fs.create_dir("/data")?
+        std.sys.write_text("/data/$PROMPT_FILE", "Wayland, Vulkan")?
+        assert read_prompt(dir) == "Wayland, Vulkan"
+        std.sys.Env.Test.set(PROMPT_VAR, "Blood")
+        assert read_prompt(dir) == "Blood"
+        assert read_prompt("model") == "Blood"
+    }
+}

@@ -26,7 +26,7 @@ pub enum HostError {
 }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Backend { Parakeet, Moonshine, Whisper }
+pub enum Backend { Parakeet, Moonshine, Whisper, Qwen }
 
 @derive(Eq, Show)
 pub struct ModelRef { pub id: str, pub dir: str, pub backend: Backend }
@@ -62,7 +62,8 @@ pub enum PostEnd { Done { body: str }, Failed { code: i32 } }
 pub struct ArchiveFile { pub name: str, pub bytes: u64 }
 
 /// One pinned tar.bz2 from `archive-policy.json`, with its digest already verified.
-/// `required` lands flat in the existing, empty, private directory `dest`.
+/// `required` lands in the existing, empty, private directory `dest`. A name may have one folder,
+/// which `skip_directories` must list too.
 /// `skip_*` are the only other entries allowed.
 @derive(Eq, Show)
 pub struct ArchiveJob {

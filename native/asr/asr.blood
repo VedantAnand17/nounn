@@ -25,7 +25,7 @@ fn Recognizer.open(w: vox.contracts.Warm) -> Recognizer needs { VxAsr } fails { 
     let backend: i32 = match w.backend {
         .Parakeet => 1
         .Moonshine => 2
-        .Whisper => fail NativeError { code: -2 }
+        .Whisper | .Qwen => fail NativeError { code: -2 }
     }
     let handle: u64 = 0
     let code = VxAsr.open(backend, w.dir, w.threads.to_i32(), mut handle)

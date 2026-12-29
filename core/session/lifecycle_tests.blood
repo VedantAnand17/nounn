@@ -153,6 +153,26 @@ test "a double tap latches in V0.2 and Lock is plain Hold before it" {
     }
 }
 
+test "choosing another model frees the idle worker at once, and a busy one after its session" {
+    for busy in [false, true] {
+        provide { Desk } {
+            let s = session(true)?
+            dictate(mut s, 1_000)
+            if !busy { answer(mut s, "words", 2_100) }
+            let next = settings(.Hold)
+            next.active_model = .Some("whisper")
+            StoreCtl.put_settings(next)
+            s.refresh(2_200)?
+            let _ = s.tick(2_200)
+            assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == (if busy { 0 } else { 1 })
+            if busy { answer(mut s, "words", 2_300) }
+            for i in 0u64..3 { let _ = s.tick(2_400 + i) }
+            assert count(vox.fakes.AsrLinkCtl.calls(), "kill") == 1
+            assert vox.fakes.InjectorCtl.sent() == ["Words"]
+        }
+    }
+}
+
 test "release sends the last samples and lost audio fails the session" {
     provide { Desk } {
         let s = session(false)?

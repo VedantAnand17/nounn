@@ -182,3 +182,59 @@ test "a worker can observe cancellation from the owner before download starts" {
         assert !std.sys.Fs.exists("${root}/${BIN}")?
     }
 }
+
+/// Unpacks what the job of `nested` asks for.
+priv layer FolderArchive: vox.contracts.Archive needs { std.sys.Fs } {
+    fn start(job: vox.contracts.ArchiveJob) fails { vox.contracts.HostError } {
+        for f in job.required {
+            std.sys.Fs.make_dir_all("${job.dest}/${std.path.parent(f.name) ?? ""}") ?? fail .DeviceLost
+            std.sys.write_text("${job.dest}/${f.name}", "abc") ?? fail .DeviceLost
+        }
+    }
+    fn poll() -> Option<vox.contracts.ArchiveEnd> fails { vox.contracts.HostError } { .Some(.Done) }
+    fn cancel() {}
+}
+
+priv fn nested() -> Inventory fails { StoreError } {
+    let model = Model { id: "qwen", backend: "qwen3_asr", languages: "en", license: "MIT", name: "Qwen",
+        files: ["model", "tokenizer/merges", "tokenizer/vocab"], archive_root: "root", installed_bytes: 9, download: Download {
+            url: "https://host/file", format: "tar.bz2", bytes: 3, sha256: SHA_ABC } }
+    let manifest = r#"{"schema_version":1,"archives":[{"id":"qwen","archive_root":"root","bytes":3,"installed_bytes":9,
+        "required_files":{"model":3,"tokenizer/merges":3,"tokenizer/vocab":3},"skip_files":{},"skip_directories":["tokenizer"],
+        "max_entries":5,"max_expanded_bytes":9,"sha256":"HASH"}]}"#
+    inventory(std.json.encode(Catalog { schema_version: 1, models: [model] }), manifest.replace("HASH", SHA_ABC), true)?
+}
+
+test "a model with a folder is installed, recovered and deleted, and damage inside the folder is found" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, vox.fakes.FakeNet, FolderArchive } {
+        for damage in ["", "short", "missing", "extra", "link", "folder-link"] {
+            let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nested")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let root = tmp.path()
+            let base = "${root}/qwen"
+            let inv = nested()?
+            let t = inv.prepare("qwen")?
+            defer Transfer.close(move t)
+            std.sys.write_text("${base}.part", "abc")?
+            t.run(root)?
+            assert t.progress().state is .Installed && std.sys.Fs.read_text("${base}/tokenizer/vocab")? == "abc"
+            let vocab = "${base}/tokenizer/vocab"
+            if damage == "short" { std.sys.write_text(vocab, "ab")? }
+            if damage == "missing" || damage == "link" { std.sys.Fs.remove(vocab)? }
+            if damage == "link" { std.sys.Fs.symlink("merges", vocab)? }
+            if damage == "extra" { std.sys.write_text("${base}/tokenizer/more", "abc")? }
+            if damage == "folder-link" {
+                std.sys.Fs.rename("${base}/tokenizer", "${root}/moved")?
+                std.sys.Fs.symlink("${root}/moved", "${base}/tokenizer")?
+            }
+            inv.recover(root)?
+            assert (inv.rows()[0].state is .Installed) == (damage == "")
+            assert std.sys.Fs.exists(base)? == (damage == "")
+            if damage == "" {
+                inv.delete(root, "qwen")?
+                assert !std.sys.Fs.exists(base)?
+            }
+            if damage == "folder-link" { assert std.sys.Fs.read_text("${root}/moved/vocab")? == "abc" }
+        }
+    }
+}

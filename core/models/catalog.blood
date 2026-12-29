@@ -45,11 +45,17 @@ priv fn basename(name: str) -> bool {
     !name.ends_with(".") && !name.contains("..")
 }
 
+/// Qwen keeps its tokenizer in a folder of its own. No other catalog file may name a path.
+priv fn file_name(kind: vox.contracts.Backend, name: str) -> bool {
+    basename(if kind is .Qwen { name.strip_prefix("tokenizer/") ?? name.clone() } else { name.clone() })
+}
+
 priv fn backend(model: Model) -> vox.contracts.Backend fails { StoreError } {
     match model.backend {
         "parakeet" => .Parakeet
         "moonshine" => .Moonshine
         "whisper" => .Whisper
+        "qwen3_asr" => .Qwen
         _ => fail .Invalid
     }
 }
@@ -66,12 +72,13 @@ pub fn parse_catalog(json: str) -> Catalog fails { StoreError } {
            d.sha256.len() != 64 || model.files.is_empty() || model.installed_bytes == 0 { fail .Invalid }
         ids.push(model.id.clone())
         for i in 0..64 { if !std.text.is_ascii_hexdigit(d.sha256.byte(i)) { fail .Invalid } }
+        let kind = backend(model)?
         let names: Vec<str> = []
         for name in model.files {
-            if !basename(name) || names.contains(name) { fail .Invalid }
+            if !file_name(kind, name) || names.contains(name) { fail .Invalid }
             names.push(name.clone())
         }
-        if backend(model)? is .Whisper {
+        if kind is .Whisper {
             if d.format != "bin" || !model.archive_root.is_empty() || model.files.len() != 1 ||
                !model.files[0].ends_with(".bin") || model.installed_bytes != d.bytes { fail .Invalid }
         } else {
@@ -96,6 +103,8 @@ priv fn archive_job(model: Model, manifest: Manifest) -> vox.contracts.ArchiveJo
             let bytes = p.required_files.get(name) ?? fail .Invalid
             if bytes == 0 || bytes > remaining { fail .Invalid }
             remaining -= bytes
+            let folder = std.path.parent(name) ?? ""
+            if folder != "" && !p.skip_directories.contains(folder) { fail .Invalid }
             required.push(.{ name: name.clone(), bytes })
         }
         if remaining != 0 { fail .Invalid }

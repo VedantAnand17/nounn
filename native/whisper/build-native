@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Fetch pinned whisper.cpp and build the static libraries `vox-whisper` links.
+
+Needs cmake, a C++17 compiler, glslc and the Vulkan headers and loader:
+    apt install cmake g++ glslc libvulkan-dev
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+LIB = PACKAGE / "lib"
+CACHE = LIB / "cache"
+LIBRARIES = ("whisper", "ggml", "ggml-vulkan", "ggml-cpu", "ggml-base")
+HEADERS = ("ggml.h", "ggml-alloc.h", "ggml-backend.h", "ggml-cpu.h")
+# Portable x86-64-v3 code instead of this machine's, and no libgomp at run time.
+OPTIONS = (
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DGGML_VULKAN=ON",
+    "-DGGML_NATIVE=OFF",
+    "-DGGML_OPENMP=OFF",
+    "-DGGML_CCACHE=OFF",
+    "-DWHISPER_BUILD_EXAMPLES=OFF",
+    "-DWHISPER_BUILD_SERVER=OFF",
+    "-DWHISPER_BUILD_TESTS=OFF",
+)
+# The detector is part of the program: a worker without it would transcribe silence.
+SILERO = """
+.section .rodata
+.global vw_silero, vw_silero_end
+.balign 16
+vw_silero: .incbin "{path}"
+vw_silero_end:
+.section .note.GNU-stack,"",%progbits
+"""
+
+
+def shared_fetch():
+    """The bounded, digest-checked download that already serves the other natives."""
+    path = PACKAGE.parents[1] / "tools/fetch-native"
+    loader = SourceFileLoader("fetch_native", str(path))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.fetch
+
+
+def run(*command):
+    subprocess.run([str(part) for part in command], check=True)
+
+
+def unpack(archive, target):
+    with tarfile.open(archive) as tar:
+        tar.extractall(target, filter="data")
+    (root,) = target.iterdir()
+    return root
+
+
+def build(work, whisper, spirv):
+    stage, out = work / "stage", work / "out"
+    run("cmake", "-S", spirv, "-B", work / "spirv", f"-DCMAKE_INSTALL_PREFIX={stage}")
+    run("cmake", "--install", work / "spirv")
+    # ggml looks the headers up but never adds their directory.
+    flags = f"-I{stage}/include -ffile-prefix-map={work}=."
+    run(
+        *("cmake", "-S", whisper, "-B", out, f"-DCMAKE_PREFIX_PATH={stage}"),
+        *(f"-DCMAKE_CXX_FLAGS={flags}", *OPTIONS),
+    )
+    jobs = max(1, (os.cpu_count() or 2) - 4)
+    run("cmake", "--build", out, "--parallel", jobs)
+    return out
+
+
+def main():
+    pins = json.loads((PACKAGE / "pins.json").read_text())
+    fetch = shared_fetch()
+    archives = {name: CACHE / f"{name}.tar.gz" for name in pins["archives"]}
+    for name, path in archives.items():
+        fetch(path, pins["archives"][name])
+    silero = CACHE / "ggml-silero.bin"
+    fetch(silero, pins["silero"])
+
+    with tempfile.TemporaryDirectory(prefix="vox-whisper-") as tmp:
+        work = Path(tmp)
+        source = unpack(archives["whisper"], work / "whisper")
+        out = build(work, source, unpack(archives["spirv-headers"], work / "headers"))
+        for name in LIBRARIES:
+            (found,) = out.rglob(f"lib{name}.a")
+            shutil.copyfile(found, LIB / found.name)
+        include = LIB / "include"
+        include.mkdir(exist_ok=True)
+        shutil.copyfile(source / "include/whisper.h", include / "whisper.h")
+        for name in HEADERS:
+            shutil.copyfile(source / "ggml/include" / name, include / name)
+        shutil.copyfile(source / "LICENSE", LIB / "LICENSE.whisper.cpp")
+
+        assembly = work / "silero.s"
+        assembly.write_text(SILERO.format(path=silero))
+        run("cc", "-c", assembly, "-o", work / "silero.o")
+        (LIB / "libvw-silero.a").unlink(missing_ok=True)
+        run("ar", "rcs", LIB / "libvw-silero.a", work / "silero.o")
+    print(f"built {len(LIBRARIES) + 1} static libraries in {LIB}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"build-native: {error}")

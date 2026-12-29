@@ -70,7 +70,7 @@ test "a click on each tab selects it and shows only that tab" {
     let p = Peer { s: sample(.Settings) }
     show(mut g, p)
     let names: [str; 5] = ["settings", "models", "dictionary", "history", "permissions"]
-    let firsts: [str; 5] = ["shortcut", "", "later", "pages", "polish"]
+    let firsts: [str; 5] = ["shortcut", "", "editor", "pages", "polish"]
     for i in 0..5u64 {
         let nav = ui.key("main").child("nav").child("tabs").child("items").index(i).child("tab")
         tap(mut g, mut p, nav)

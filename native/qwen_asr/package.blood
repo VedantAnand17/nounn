@@ -1,0 +1,16 @@
+Package {
+    name: "vox.qwen_asr"
+    entry: "vox.qwen_asr.main"
+    caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "vox.contracts" }
+        Dep { name: "vox.asr", caps: [.Fs, .Stdio], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["vx_qwen_*"]
+        common: Link {
+            c_sources: ["csrc/qwen.c"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

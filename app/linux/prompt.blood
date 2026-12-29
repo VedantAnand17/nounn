@@ -1,0 +1,41 @@
+/// The dictionary as a hint for Whisper, which `vox-whisper` reads before every dictation.
+namespace vox.app.linux
+
+/// Beside `models`. `native/whisper/prompt.blood` reads the same name.
+const PROMPT_FILE: str = "whisper-prompt.txt"
+/// Whisper takes 224 tokens and drops the start of anything longer.
+const PROMPT_TOKENS: u64 = 200
+/// A longer replacement is a text snippet, not a word to recognize.
+const PROMPT_WORD: u64 = 48
+
+/// What the enabled rules write, in their order. When it is too much, the newest words stay.
+/// Whisper copies the style of its hint: after a bare list it leaves out full stops, after a sentence it keeps them.
+fn prompt(rules: Vec<vox.store.Rule>) -> str {
+    let words: Vec<str> = []
+    let left = PROMPT_TOKENS
+    for i in 0..rules.len() {
+        let r = rules[rules.len() - 1 - i]
+        let word = r.to_text.trim().clone()
+        if !r.enabled || word.is_empty() || word.len() > PROMPT_WORD || word.contains("\n") || words.contains(word) { continue }
+        let cost = tokens(word)
+        if cost > left { break }
+        left -= cost
+        words.push(word)
+    }
+    words.reverse()
+    if words.is_empty() { "" } else { "Glossary: ${std.text.join(words, ", ")}." }
+}
+
+/// More than Whisper's own count, comma included: about three letters make a token, other scripts take one per byte.
+fn tokens(word: str) -> u64 {
+    let thirds: u64 = 0
+    for i in 0..word.len() { thirds += if word.byte(i) < 128 { 1 } else { 3 } }
+    thirds / 3 + 2
+}
+
+/// Call it at the start and after every change of a rule.
+fn Library.write_prompt(l: Library) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let data = std.path.parent(l.root) ?? return
+    let shown = l.shown() ?? { std.sys.Stdio.eprintln("vox: could not read the dictionary"); return }
+    std.sys.Fs.write_atomic("$data/$PROMPT_FILE", prompt(shown.rules)) ?? std.sys.Stdio.eprintln("vox: could not write $data/$PROMPT_FILE")
+}

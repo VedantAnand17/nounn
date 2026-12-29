@@ -99,9 +99,24 @@ fn answer(mut s: Demo, action: vox.contracts.CommandAction) {
         .CopyHistory { .. } => s.main.error = "This demo does not touch your clipboard."
         .CancelDownload { .. } => {}
         .ListHistory { .. } => {}
-        .DeleteRule { .. } => {}
-        .SaveRule { .. } => {}
+        .DeleteRule { id } => next.rules.retain { r => r.id != id }
+        .SaveRule { rule } => save_rule(mut next.rules, rule)
+        .SetPolishKey { .. } => s.main.error = "This demo keeps no keys and sends nothing."
         .OpenPermission { .. } => {}
     }
     publish(mut s, move next)
+}
+
+fn save_rule(mut rules: Vec<vox.contracts.Rule>, rule: vox.contracts.Rule) {
+    let top: i64 = 0
+    for i in 0..rules.len() {
+        if rules[i].id == rule.id {
+            rules[i] = rule.clone()
+            return
+        }
+        top = std.num.max(top, rules[i].id)
+    }
+    let added = rule.clone()
+    added.id = top + 1
+    rules.push(added)
 }

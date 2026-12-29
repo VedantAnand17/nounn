@@ -1,0 +1,68 @@
+namespace vox.whisper
+
+test "the native library matches the header version" {
+    provide { VxWhisper } { assert abi_matches() }
+}
+
+test "every whisper call crosses the C boundary and fails closed" {
+    provide { VxWhisper } {
+        let pcm: Vec<f32> = Vec.filled(512, 0.0)
+        let text: Vec<u8> = Vec.filled(8, 0)
+        let model: u64 = 9
+        assert VxWhisper.open("", 4, mut model) == -4
+        assert VxWhisper.open("/models/x.bin", 0, mut model) == -4
+        assert VxWhisper.open("/models/x.bin", 4, mut model) == -2
+        assert model == 0
+        assert VxWhisper.decode(model, pcm, "") == -4
+        assert VxWhisper.text(model, mut text) == -4
+        assert VxWhisper.device(model, mut text) == -4
+        VxWhisper.close(model)
+        assert VxWhisper.vad_feed(0, pcm) == -4.0
+        VxWhisper.vad_reset(0)
+        VxWhisper.vad_close(0)
+    }
+}
+
+test "a file that is not a model is refused on every device" {
+    provide { VxWhisper } {
+        let model: u64 = 9
+        assert VxWhisper.open("/dev/null", 1, mut model) == -6
+        assert model == 0
+    }
+}
+
+test "the linked detector hears speech and ignores silence, a tone and wrong sizes" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let d = Detector.open()?
+        defer Detector.close(move d)
+        let peaks: Vec<f32> = []
+        for name in ["silence", "tone", "hello_en"] {
+            let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/${name}.wav")?)?
+            let peak: f32 = 0.0
+            let at: u64 = 0
+            while at + WINDOW <= wav.samples.len() {
+                let p = VxWhisper.vad_feed(d.handle, wav.samples.view_of()[at..at + WINDOW])
+                assert p >= 0.0 && p <= 1.0
+                peak = std.f32.max(peak, p)
+                at += WINDOW
+            }
+            peaks.push(peak)
+            VxWhisper.vad_reset(d.handle)
+        }
+        assert peaks[0] < THRESHOLD && peaks[1] < THRESHOLD && peaks[2] > 0.9
+        assert VxWhisper.vad_feed(d.handle, [0.0]) == -4.0
+    }
+}
+
+/// whisper.cpp leaves the state of a new detector uninitialized. It then misses the first words.
+test "a new detector answers like one that was reset" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/hello_en.wav")?)?
+        let first = wav.samples.view_of()[0..WINDOW]
+        let d = Detector.open()?
+        defer Detector.close(move d)
+        let fresh = VxWhisper.vad_feed(d.handle, first)
+        VxWhisper.vad_reset(d.handle)
+        assert VxWhisper.vad_feed(d.handle, first) == fresh
+    }
+}

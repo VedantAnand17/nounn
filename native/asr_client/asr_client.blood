@@ -1,8 +1,39 @@
-/// Provide WorkerAsr(std.sys.command("vox-asr")) for the lifetime of the capture loop.
+/// Provide `WorkerAsr` for the lifetime of the capture loop. At most one worker runs at a time.
 namespace vox.asr_client
+
+/// The worker programs. Each links a native runtime that the others must not.
+pub struct Workers {
+    pub asr: std.sys.Command
+    pub whisper: std.sys.Command
+    pub qwen: std.sys.Command
+}
+
+@derive(Copy, Eq)
+enum Program { Asr, Whisper, Qwen }
+
+fn program(backend: vox.contracts.Backend) -> Program {
+    match backend {
+        .Parakeet | .Moonshine => .Asr
+        .Whisper => .Whisper
+        .Qwen => .Qwen
+    }
+}
+
+fn Workers.start(w: Workers, p: Program) -> std.sys.IoChild needs { std.sys.Process } fails { vox.contracts.HostError } {
+    let options = std.sys.SpawnOptions.piped()
+    try {
+        match p {
+            .Asr => std.sys.spawn_io(w.asr, options)?
+            .Whisper => std.sys.spawn_io(w.whisper, options)?
+            .Qwen => std.sys.spawn_io(w.qwen, options)?
+        }
+    } catch { std.sys.IoError { .. } => fail vox.contracts.HostError.DeviceLost }
+}
 
 struct Client {
     child: Option<std.sys.IoChild> = .None
+    /// What `child` runs.
+    program: Program = .Asr
     session: Session
 }
 
@@ -57,21 +88,21 @@ fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, 
     event
 }
 
-pub layer WorkerAsr(move command: std.sys.Command): vox.contracts.AsrLink needs { std.sys.Process, std.sys.Clock, Reaper } {
+pub layer WorkerAsr(move workers: Workers): vox.contracts.AsrLink needs { std.sys.Process, std.sys.Clock, Reaper } {
     let state: Mutex<Client> = Mutex.new(Client { session: idle() })
     defer close(move state)
 
     fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
         state.with { mut c =>
-            if c.session.id != 0 { retire(mut c) } else { retire_dead(mut c) }
+            let wanted = program(model.backend)
+            if c.session.id != 0 || c.program != wanted { retire(mut c) } else { retire_dead(mut c) }
             let fresh = idle()
             fresh.id = session_id
             fresh.since = std.sys.Clock.now()
             enqueue(mut fresh, .Warm(vox.contracts.Warm { session_id, backend: model.backend, dir: model.dir.clone(), threads: 4 }))?
             if c.child.is_none() {
-                let child = try { std.sys.spawn_io(command, std.sys.SpawnOptions.piped())? } catch {
-                    std.sys.IoError { .. } => fail vox.contracts.HostError.DeviceLost
-                }
+                let child = workers.start(wanted)?
+                c.program = wanted
                 if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { Reaper.retire(move old, false) }
             }
             c.session = move fresh

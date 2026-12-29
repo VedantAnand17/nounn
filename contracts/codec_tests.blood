@@ -49,7 +49,7 @@ fn session_bytes(id: u64, tail: [u8]) -> Vec<u8> {
 }
 
 test "every ASR command round trips" {
-    for backend in [Backend.Parakeet, Backend.Moonshine, Backend.Whisper] {
+    for backend in [Backend.Parakeet, Backend.Moonshine, Backend.Whisper, Backend.Qwen] {
         assert asr_command_survives(.Warm(Warm { session_id: 1, backend, dir: "/m/\"é", threads: 4 }))?
     }
     assert asr_command_survives(.Pcm { session_id: std.u64.MAX, samples: [0.0, -1.0, 0.1] })?

@@ -1,0 +1,82 @@
+/// Native bindings and owned model handles for the worker.
+namespace vox.whisper
+
+pub const ABI_VERSION: u32 = 1
+
+extern service VxWhisper {
+    fn abi_version() -> u32 = "vw_abi_version"
+    fn open(path: [u8], threads: i32, mut out: u64) -> i32 = "vw_open"
+    fn device(model: u64, mut out: [u8]) -> i64 = "vw_device"
+    fn decode(model: u64, pcm: [f32], prompt: [u8]) -> i32 = "vw_decode"
+    fn text(model: u64, mut out: [u8]) -> i64 = "vw_text"
+    fn close(model: u64) = "vw_close"
+    fn vad_open(mut out: u64) -> i32 = "vw_vad_open"
+    fn vad_feed(vad: u64, pcm: [f32]) -> f32 = "vw_vad_feed"
+    fn vad_reset(vad: u64) = "vw_vad_reset"
+    fn vad_close(vad: u64) = "vw_vad_close"
+}
+
+pub fn abi_matches() -> bool needs { VxWhisper } { VxWhisper.abi_version() == ABI_VERSION }
+
+@derive(Copy, Show) struct NativeError { code: i32 }
+
+linear struct Recognizer { handle: u64 }
+
+/// The one `.bin` that an install of a Whisper model consists of.
+fn model_file(dir: str) -> str needs { std.sys.Fs } fails { NativeError } {
+    let entries = std.sys.Fs.list(dir) ?? fail NativeError { code: -2 }
+    let found: Option<str> = .None
+    for entry in entries {
+        if !entry.name.ends_with(".bin") { continue }
+        if found is .Some(_) { fail NativeError { code: -6 } }
+        found = .Some("$dir/${entry.name}")
+    }
+    found ?? fail NativeError { code: -2 }
+}
+
+fn Recognizer.open(w: vox.contracts.Warm) -> Recognizer needs { VxWhisper, std.sys.Fs } fails { NativeError } {
+    if w.backend != .Whisper { fail NativeError { code: -2 } }
+    let handle: u64 = 0
+    let code = VxWhisper.open(model_file(w.dir)?, w.threads.to_i32(), mut handle)
+    if code != 0 { fail NativeError { code } }
+    Recognizer { handle }
+}
+
+fn Recognizer.close(move r: Recognizer) needs { VxWhisper } {
+    let Recognizer { handle } = move r
+    VxWhisper.close(handle)
+}
+
+/// What the model runs on, as its driver names it.
+fn Recognizer.device(r: Recognizer) -> str needs { VxWhisper } fails { NativeError } {
+    read_text({ mut buf => VxWhisper.device(r.handle, mut buf) })?
+}
+
+fn Recognizer.decode(r: Recognizer, pcm: [f32], prompt: str) -> str needs { VxWhisper } fails { NativeError } {
+    let code = VxWhisper.decode(r.handle, pcm, prompt)
+    if code != 0 { fail NativeError { code } }
+    read_text({ mut buf => VxWhisper.text(r.handle, mut buf) })?
+}
+
+fn read_text(get: |mut Vec<u8>| -> i64) -> str fails { NativeError } {
+    let buf: Vec<u8> = []
+    let n = get(mut buf)
+    if n < 0 || n.to_u64() > vox.contracts.MAX_FRAME - 8 { fail NativeError { code: -7 } }
+    buf = Vec.filled(n.to_u64(), 0)
+    if get(mut buf) != n { fail NativeError { code: -7 } }
+    try { std.text.from_utf8(buf)? } catch { std.Malformed { .. } => fail NativeError { code: -7 } }
+}
+
+linear struct Detector { handle: u64 }
+
+fn Detector.open() -> Detector needs { VxWhisper } fails { NativeError } {
+    let handle: u64 = 0
+    let code = VxWhisper.vad_open(mut handle)
+    if code != 0 { fail NativeError { code } }
+    Detector { handle }
+}
+
+fn Detector.close(move d: Detector) needs { VxWhisper } {
+    let Detector { handle } = move d
+    VxWhisper.vad_close(handle)
+}

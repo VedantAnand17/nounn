@@ -63,7 +63,7 @@ case $kind in
         ;;
 esac
 
-for name in vox vox-asr vox-ui; do
+for name in vox vox-asr vox-whisper vox-qwen-asr vox-ui; do
     check "$name is root:root 755" meta "/usr/bin/$name" 755
     if ldd "$prefix/usr/bin/$name" | grep 'not found'; then
         fail "$name libraries resolve"

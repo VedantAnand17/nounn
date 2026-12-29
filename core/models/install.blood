@@ -133,8 +133,20 @@ priv fn extract(t: Transfer, job: vox.contracts.ArchiveJob)
 }
 
 priv fn check_files(entry: Entry, dir: str) needs { std.sys.Fs } fails { StoreError, std.sys.IoError } {
-    let listing = std.sys.Fs.list_lossless(dir)?
-    if !listing.invalid.is_empty() || listing.entries.len() != entry.model.files.len() { fail .Extraction }
+    let folders: Vec<str> = [""]
+    for name in entry.model.files {
+        let folder = std.path.parent(name) ?? ""
+        if !folders.contains(folder) { folders.push(folder) }
+    }
+    for folder in folders {
+        // The top also holds the other folders.
+        let expected = if folder == "" { folders.len() - 1 } else { 0 }
+        for name in entry.model.files { if (std.path.parent(name) ?? "") == folder { expected += 1 } }
+        let path = "$dir/$folder"
+        if folder != "" && std.sys.Fs.lstat(path)?.kind != .Dir { fail .Extraction }
+        let listing = std.sys.Fs.list_lossless(path)?
+        if !listing.invalid.is_empty() || listing.entries.len() != expected { fail .Extraction }
+    }
     for i in 0..entry.model.files.len() {
         let st = std.sys.Fs.lstat("${dir}/${entry.model.files[i]}")?
         let expected = entry.model.installed_bytes

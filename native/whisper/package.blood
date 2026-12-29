@@ -1,0 +1,24 @@
+Package {
+    name: "vox.whisper"
+    entry: "vox.whisper.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "vox.contracts" }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["vw_*"]
+        common: Link {
+            c_sources: ["csrc/voice_whisper.cpp"]
+            include_dirs: ["csrc", "lib/include"]
+            c_flags: ["-std=gnu++17", "-Wall", "-Wextra", "-Werror"]
+        }
+        linux: Link {
+            lib_dirs: ["lib"]
+            libs: [
+                "whisper", "ggml", "ggml-vulkan", "ggml-cpu", "ggml-base", "vw-silero"
+                "vulkan", "stdc++", "m", "dl", "pthread"
+            ]
+        }
+    }
+}

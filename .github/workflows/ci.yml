@@ -26,7 +26,8 @@ jobs:
             libwayland-dev libxkbcommon-dev libharfbuzz-dev libxcb-randr0-dev \
             libdbus-1-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
             libfreetype-dev libfontconfig1-dev fonts-dejavu-core pkg-config \
-            xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1
+            xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1 \
+            cmake glslc libvulkan-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -51,6 +52,8 @@ jobs:
           install -m644 webgpu.h wgpu.h /usr/local/include/webgpu/
           install -m755 libwgpu_native.so /usr/local/lib/
           ldconfig
+      - name: Build whisper.cpp from its pinned source
+        run: python3 native/whisper/build-native
       - name: Check toolchain and run the full gate
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

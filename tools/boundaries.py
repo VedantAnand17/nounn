@@ -19,6 +19,8 @@ GRAPH = {
     "native/mic": "vox.mic vox.contracts",
     "native/asr": "vox.asr vox.contracts audio",
     "native/asr_client": "vox.asr_client vox.contracts",
+    "native/whisper": "vox.whisper vox.contracts audio",
+    "native/qwen_asr": "vox.qwen_asr vox.contracts vox.asr",
     "os/net": "vox.net vox.contracts",
     "ui/main": "vox.ui.main ui vox.contracts",
     "ui/pill": "vox.ui.pill ui vox.contracts",
@@ -26,7 +28,14 @@ GRAPH = {
 }
 REQUIRED = set(GRAPH)
 GRAPH["ui/web"] = "vox.ui.web ui ui.web vox.contracts vox.ui.pill vox.ui.main"
-FFI = {"native/mic", "native/asr", "os/net", "ui/web"}
+FFI = {
+    "native/mic",
+    "native/asr",
+    "native/whisper",
+    "native/qwen_asr",
+    "os/net",
+    "ui/web",
+}
 HOST = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
 for system, services in {
     "linux": "portal evdev x11 inject tray",
@@ -139,6 +148,8 @@ TOKEN_SUB = re.compile(r'//[^\n]*|r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
 NAMES = {item for row in GRAPH.values() for item in row.split()}
 C_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm", ".s"}
 VENDORED = {"native/mic/csrc/miniaudio.h", "native/asr/csrc/c-api.h"}
+# What build-native and a model download leave behind, out of Git.
+FETCHED = ("native/whisper/lib/", "native/qwen_asr/build/")
 
 
 def check():
@@ -157,6 +168,8 @@ def check():
             raise ValueError(f"{root}: wrong production graph {name} -> {prod}")
         program = root.startswith("app/") or root in (
             "native/asr",
+            "native/whisper",
+            "native/qwen_asr",
             "ui/app",
             "ui/web",
             "os/windows/probe",
@@ -173,6 +186,8 @@ def check():
             in {
                 "native/mic",
                 "native/asr",
+                "native/whisper",
+                "native/qwen_asr",
                 "os/net",
                 "os/linux/portal",
                 "os/linux/tray",
@@ -186,6 +201,8 @@ def check():
         if "ffi" in p and not ffi:
             raise ValueError(f"{root}: FFI outside a bridge")
         for path in Path(root).rglob("*"):
+            if path.as_posix().startswith(FETCHED):
+                continue
             if path.name == "package.blood" and path.parent != Path(root):
                 raise ValueError(f"nested package: {path}")
             if path.is_symlink():
@@ -219,14 +236,22 @@ def audit(product, inputs, symbols, dynamic):
     """Check the pre-GC inputs, linked symbol table and runtime library closure."""
     common = r"vox[._-]fakes|fake(?:mic|asrlink|injector|hotkeys|tray|notify|permissions|net|secrets|archive)\b"
     renderer = r"wgpu|vox[._-]ui|blood\$ui[._]|libui(?:\.|_)"
-    worker = (
+    sherpa = (
         r"sherpa|onnx[_-]?runtime|vx_(?:asr|vad)_\w+|voice_asr|vox[._-]asr(?!_client)"
     )
+    qwen = r"vox[._-]qwen|vx_qwen_"
+    whisper = (
+        r"vox[._-]whisper|voice_whisper|\b_?vw_\w+|\b_?whisper_\w+|libwhisper|ggml"
+    )
+    worker = f"{sherpa}|{qwen}|{whisper}"
+    client = r"(?:vox[._-]|lib|[/\\])asr[_-]client"
     mic = r"vox[._-]mic|vx_mic_|voice_mic|miniaudio|(?:lib|[/\\])mic\."
     forbidden = {
         "vox": [renderer, worker],
-        "vox-ui": [mic, worker, r"(?:vox[._-]|lib|[/\\])asr[_-]client"],
-        "vox-asr": [mic, renderer, r"(?:vox[._-]|lib|[/\\])asr[_-]client"],
+        "vox-ui": [mic, worker, client],
+        "vox-asr": [mic, renderer, client, qwen, whisper],
+        "vox-qwen-asr": [mic, renderer, client, whisper],
+        "vox-whisper": [mic, renderer, client, sherpa, qwen],
     }[product]
     for text, patterns in [
         (inputs, forbidden),
@@ -236,7 +261,7 @@ def audit(product, inputs, symbols, dynamic):
         match = re.search("|".join([common, *patterns]), text, re.IGNORECASE)
         if match:
             raise ValueError(f"{product}: forbidden link input {match[0]}")
-    if product == "vox-asr" and re.search(
+    if product in ("vox-asr", "vox-qwen-asr") and re.search(
         r"(?:sherpa|onnxruntime)[\w.-]*\.(?:so|dylib|dll)\b", inputs, re.IGNORECASE
     ):
         raise ValueError("dynamic ASR dependency")
@@ -248,6 +273,14 @@ def audit(product, inputs, symbols, dynamic):
         and not re.search(r"SherpaOnnxCreateOfflineRecognizer", symbols)
     ):
         raise ValueError("missing worker symbol")
+    if product == "vox-qwen-asr" and not re.search(r"\bvx_qwen_\w+", symbols):
+        raise ValueError("missing Qwen symbol")
+    # A build without Vulkan would still work, but many times slower.
+    if product == "vox-whisper" and not (
+        re.search(r"\bggml_backend_vk_init\b", symbols)
+        and re.search(r"\blibvulkan\.so", dynamic)
+    ):
+        raise ValueError("missing Vulkan backend")
     if (
         product == "vox-ui"
         and hashlib.sha256(Path("ui/app/main.blood").read_bytes()).hexdigest()

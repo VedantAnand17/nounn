@@ -1,4 +1,4 @@
-/// Dictionary: replacements applied to every transcript. Read-only until V0.2.
+/// Dictionary: replacements applied to every transcript.
 namespace vox.ui.main
 
 pub fn draw_dictionary(s: UiState, mut v: ui.View<TabMsg>) { draw_rules(s, V02, mut v) }

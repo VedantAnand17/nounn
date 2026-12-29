@@ -19,6 +19,9 @@ The Ubuntu workflow uses `--ci-assets` to stage additional release inputs under 
 | [Blood 0.0.25 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh) | MIT | `274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3` |
 | [Blood 0.0.25 Linux x64](https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz) | MIT | `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84` |
 | [wgpu-native 29.0.1.1 Linux x64](https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip) | MIT or Apache-2.0 | `95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a` |
+| [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz) | MIT | `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445` |
+| [SPIRV-Headers, Vulkan SDK 1.4.341.0](https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.341.0.tar.gz) | [MIT, Khronos wording](docs/licenses/spirv-headers.txt) | `cab0a654c4917e16367483296b44cdb1d614e3120c721beafcd37e3a8580486c` |
+| [Silero VAD 6.2.0, ggml](https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin) | MIT | `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |
 | [ONNX Runtime 1.28.2 notices](https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt) | Per component | `0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2` |
 
 [Miniaudio](https://github.com/mackron/miniaudio/blob/0.11.26/LICENSE) is copyright 2025 David Reid.
@@ -26,6 +29,8 @@ Vox uses the MIT No Attribution option.
 The sherpa-onnx C API is copyright (c) 2023 Xiaomi Corporation.
 The [Apache License 2.0](docs/licenses/Apache-2.0.txt) covers sherpa-onnx and the Apache-licensed components below.
 The C++ API and PortAudio archives are skipped.
+The [Whisper pins](native/whisper/pins.json) fix the inputs of `native/whisper/build-native`, which builds whisper.cpp with its Vulkan backend from source.
+It takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the build system, and the finished program loads the system's Vulkan loader.
 
 ## Models
 
@@ -43,13 +48,21 @@ The bundled [Silero VAD](https://github.com/snakers4/silero-vad/blob/master/LICE
 | [Parakeet v3](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2) | CC-BY-4.0 | `45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d` |
 | [Parakeet v2](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2) | CC-BY-4.0 | `32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775` |
 | [Moonshine Tiny](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2) | MIT | `9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d` |
+| [Whisper base](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin) | MIT | `4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f` |
+| [Whisper small](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin) | MIT | `bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30` |
+| [Whisper large turbo](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin) | MIT | `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2` |
+| [Qwen3-ASR 0.6B](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2) | Apache-2.0 | `393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96` |
 
 The [archive policy](core/models/archive-policy.json) counts the root, required files and all skipped entries.
 Both Parakeet encoders reference the external file `encoder.int8.weights`.
 Include it alongside the ONNX files when creating the C5 catalog.
 
-For V0.2, [Whisper weights](https://github.com/openai/whisper/blob/main/LICENSE) and [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE) use the MIT terms below.
-They are outside the V0.1 distribution.
+The [Whisper weights](https://github.com/openai/whisper/blob/main/LICENSE) and [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE) use the MIT terms below.
+Vox downloads the ggml conversions that the whisper.cpp authors publish and changes nothing in them.
+
+[Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) is made by the Qwen team at Alibaba Cloud and licensed under the [Apache License 2.0](docs/licenses/Apache-2.0.txt).
+Its [ONNX conversion](https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx) and [exporter](https://github.com/Wasser1462/Qwen3-ASR-onnx) use the same license.
+The sherpa-onnx project quantized it to int8, and Vox makes no further changes.
 
 ## Blood and native dependencies
 

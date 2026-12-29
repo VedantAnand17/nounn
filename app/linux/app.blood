@@ -1,8 +1,8 @@
 /// The main loop: every service is polled, then the process sleeps until one of them has news.
 namespace vox.app.linux
 
-/// Dictionary, polish, unload times, Lock and Whisper. The packages behind it are ready.
-const V02: bool = false
+/// Dictionary, polish, unload times, Lock, Whisper and Qwen.
+const V02: bool = true
 /// Tick while a child, a download or a clipboard helper is at work. None of them has a descriptor.
 const BUSY_MS: u64 = 25
 /// How often a download redraws its row.

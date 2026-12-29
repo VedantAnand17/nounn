@@ -35,7 +35,7 @@ class PrivateCopy(unittest.TestCase):
             shutil.copytree(
                 ROOT / path,
                 path,
-                ignore=shutil.ignore_patterns("lib", "miniaudio.h", "c-api.h"),
+                ignore=shutil.ignore_patterns("lib", "build", "miniaudio.h", "c-api.h"),
             )
         for path in ("gate", "owns.py", "cards.json", "boundaries.py"):
             Path("tools").mkdir(exist_ok=True)
@@ -206,6 +206,15 @@ class PrivateCopy(unittest.TestCase):
             ("vox-ui", "", "_vx_mic_read", ""),
             ("vox-ui", "vox.asr_client.o", "", ""),
             ("vox-asr", "libvox.ui.pill.a", "", ""),
+            ("vox", "LOAD libggml-vulkan.a", "", ""),
+            ("vox", "", "vx_qwen_create", ""),
+            ("vox-ui", "", "vw_open", ""),
+            ("vox-asr", "", "whisper_full", ""),
+            ("vox-qwen-asr", "LOAD libwhisper.a", "", ""),
+            ("vox-qwen-asr", "", "", "libsherpa-onnx-c-api.so"),
+            ("vox-whisper", "LOAD libsherpa-onnx-core.a", "", ""),
+            ("vox-whisper", "", "vx_mic_read", ""),
+            ("vox-whisper", "", "", "libggml.so.0"),
             ("vox", "", "", "libSomething.dylib -> libwgpu_native.dylib"),
         ]:
             with (
@@ -213,6 +222,21 @@ class PrivateCopy(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "forbidden"),
             ):
                 boundaries.audit(product, inputs, symbols, imports)
+
+    def test_workers_need_their_engine(self):
+        cpu, vulkan = "T whisper_full", "T whisper_full\nT ggml_backend_vk_init"
+        for product, symbols, imports, reason in [
+            ("vox-whisper", cpu, "libvulkan.so.1", "Vulkan"),
+            ("vox-whisper", vulkan, "libc.so.6", "Vulkan"),
+            ("vox-qwen-asr", "T vx_asr_create", "libc.so.6", "Qwen"),
+        ]:
+            with (
+                self.subTest(product=product, symbols=symbols),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                boundaries.audit(product, "", symbols, imports)
+        boundaries.audit("vox-whisper", "", vulkan, "libvulkan.so.1")
+        boundaries.audit("vox-qwen-asr", "", "T vx_qwen_create", "libc.so.6")
 
     def test_unused_static_member(self):
         # A neutral library filename hides a forbidden symbol even from a linker map.

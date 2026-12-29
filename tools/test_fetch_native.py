@@ -176,7 +176,7 @@ class ArchiveTests(unittest.TestCase):
     def test_model_inventories(self):
         policy = json.loads((ROOT / "core/models/archive-policy.json").read_text())
         plan = (ROOT / "PLAN.md").read_text()
-        self.assertEqual(len(policy["archives"]), 3)
+        self.assertEqual(len(policy["archives"]), 4)
         for model in policy["archives"]:
             self.assertIn(model["sha256"], plan)
             required = model["required_files"]

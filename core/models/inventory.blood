@@ -19,7 +19,7 @@ pub fn inventory(json: str, policy: str, v02: bool = false) -> Inventory fails {
     let inv = Inventory {}
     for m in catalog.models {
         let kind = backend(m)?
-        if kind is .Whisper && !v02 { continue }
+        if kind is .Whisper | .Qwen && !v02 { continue }
         let job: Option<vox.contracts.ArchiveJob> = .None
         if m.download.format == "tar.bz2" { job = .Some(archive_job(m, manifest)?) }
         inv.entries.push(.{ model: m.clone(), archive: job, row: .{

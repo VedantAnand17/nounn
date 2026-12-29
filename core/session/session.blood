@@ -16,6 +16,9 @@ pub bundle Effects = {
     vox.contracts.Secrets, vox.contracts.Notify, vox.contracts.Tray, vox.contracts.Hotkeys, Store
 }
 
+/// Name of the API key in `Secrets`.
+pub const POLISH_KEY: str = "polish"
+
 /// Longest wait during a session, and during clipboard cleanup.
 const ACTIVE_MS: u64 = 15
 const CLEANUP_POLL_MS: u64 = 25
@@ -53,8 +56,6 @@ pub struct Session {
     priv tray: Option<vox.contracts.TrayFace> = .None
     priv shown: Option<vox.contracts.Pill> = .None
     priv quitting: bool = false
-    /// Endpoint and model of the V0.2 cleanup. The settings only hold its switch.
-    pub polish: vox.polish.Settings = vox.polish.Settings { endpoint: "", model: "" }
     pub pill: Option<vox.contracts.Pill> = .None
     pub open: Option<vox.contracts.OpenMain> = .None
     pub snapshot: Option<vox.contracts.Snapshot> = .None
@@ -118,6 +119,7 @@ pub fn Session.tick_with_start(mut s: Session, now: u64, starting: u64 -> ()) ->
     s.transcribe(now)
     s.clean(now)
     s.deliver(now)
+    if s.outdated() { s.dispatch(.Unload, now) }
     s.dispatch(.Tick, now)
     s.show(now)
     s.sleep(now)
@@ -149,18 +151,9 @@ priv fn Session.configure(mut s: Session, snapshot: vox.contracts.Snapshot) {
     }
 }
 
-priv fn alert(body: str) needs { vox.contracts.Notify } {
-    // Nothing is left to report a failed notification with. The pill and tray still show the error.
-    vox.contracts.Notify.send("Vox", body) ?? ()
-}
-
-priv fn message(stage: vox.contracts.Stage) -> str {
-    match stage {
-        .Mic => "Could not capture audio. Check the microphone and its permissions."
-        .Asr => "Could not transcribe. Check the selected model."
-        .Polish => "Could not polish the transcript."
-        .Inject => "Could not deliver the text. The clipboard may not have it, but History does."
-    }
+/// The idle worker holds a model that is no longer the chosen one.
+priv fn Session.outdated(s: Session) -> bool {
+    s.phase() is .Idle && s.worker is .Some(_) && s.settings.active_model != .Some(s.model.clone())
 }
 
 priv fn Session.save(mut s: Session, now: u64) needs { Effects } {
@@ -193,7 +186,7 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
             s.started = now
             s.error_end = 0
             s.capture.reset()
-            s.engine.polish = s.v02 && s.settings.polish && s.polish.enabled
+            s.engine.polish = s.v02 && s.settings.polish
             vox.contracts.Mic.start(s.settings.device_id) ?? return .Some(.Failed { session_id, stage: .Mic })
         }
         .StopMic { .. } => {
@@ -206,9 +199,10 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
         }
         .KillWorker => if s.worker.take() is .Some(_) { vox.contracts.AsrLink.kill() }
         .Polish { session_id, text } => {
-            let key = vox.contracts.Secrets.get("polish") ?? Option.None
+            let key = vox.contracts.Secrets.get(POLISH_KEY) ?? Option.None
             let .Some(token) = key else { return .Some(.PolishFailed { session_id }) }
-            if !s.client.start(session_id, s.polish, token, text) { return .Some(.PolishFailed { session_id }) }
+            let polish = vox.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
+            if !s.client.start(session_id, polish, token, text) { return .Some(.PolishFailed { session_id }) }
             s.polish_end = now + POLISH_MS
         }
         .CancelPolish { session_id } => s.client.cancel(session_id)
@@ -235,7 +229,7 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
 priv fn Session.warm(mut s: Session) -> bool needs { Effects } {
     let .Some(id) = s.settings.active_model.clone() else { return false }
     let .Some(model) = Store.resolve(id) else { return false }
-    if model.backend is .Whisper && !s.v02 { return false }
+    if model.backend is .Whisper | .Qwen && !s.v02 { return false }
     // `WorkerExited` names no session. Whatever a killed worker left behind must not reach this one.
     if s.worker is .None {
         for _ in 0..vox.contracts.CONTROL_QUEUE {

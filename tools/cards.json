@@ -74,6 +74,12 @@
     "N2": {
       "allow": ["native/asr/*.blood", "native/asr/csrc/voice_asr.c", "native/asr_client/*.blood"]
     },
+    "N3": {
+      "allow": ["native/whisper/*.blood", "native/whisper/csrc/voice_whisper.cpp", "native/whisper/csrc/whisper_bridge.h", "native/whisper/build-native", "native/whisper/pins.json"]
+    },
+    "N4": {
+      "allow": ["native/qwen_asr/*.blood", "native/qwen_asr/csrc/qwen.c", "native/qwen_asr/smoke.py", "native/qwen_asr/README.md"]
+    },
     "U1": {
       "allow": ["ui/pill/pill.blood", "ui/pill/motion.blood"],
       "prepare": ["ui/pill/pill.blood", "ui/pill/pill_tests.blood", "ui/pill/motion.blood", "ui/pill/motion_tests.blood", "ui/pill/headless.blood", "fixtures/ui/pill/**"],

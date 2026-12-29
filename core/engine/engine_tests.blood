@@ -152,3 +152,15 @@ test "cancel during polish suppresses late completion" {
     assert e.phase is .Idle
     assert e.step(.Polished { session_id: 1, text: "late" }, 7).len() == 0
 }
+
+test "an outdated worker is unloaded only between sessions" {
+    let e = Engine {}
+    assert e.step(.Unload, 1).len() == 0
+    let _ = e.step(.KeyDown, 2)
+    let id = e.session_id
+    let _ = e.step(.MicReady { session_id: id }, 3)
+    let _ = e.step(.KeyUp, 4)
+    assert e.step(.Unload, 5).len() == 0 && !(e.worker is .Absent)
+    let _ = e.step(.Text { session_id: id, text: "" }, 6)
+    assert e.step(.Unload, 7) == [Action.KillWorker] && e.worker is .Absent
+}

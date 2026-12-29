@@ -6,7 +6,36 @@ import tarfile
 from pathlib import Path
 
 
+def folder(root: Path, scenario: str) -> None:
+    """Archives for a policy that expects root/tokenizer/vocab."""
+    with tarfile.open(root / scenario, mode="w:bz2") as archive:
+
+        def add(name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> None:
+            entry = tarfile.TarInfo(name)
+            entry.type, entry.linkname = kind, link
+            entry.size = 3 if kind == tarfile.REGTYPE else 0
+            archive.addfile(entry, io.BytesIO(b"abc"))
+
+        add("root/", tarfile.DIRTYPE)
+        if scenario == "folder-link":
+            add("root/tokenizer", tarfile.SYMTYPE, "../outside")
+        elif scenario != "folder-late":
+            add("root/tokenizer/", tarfile.DIRTYPE)
+        add("root/tokenizer/vocab")
+        if scenario == "folder-late":
+            add("root/tokenizer/", tarfile.DIRTYPE)
+        elif scenario == "folder-extra":
+            add("root/tokenizer/other")
+        elif scenario == "folder-climb":
+            add("root/tokenizer/../../outside")
+        elif scenario == "folder-file-link":
+            add("root/tokenizer/link", tarfile.SYMTYPE, "vocab")
+
+
 def build(root: Path, scenario: str) -> None:
+    if scenario.startswith("folder"):
+        folder(root, scenario)
+        return
     payload = b"abc"
     mode = "w" if scenario == "plain" else "w:bz2"
     with tarfile.open(root / scenario, mode=mode) as archive:

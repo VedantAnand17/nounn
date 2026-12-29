@@ -5,14 +5,15 @@ priv fn trusted(v02: bool = false) -> Inventory needs { std.sys.Fs } fails { Sto
               std.sys.Fs.read_text("core/models/archive-policy.json")?, v02)?
 }
 
-test "pins agree with F0 and Whisper is unavailable to every V0.1 lookup" {
+test "pins agree with F0, and V0.1 lookups know neither Whisper nor Qwen" {
     provide { std.sys.SystemFs } {
         let inv = trusted()?
-        assert inv.rows().len() == 3 && trusted(true)?.rows().len() == 6
+        assert inv.rows().len() == 3 && trusted(true)?.rows().len() == 7
         for i in 0..2 { assert inv.entries[i].model.files.contains("encoder.int8.weights") }
         let id = "whisper-base-en-q5_1"
         assert try { inv.select(.Some(id.clone()))?; false } catch { StoreError.Denied => true, _ => ? }
         assert try { let _ = inv.load("dir", id)?; false } catch { StoreError.Denied => true, _ => ? }
+        assert try { inv.select(.Some("qwen3-asr-0.6b-int8"))?; false } catch { StoreError.Denied => true, _ => ? }
         assert !inv.can_delete(id) && !inv.can_delete("silero_vad.onnx")
     }
 }
@@ -27,6 +28,24 @@ test "only unique safe IDs and schema one are accepted" {
         catalog.models[0].id = "valid"
         catalog.schema_version = 2
         assert try { let _ = parse_catalog(std.json.encode(catalog))?; false } catch { StoreError.Invalid => true, _ => ? }
+    }
+}
+
+test "only the tokenizer of Qwen may sit in a folder, which the policy must list" {
+    provide { std.sys.SystemFs } {
+        let json = std.sys.Fs.read_text("core/models/models.json")?
+        let policy = std.sys.Fs.read_text("core/models/archive-policy.json")?
+        let .Some(job) = trusted(true)?.entries[6].archive.clone() else { assert false; return }
+        assert job.required.map({ f => f.name.clone() }).filter({ n => n.starts_with("tokenizer/") }).len() == 3
+        for name in ["tokenizer/../merges.txt", "tokenizer/a/merges.txt", "tokenizer//merges.txt", "/tokenizer/merges.txt", "tokenizer/.hidden", "tokenizer/", "test_wavs/merges.txt"] {
+            assert try { let _ = parse_catalog(json.replace("tokenizer/merges.txt", name))?; false } catch { StoreError.Invalid => true, _ => ? }
+        }
+        let catalog = parse_catalog(json)?
+        catalog.models[2].files.push("tokenizer/merges.txt")
+        assert try { let _ = parse_catalog(std.json.encode(catalog))?; false } catch { StoreError.Invalid => true, _ => ? }
+        let unlisted = policy.replace("\"tokenizer\",", "")
+        assert unlisted != policy
+        assert try { let _ = inventory(json, unlisted, true)?; false } catch { StoreError.Invalid => true, _ => ? }
     }
 }
 

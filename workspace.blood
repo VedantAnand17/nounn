@@ -11,6 +11,8 @@ Workspace {
         "core/polish"
         "native/mic"
         "native/asr"
+        "native/whisper"
+        "native/qwen_asr"
         "native/asr_client"
         "os/net"
         "os/linux/portal"

@@ -381,6 +381,7 @@ All sizes and hashes below were matched against the GitHub and Hugging Face APIs
 | Whisper base.en q5_1 | V0.2 | 59,721,011 | same | 200-400 MiB, estimate |
 | Whisper small.en q5_1 | V0.2 | 190,098,681 | same | 400-750 MiB, estimate |
 | Whisper large-v3-turbo q5_0 | V0.2 | 574,041,195 | same | 1-2 GiB, estimate |
+| Qwen3-ASR 0.6B int8 | V0.2 | 878,702,423 | 987 MB | 1.4 GiB peak, run here |
 
 Whisper publishes `base.en` and `small.en` as **q5_1**. Only `large-v3-turbo` is q5_0.
 
@@ -462,6 +463,10 @@ Silero is bundled with the app, pinned by `tools/fetch-native`.
 
 Silero VAD: `silero_vad.onnx` from the same `asr-models` release, SHA-256
 `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`.
+
+Qwen3-ASR joined for V0.2 as `sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2` from the same release, SHA-256
+`393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96`.
+Its `tokenizer` folder is the only one that an installed model may have.
 
 ### Install rules
 

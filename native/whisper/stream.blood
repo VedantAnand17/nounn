@@ -1,0 +1,108 @@
+/// Speech is collected without its pauses and decoded in one piece.
+/// Whisper always computes a whole 30 s window, so many short decodes cost more and read worse.
+namespace vox.whisper
+
+/// Silero consumes 32 ms windows, independent of the incoming frame sizes.
+const WINDOW: u64 = 512
+const THRESHOLD: f32 = 0.5
+/// Windows of speech before it counts, 160 ms.
+const ONSET: u64 = 5
+const RELEASE_MS: u32 = 400
+/// Sound kept from before the first of those windows, 200 ms.
+const LOOKBACK: u64 = 3_200 + ONSET * WINDOW
+/// Silence dropped after the release delay, all but 150 ms.
+const TRIM: u64 = 4_000
+/// From 20 s on, a pause is a good moment to decode while the user still speaks.
+const ENOUGH: u64 = 320_000
+/// 28 s without one: cut at the quietest moment since then. The window holds 30 s.
+const FULL: u64 = 448_000
+
+struct Utterance {
+    prompt: str
+    pending: Vec<f32> = []
+    history: audio.Ring
+    endpoint: audio.LiveVadEndpoint
+    voiced: u64 = 0
+    speaking: bool = false
+    speech: Vec<f32> = []
+    quiet: f32 = 1.0
+    cut: u64 = 0
+    text: str = ""
+}
+
+fn Utterance.new(prompt: str) -> Utterance {
+    Utterance { prompt: prompt.clone(), history: audio.Ring.new(LOOKBACK)
+        endpoint: audio.LiveVadEndpoint.new(THRESHOLD, -1.0, 32) }
+}
+
+fn append_text(mut u: Utterance, part: str) fails { NativeError } {
+    let words = part.trim()
+    if words.len() == 0 { return }
+    if u.text.len() + words.len() + 1 > vox.contracts.MAX_FRAME - 8 {
+        fail NativeError { code: -7 }
+    }
+    u.text = if u.text.len() == 0 { words.clone() } else { "${u.text} ${words}" }
+}
+
+fn transcribe(mut u: Utterance, r: Recognizer, n: u64) needs { VxWhisper } fails { NativeError } {
+    if n == 0 { return }
+    let part = r.decode(u.speech.view_of()[0..n], u.prompt)?
+    append_text(mut u, part)?
+    u.speech = u.speech.slice(n, u.speech.len())
+    u.quiet = 1.0
+}
+
+fn window(mut u: Utterance, d: Detector, r: Recognizer, samples: [f32]) needs { VxWhisper } fails { NativeError } {
+    let p = VxWhisper.vad_feed(d.handle, samples)
+    if p < 0.0 { fail NativeError { code: -7 } }
+    let voiced = u.endpoint.step(p) == 1
+    if !u.speaking {
+        u.history.push_overwrite(samples)
+        u.voiced = if voiced { u.voiced + 1 } else { 0 }
+        if u.voiced < ONSET { return }
+        let before: Vec<f32> = Vec.filled(u.history.len(), 0.0)
+        let _ = u.history.snapshot_tail(before.len(), mut before)
+        u.history.clear()
+        u.speech.append_copy(before)
+        u.speaking = true
+        return
+    }
+    u.speech.append_copy(samples.to_vec())
+    let n = u.speech.len()
+    if !voiced && u.endpoint.tail_settled(RELEASE_MS) {
+        u.history.push_overwrite(u.speech.view_of()[n - TRIM..n])
+        u.speech = u.speech.slice(0, n - TRIM)
+        u.speaking = false
+        u.voiced = 0
+        if n - TRIM >= ENOUGH { transcribe(mut u, r, n - TRIM)? }
+        return
+    }
+    if n >= ENOUGH && p <= u.quiet {
+        u.quiet = p
+        u.cut = n
+    }
+    if n >= FULL {
+        let cut = u.cut
+        transcribe(mut u, r, cut)?
+    }
+}
+
+fn accept(mut u: Utterance, d: Detector, r: Recognizer, samples: Vec<f32>) needs { VxWhisper } fails { NativeError } {
+    let buf = std.mem.replace(mut u.pending, [])
+    buf.append_copy(samples)
+    let at: u64 = 0
+    while at + WINDOW <= buf.len() {
+        window(mut u, d, r, buf.view_of()[at..at + WINDOW])?
+        at += WINDOW
+    }
+    u.pending = buf.slice(at, buf.len())
+}
+
+fn finish(mut u: Utterance, d: Detector, r: Recognizer) needs { VxWhisper } fails { NativeError } {
+    if u.pending.len() > 0 {
+        let pad: Vec<f32> = Vec.filled(WINDOW - u.pending.len(), 0.0)
+        accept(mut u, d, r, pad)?
+    }
+    let n = u.speech.len()
+    transcribe(mut u, r, n)?
+}

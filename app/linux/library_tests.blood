@@ -223,3 +223,36 @@ test "the relay hands archive jobs over and brings their end back" {
         assert relay.with_mutex { mut r => r.archive.take() } == .Some(.Failed { code: -1 })
     }
 }
+
+test "settings from before 0.2 keep every choice and gain an empty polish setup" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let records = Records { path: "${tmp.path()}/vox.db" }
+        records.prepare()?
+        records.save_settings(r#"{"chord":"Alt_R","mode":"Hold","device_id":"","unload_ms":60000,"polish":false,"paste":"CtrlV","active_model":null}"#)?
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let want = first_settings()
+        want.chord = "Alt_R"
+        assert shelf.with_mutex { mut l => l.settings == want } && want.polish_endpoint == ""
+        want.polish_endpoint = "https://host/v1"
+        want.polish_model = "small"
+        shelf.with_mutex { mut l => l.save(want)? }
+        let again = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move again)
+        assert again.with_mutex { mut l => l.settings == want }
+    }
+}
+
+fn writes(to_text: str, enabled: bool = true) -> vox.store.Rule { vox.store.Rule { id: 1, from_text: "x", to_text: to_text.clone(), enabled } }
+
+test "the hint for Whisper holds each enabled word once and never outgrows its window" {
+    assert prompt([]) == ""
+    assert prompt([writes("kubectl"), writes(" T3 Code "), writes("off", false), writes(""), writes("a\nb"), writes("x".repeat(49)), writes("kubectl"), writes("Qwen")]) == "Glossary: T3 Code, kubectl, Qwen."
+    let many: Vec<vox.store.Rule> = []
+    for i in 0..300 { many.push(writes("word$i")) }
+    let words = std.text.split(prompt(many), ", ")
+    assert words.len() == 50 && words[49] == "word299." && words[0] == "Glossary: word250"
+    assert tokens("日本") == 8
+}

@@ -26,7 +26,8 @@ pub struct Pill { pub session_id: u64, pub face: Face, pub level: f32 }
 @derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct OpenMain { pub tab: Tab }
 
-/// `unload_ms` of `.None` means never.
+/// `unload_ms` of `.None` means never. The polish key is no setting: it goes to `Secrets`.
+/// The defaults are for settings stored before these fields existed. The wire needs every field.
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Settings {
     pub chord: str
@@ -36,6 +37,8 @@ pub struct Settings {
     pub polish: bool
     pub paste: PasteChord
     pub active_model: Option<str>
+    pub polish_endpoint: str = ""
+    pub polish_model: str = ""
 }
 
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
@@ -78,6 +81,7 @@ pub struct Cursor { pub at_ms: i64, pub id: i64 }
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Rule { pub id: i64, pub from_text: str, pub to_text: str, pub enabled: bool }
 
+/// `polish_key` tells whether a key is stored, never which.
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Snapshot {
     pub revision: u64
@@ -88,12 +92,14 @@ pub struct Snapshot {
     pub history: Vec<HistoryRow>
     pub next: Option<Cursor>
     pub rules: Vec<Rule>
+    pub polish_key: bool = false
 }
 
-/// The variant is the wire `action`, its fields are the wire `args`.
+/// The variant is the wire `action`, its fields are the wire `args`. An empty `key` forgets the old one.
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub enum CommandAction {
     SetSettings { settings: Settings }
+    SetPolishKey { key: str }
     Download { id: str }
     CancelDownload { id: str }
     DeleteModel { id: str }

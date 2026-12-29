@@ -18,7 +18,7 @@ service StoreCtl {
 
 fn settings(mode: vox.contracts.ActivationMode) -> vox.contracts.Settings {
     vox.contracts.Settings { chord: "alt", mode, device_id: "mic", unload_ms: .Some(60_000), polish: true,
-        paste: .CtrlV, active_model: .Some("tiny") }
+        paste: .CtrlV, active_model: .Some("tiny"), polish_endpoint: "https://example.org/v1", polish_model: "cleanup" }
 }
 
 fn shelf_snapshot(st: Shelf) -> vox.contracts.Snapshot {
@@ -69,9 +69,7 @@ fn session(v02: bool) -> Session needs { Store } fails { vox.contracts.HostError
 
 fn polishing() -> Session needs { Store, vox.fakes.SecretsCtl } fails { vox.contracts.HostError } {
     vox.fakes.SecretsCtl.seed("polish", "key")
-    let s = session(true)?
-    s.polish = vox.polish.Settings { enabled: true, endpoint: "https://example.org/v1", model: "cleanup" }
-    s
+    session(true)?
 }
 
 fn edge(mut s: Session, e: vox.contracts.HotkeyEdge, now: u64) needs { Play } {
@@ -229,8 +227,11 @@ test "polish replaces the text and every failure injects the raw transcript" {
 test "polish stays off without its switch, its key or V0.2" {
     for off in 0u64..3 {
         provide { Desk } {
-            let s = if off == 0 { session(false)? } else { session(true)? }
-            s.polish = vox.polish.Settings { enabled: off != 1, endpoint: "https://example.org/v1", model: "m" }
+            let chosen = settings(.Hold)
+            chosen.polish = off != 1
+            StoreCtl.put_settings(chosen)
+            if off != 2 { vox.fakes.SecretsCtl.seed("polish", "key") }
+            let s = session(off != 0)?
             dictate(mut s, 1_000)
             answer(mut s, "raw", 2_100)
             assert s.phase() is .Idle && vox.fakes.InjectorCtl.sent() == ["Raw"]
