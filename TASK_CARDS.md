@@ -135,6 +135,7 @@ Print `GATE OK` only after all applicable checks pass.
    Fetch enough history, compute `git merge-base HEAD <target-ref>` and run `python3 tools/owns.py <merge-base> <card-id>` using the current Python interpreter.
    Use the base revision's policy and checker in CI, with reviewed bootstrap configuration for F0 through F2.
    Never accept branch-provided globs or a worker-selected tier in CI.
+   In CI, a push to `main` without an assignment runs under the `Main` card, and a pull request without one fails.
    For prepared cards verify the trusted Strong preparation commit descends from the merge base and is an ancestor of HEAD.
    Check base to preparation against the Strong allowlist and preparation to HEAD plus local edits against the worker allowlist.
    Reject missing or untrusted preparation IDs.
