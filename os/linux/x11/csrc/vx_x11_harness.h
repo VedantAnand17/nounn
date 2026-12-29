@@ -122,13 +122,14 @@ static void client_pump(Client *c) {
     }
 }
 
-/* The server resets when its last client leaves, which would cut off a test that just connected.
- * A client that stays behind on paper prevents that. */
-static void no_reset(void) {
-    Display *dpy = XOpenDisplay(NULL);
-    if (!dpy) return;
-    XSetCloseDownMode(dpy, RetainPermanent);
-    XCloseDisplay(dpy);
+/* The server resets when its last client leaves, and refuses new ones for that moment. Once
+ * this one is in, it cannot reset. */
+static bool first_client(Client *c) {
+    for (int i = 0; i < 200; i++) {
+        if (client_open(c)) return true;
+        usleep(10000);
+    }
+    return false;
 }
 
 static Client *client(uint64_t desk, bool other) {
@@ -145,8 +146,7 @@ uint64_t vx_x11_desk_open(void) {
     if (!d) return 0;
     d->lock = open(auth, O_RDONLY | O_CLOEXEC);
     XSetErrorHandler(on_error);
-    no_reset();
-    if (d->lock < 0 || flock(d->lock, LOCK_EX) != 0 || !client_open(&d->app) || !client_open(&d->other)) {
+    if (d->lock < 0 || flock(d->lock, LOCK_EX) != 0 || !first_client(&d->app) || !client_open(&d->other)) {
         client_close(&d->app);
         client_close(&d->other);
         if (d->lock >= 0) close(d->lock);
