@@ -20,6 +20,9 @@
     "**/abi_tests.blood"
   ],
   "cards": {
+    "Main": {
+      "allow": ["**"]
+    },
     "Brand": {
       "allow": [
         "README.md", "THIRD_PARTY.md", "branding/**", "docs/brand/**", "docs/licenses/*", "site/**",

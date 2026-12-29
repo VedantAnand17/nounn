@@ -168,6 +168,21 @@ class PrivateCopy(unittest.TestCase):
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("rules_tests", rejected.stderr)
 
+    def test_main_card_covers_all_but_the_abi(self):
+        git = owns.git
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "local@example.invalid")
+        git("config", "user.name", "test")
+        git("add", ".")
+        git("commit", "-qm", "foundation")
+        base = git("rev-parse", "HEAD")
+        for path in ("README.md", "ui/pill/pill.blood", "tools/gate"):
+            Path(path).write_text("changed")
+        owns.check(base, "Main", "")
+        Path("native/mic/csrc/voice_bridge.h").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "voice_bridge"):
+            owns.check(base, "Main", "")
+
     def test_gate_rejects_drift_before_blood(self):
         git = owns.git
         git("init", "-q", "-b", "foundation")

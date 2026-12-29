@@ -58,6 +58,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           # Maintainer-controlled JSON keyed by PR number or push SHA.
+          # A push to main without an entry runs under the Main card.
           ASSIGNMENTS: ${{ vars.VOX_ASSIGNMENTS }}
           ASSIGNMENT: ${{ github.event.pull_request.number || github.sha }}
         run: |
@@ -77,7 +78,11 @@ jobs:
             # Permission tests need file modes to apply, and root normally skips them.
             setpriv --bounding-set=-dac_override,-dac_read_search python3 - "$trusted/gate" <<'PY'
           import json, os, sys
-          assignment = json.loads(os.environ["ASSIGNMENTS"])[os.environ["ASSIGNMENT"]]
+          assignment = json.loads(os.environ["ASSIGNMENTS"] or "{}").get(os.environ["ASSIGNMENT"])
+          if assignment is None:
+              if os.environ["GITHUB_EVENT_NAME"] != "push":
+                  sys.exit("Add this pull request's number and card to the VOX_ASSIGNMENTS variable.")
+              assignment = {"card": "Main"}
           os.environ["VOX_CARD"] = assignment["card"]
           os.environ["VOX_PREP"] = assignment.get("prep", "")
           os.execv(sys.executable, [sys.executable, sys.argv[1]])
