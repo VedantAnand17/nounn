@@ -90,7 +90,7 @@ blood pkg fetch
 python3 tools/gate
 
 # 4. Build the desktop binaries
-blood build vox.app.linux --release
+blood build vox.app.linux.main --release
 ```
 
 > **Bare-modifier shortcuts (`vox-keys`):** Choosing a bare modifier like `Right Alt` opts into supervised exclusive keyboard forwarding (`evdev` + `/dev/uinput`) with zero desktop keymap changes. **Hold both Shift keys and press Escape (`LShift + RShift + Esc`)** at any time to immediately release every keyboard. Choose `F8` or a portal chord if you prefer shortcuts without keyboard forwarding.
