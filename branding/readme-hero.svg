@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" fill="none">
+  <title>vox — Hold a key. Speak. It types.</title>
+  <defs>
+    <linearGradient id="rh-bg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b0c12"/>
+      <stop offset="100%" stop-color="#08090d"/>
+    </linearGradient>
+    <linearGradient id="rh-frame" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#4fd8f0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+    <radialGradient id="rh-glow" cx="925" cy="180" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4fd8f0" stop-opacity="0.20"/>
+      <stop offset="55%" stop-color="#6ff5c0" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#090a0e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rh-mark" x1="4" y1="14" x2="60" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4fd8f0"/>
+      <stop offset="50%" stop-color="#6ff5c0"/>
+      <stop offset="100%" stop-color="#4fd8f0"/>
+    </linearGradient>
+    <linearGradient id="rh-pill-rim" x1="725" y1="146" x2="1125" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#4fd8f0" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#6ff5c0" stop-opacity="0.26"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Self-framed obsidian instrument panel (reads crisply on both GitHub Light & Dark) -->
+  <rect x="1" y="1" width="1198" height="358" rx="18" fill="url(#rh-bg)" stroke="url(#rh-frame)" stroke-width="1.5"/>
+
+  <!-- Subtle architectural grid lines -->
+  <g stroke="#ffffff" stroke-opacity="0.055" stroke-width="1">
+    <line x1="650" y1="1" x2="650" y2="359"/>
+    <line x1="1" y1="294" x2="650" y2="294"/>
+  </g>
+
+  <!-- Right-side acoustic bloom -->
+  <circle cx="925" cy="180" r="220" fill="url(#rh-glow)"/>
+
+  <!-- Left column: Brand Identity + Headline -->
+  <g transform="translate(56 44)">
+    <!-- Logo mark + handcrafted geometric lowercase wordmark -->
+    <g transform="scale(0.66)">
+      <circle cx="32" cy="13" r="4.2" fill="#ff6b61"/>
+      <rect x="4"  y="14" width="8" height="20" rx="4" fill="url(#rh-mark)" opacity="0.82"/>
+      <rect x="16" y="19" width="8" height="28" rx="4" fill="url(#rh-mark)" opacity="0.94"/>
+      <rect x="28" y="25" width="8" height="31" rx="4" fill="#6ff5c0"/>
+      <rect x="40" y="19" width="8" height="28" rx="4" fill="url(#rh-mark)" opacity="0.94"/>
+      <rect x="52" y="14" width="8" height="20" rx="4" fill="url(#rh-mark)" opacity="0.82"/>
+    </g>
+    <g fill="#f4f4f7" transform="translate(-8 -11) scale(0.95)">
+      <path d="M 66 22 L 71.1 22 L 77.5 39.8 L 83.9 22 L 89 22 L 80.2 45 L 74.8 45 Z"/>
+      <path fill-rule="evenodd" d="M 105.5 21.5 C 113.5 21.5 118.4 26.2 118.4 33.5 C 118.4 40.8 113.5 45.5 105.5 45.5 C 97.5 45.5 92.6 40.8 92.6 33.5 C 92.6 26.2 97.5 21.5 105.5 21.5 Z M 105.5 25.6 C 100.2 25.6 97.2 28.6 97.2 33.5 C 97.2 38.4 100.2 41.4 105.5 41.4 C 110.8 41.4 113.8 38.4 113.8 33.5 C 113.8 28.6 110.8 25.6 105.5 25.6 Z"/>
+      <path d="M 123.5 22 L 128.9 22 L 135 30.1 L 141.1 22 L 146.5 22 L 137.8 33.5 L 146.5 45 L 141.1 45 L 135 36.9 L 128.9 45 L 123.5 45 L 132.2 33.5 Z"/>
+    </g>
+    <!-- Pill status chip -->
+    <rect x="148" y="7" width="164" height="26" rx="13" fill="#151821" stroke="#ffffff" stroke-opacity="0.11" stroke-width="1"/>
+    <circle cx="163" cy="20" r="3.2" fill="#34d399"/>
+    <text x="174" y="24" fill="#a1a7b8" font-family="'Geist Mono', 'JetBrains Mono', 'Hack Nerd Font Mono', ui-monospace, monospace" font-size="11.5" font-weight="500">MIT · BLOOD 0.0.25</text>
+
+    <!-- Headline & subhead -->
+    <text x="0" y="106" fill="#f4f4f7" font-family="'Inter', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif" font-size="44" font-weight="600" letter-spacing="-0.032em">Hold a key. Speak. It types.</text>
+    <text x="0" y="148" fill="#a1a7b8" font-family="'Inter', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="400">Native GPU push-to-talk dictation — 100% local, zero Electron.</text>
+    <text x="0" y="176" fill="#7b8299" font-family="'Inter', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="400">Whisper Turbo · Parakeet v3 · Qwen3-ASR · Moonshine Tiny</text>
+  </g>
+
+  <!-- Bottom-left telemetry strip (single text + tspan for font-metric safety across platforms) -->
+  <text x="56" y="332" font-family="'Geist Mono', 'JetBrains Mono', 'Hack Nerd Font Mono', ui-monospace, monospace" font-size="13" font-weight="500">
+    <tspan fill="#6ff5c0">14.5 MiB</tspan><tspan fill="#7b8299"> idle</tspan>
+    <tspan fill="#ffffff" fill-opacity="0.24" dx="12">·</tspan>
+    <tspan fill="#4fd8f0" dx="12">356 ms</tspan><tspan fill="#7b8299"> GPU</tspan>
+    <tspan fill="#ffffff" fill-opacity="0.24" dx="12">·</tspan>
+    <tspan fill="#f4f4f7" dx="12">50 MiB</tspan><tspan fill="#7b8299"> disk</tspan>
+    <tspan fill="#ffffff" fill-opacity="0.24" dx="12">·</tspan>
+    <tspan fill="#34d399" dx="12">33 µs</tspan><tspan fill="#7b8299"> key swallow</tspan>
+  </text>
+
+  <!-- Right column (centered around x=925): Live Pill State Progression -->
+  <!-- Subtle flow guide lines -->
+  <g stroke="#ffffff" stroke-opacity="0.10" stroke-width="1" stroke-dasharray="3 4">
+    <line x1="925" y1="100" x2="925" y2="140"/>
+    <line x1="864" y1="212" x2="864" y2="250"/>
+    <line x1="1032" y1="212" x2="1032" y2="250"/>
+  </g>
+
+  <!-- 1. Top centered mini pill: Arming / Starting (Amber) -->
+  <g transform="translate(845 60)" opacity="0.92">
+    <rect x="0" y="0" width="160" height="36" rx="18" fill="#0c0d12" stroke="#f7b955" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="24" cy="18" r="6.5" fill="#f7b955" fill-opacity="0.22"/>
+    <circle cx="24" cy="18" r="3.6" fill="#f7b955"/>
+    <text x="40" y="22.5" fill="#f4f4f7" fill-opacity="0.92" font-family="'Inter', 'Geist', -apple-system, sans-serif" font-size="13" font-weight="500">Starting</text>
+    <circle cx="102" cy="18.5" r="1.7" fill="#f4f4f7" fill-opacity="0.85"/>
+    <circle cx="109" cy="18.5" r="1.7" fill="#f4f4f7" fill-opacity="0.50"/>
+    <circle cx="116" cy="18.5" r="1.7" fill="#f4f4f7" fill-opacity="0.25"/>
+    <circle cx="140" cy="18" r="9.5" fill="#ffffff" fill-opacity="0.07"/>
+    <path d="M 137 15 L 143 21 M 143 15 L 137 21" stroke="#f4f4f7" stroke-opacity="0.55" stroke-width="1.3" stroke-linecap="round"/>
+  </g>
+
+  <!-- 2. Center hero pill: Listening (24-bar Cyan->Mint waveform, centered at x=925) -->
+  <g transform="translate(725 144)">
+    <rect x="-4" y="5" width="408" height="72" rx="36" fill="#000000" fill-opacity="0.45"/>
+    <rect x="0" y="0" width="400" height="68" rx="34" fill="#0c0d12" stroke="url(#rh-pill-rim)" stroke-width="1.6"/>
+    <rect x="2" y="2" width="396" height="64" rx="32" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+    <!-- Coral REC orb -->
+    <circle cx="38" cy="34" r="11" fill="#ff6b61" fill-opacity="0.22"/>
+    <circle cx="38" cy="34" r="6" fill="#ff6b61"/>
+    <!-- 24-bar parabolic waveform -->
+    <g transform="translate(66 34)">
+      <rect x="0.0"   y="-2.4"  width="4.6" height="4.8"  rx="2.3" fill="#71a0c8"/>
+      <rect x="8.2"   y="-3.3"  width="4.6" height="6.6"  rx="2.3" fill="#6baacf"/>
+      <rect x="16.4"  y="-5.6"  width="4.6" height="11.2" rx="2.3" fill="#5ebfde"/>
+      <rect x="24.6"  y="-6.9"  width="4.6" height="13.8" rx="2.3" fill="#56cce8"/>
+      <rect x="32.8"  y="-10.0" width="4.6" height="20.0" rx="2.3" fill="#53dbeb"/>
+      <rect x="41.0"  y="-13.4" width="4.6" height="26.8" rx="2.3" fill="#5de4db"/>
+      <rect x="49.2"  y="-10.6" width="4.6" height="21.2" rx="2.3" fill="#54dde8"/>
+      <rect x="57.4"  y="-16.5" width="4.6" height="33.0" rx="2.3" fill="#66edce"/>
+      <rect x="65.6"  y="-14.6" width="4.6" height="29.2" rx="2.3" fill="#60e7d7"/>
+      <rect x="73.8"  y="-18.4" width="4.6" height="36.8" rx="2.3" fill="#6bf2c6"/>
+      <rect x="82.0"  y="-17.1" width="4.6" height="34.2" rx="2.3" fill="#68eecb"/>
+      <rect x="90.2"  y="-19.5" width="4.6" height="39.0" rx="2.3" fill="#6ff5c0"/>
+      <rect x="98.4"  y="-19.5" width="4.6" height="39.0" rx="2.3" fill="#6ff5c0"/>
+      <rect x="106.6" y="-15.9" width="4.6" height="31.8" rx="2.3" fill="#64ebd0"/>
+      <rect x="114.8" y="-15.8" width="4.6" height="31.6" rx="2.3" fill="#64ebd1"/>
+      <rect x="123.0" y="-14.1" width="4.6" height="28.2" rx="2.3" fill="#5fe6d9"/>
+      <rect x="131.2" y="-16.7" width="4.6" height="33.4" rx="2.3" fill="#66edcd"/>
+      <rect x="139.4" y="-9.4"  width="4.6" height="18.8" rx="2.3" fill="#51daed"/>
+      <rect x="147.6" y="-11.9" width="4.6" height="23.8" rx="2.3" fill="#58e0e2"/>
+      <rect x="155.8" y="-10.0" width="4.6" height="20.0" rx="2.3" fill="#53dbea"/>
+      <rect x="164.0" y="-6.7"  width="4.6" height="13.4" rx="2.3" fill="#57cbe7"/>
+      <rect x="172.2" y="-4.8"  width="4.6" height="9.6"  rx="2.3" fill="#62b8d9"/>
+      <rect x="180.4" y="-3.0"  width="4.6" height="6.0"  rx="2.3" fill="#6da7cd"/>
+      <rect x="188.6" y="-2.4"  width="4.6" height="4.8"  rx="2.3" fill="#71a0c8"/>
+    </g>
+    <!-- Timer + Cancel -->
+    <text x="318" y="39" text-anchor="end" fill="#f4f4f7" fill-opacity="0.65" font-family="'Geist Mono', 'JetBrains Mono', 'Hack Nerd Font Mono', ui-monospace, monospace" font-size="15.5" font-weight="500">0:04</text>
+    <circle cx="358" cy="34" r="16" fill="#ffffff" fill-opacity="0.08"/>
+    <path d="M 353 29 L 363 39 M 363 29 L 353 39" stroke="#f4f4f7" stroke-opacity="0.65" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+
+  <!-- 3. Bottom centered row: Transcribing (Comet + cancel) + Done (Emerald Check) -->
+  <g transform="translate(766 254)" opacity="0.94">
+    <rect x="0" y="0" width="196" height="36" rx="18" fill="#0c0d12" stroke="#7f8ab8" stroke-opacity="0.44" stroke-width="1"/>
+    <!-- 9-bar comet matching draw_comet in pill.blood -->
+    <g transform="translate(18 18)">
+      <rect x="0"  y="-2.2" width="2" height="4.4"  rx="1" fill="#7f8ab8" fill-opacity="0.50"/>
+      <rect x="4"  y="-3.0" width="2" height="6.0"  rx="1" fill="#7696c2" fill-opacity="0.62"/>
+      <rect x="8"  y="-4.2" width="2" height="8.4"  rx="1" fill="#6aa9d0" fill-opacity="0.76"/>
+      <rect x="12" y="-5.8" width="2" height="11.6" rx="1" fill="#5bc2e2" fill-opacity="0.90"/>
+      <rect x="16" y="-7.0" width="2" height="14.0" rx="1" fill="#4fd8f0"/>
+      <rect x="20" y="-4.5" width="2" height="9.0"  rx="1" fill="#68aad2" fill-opacity="0.80"/>
+      <rect x="24" y="-2.5" width="2" height="5.0"  rx="1" fill="#7f8ab8" fill-opacity="0.52"/>
+      <rect x="28" y="-2.0" width="2" height="4.0"  rx="1" fill="#7f8ab8" fill-opacity="0.45"/>
+      <rect x="32" y="-2.0" width="2" height="4.0"  rx="1" fill="#7f8ab8" fill-opacity="0.45"/>
+    </g>
+    <text x="64" y="22.5" fill="#f4f4f7" fill-opacity="0.92" font-family="'Inter', 'Geist', -apple-system, sans-serif" font-size="13" font-weight="500">Transcribing</text>
+    <circle cx="176" cy="18" r="9.5" fill="#ffffff" fill-opacity="0.07"/>
+    <path d="M 173 15 L 179 21 M 179 15 L 173 21" stroke="#f4f4f7" stroke-opacity="0.55" stroke-width="1.3" stroke-linecap="round"/>
+  </g>
+
+  <g transform="translate(982 254)" opacity="0.96">
+    <rect x="0" y="0" width="102" height="36" rx="18" fill="#0c0d12" stroke="#34d399" stroke-opacity="0.54" stroke-width="1"/>
+    <path d="M 20.8 18.6 L 24.4 22.2 L 31.4 14.0" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="42" y="22.5" fill="#f4f4f7" fill-opacity="0.94" font-family="'Inter', 'Geist', -apple-system, sans-serif" font-size="13" font-weight="500">Done</text>
+  </g>
+</svg>

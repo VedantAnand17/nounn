@@ -1,4 +1,4 @@
-/// History: past dictations, newest first, one page at a time.
+/// History: scannable local transcript cards with tabular mono timestamps and quick Copy action.
 namespace vox.ui.main
 
 const PAGE: u32 = 50
@@ -9,25 +9,40 @@ pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
     let rows = s.snapshot.history
     let older = !s.drafts.is_empty() && s.drafts[0] != ""
     if rows.is_empty() && !older {
-        ui.kit.empty_state(mut v, "empty", "", "No dictations yet", "Hold your shortcut and speak. What you say is listed here.", "", DARK, .None)
+        let hint = chord_label(s.snapshot.settings.chord)
+        empty_card(mut v, "empty", EmptyCopy { title: "No dictations yet", detail: "Hold your shortcut and speak. Transcripts stay 100% local in SQLite.", hint })
         return
     }
     for i in newest_first(rows) {
         let r = rows[i]
-        v.row_ix(r.id.to_u64(), ui.Box {}) { mut v =>
-            card(mut v, "row", "", "") { mut v =>
-                let text = if r.final == "" { r.raw } else { r.final }
-                line(mut v, "text", clip(text, PREVIEW), about(r)) { mut v =>
-                    button(mut v, "copy", "Copy", .Secondary, .CopyHistory { id: r.id })
-                    button(mut v, "delete", "Delete", .Danger, .DeleteHistory { id: r.id })
-                }
-            }
-        }
+        v.row_ix(r.id.to_u64(), ui.Box {}) { mut v => draw_history_row(r, mut v) }
     }
-    v.row("pages", ui.Box { gap: 8.0 }) { mut v =>
+    v.row("pages", ui.Box { gap: SP_2 }) { mut v =>
         if older { button(mut v, "newest", "Newest", .Secondary, .ListHistory { before: .None, limit: PAGE }) }
         if s.snapshot.next is .Some(before) {
             button(mut v, "older", "Older", .Secondary, .ListHistory { before: .Some(before), limit: PAGE })
+        }
+    }
+}
+
+fn draw_history_row(r: vox.contracts.HistoryRow, mut v: ui.View<TabMsg>) {
+    let body_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_body() })
+    let time_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_mono(11.0) })
+    let text = if r.final == "" { r.raw } else { r.final }
+    card_plain(mut v, "row") { mut v =>
+        v.row("text", ui.Box { gap: SP_4, align: .Center, min_h: 32.0 }) { mut v =>
+            v.col("about", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("title", clip(text, PREVIEW), body_st)
+                v.row("meta", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+                    v.text("time", timestamp_utc(r), time_st)
+                    mono_chip(mut v, "dur", duration_str(r), .Neutral)
+                    if r.app != "" { badge(mut v, "app", clip(r.app, 20), .Cyan) }
+                }
+            }
+            v.row("controls", ui.Box { w: .Hug, gap: SP_2, align: .Center }) { mut v =>
+                button(mut v, "copy", "Copy", .Secondary, .CopyHistory { id: r.id })
+                button(mut v, "delete", "Delete", .Ghost, .DeleteHistory { id: r.id })
+            }
         }
     }
 }
@@ -50,9 +65,17 @@ fn newest_first(rows: Vec<vox.contracts.HistoryRow>) -> Vec<u64> {
     order
 }
 
+fn timestamp_utc(r: vox.contracts.HistoryRow) -> str {
+    let at = std.time.utc(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) })
+    "${std.time.format_civil(at, "%Y-%m-%d %H:%M")} UTC"
+}
+
+fn duration_str(r: vox.contracts.HistoryRow) -> str {
+    "${r.ms / 1_000}.${r.ms / 100 % 10} s"
+}
+
 /// "2026-12-29 14:05 UTC, Firefox, 3.2 s". A view has no time zone service.
 fn about(r: vox.contracts.HistoryRow) -> str {
-    let at = std.time.utc(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) })
     let app = if r.app == "" { "" } else { ", ${r.app}" }
-    "${std.time.format_civil(at, "%Y-%m-%d %H:%M")} UTC$app, ${r.ms / 1_000}.${r.ms / 100 % 10} s"
+    "${timestamp_utc(r)}$app, ${duration_str(r)}"
 }

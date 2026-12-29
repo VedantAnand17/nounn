@@ -257,3 +257,13 @@ test "a half-typed key survives a snapshot, and saved polish settings replace un
     take_snapshot(mut s, move next)
     assert s.drafts == ["", "small-1", "sk"]
 }
+
+test "general paste mode updates paste chord and keycap labels format cleanly" {
+    assert chord_label("Alt_R") == "Right Alt" && chord_label("Control_L") == "Left Ctrl" && chord_label("F8") == "F8"
+    let g = stage(1.0)
+    let p = Peer { s: sample(.Settings) }
+    show(mut g, p)
+    let want = edited(p.s, |mut n| { n.paste = .CtrlShiftV })
+    tap(mut g, mut p, page("settings").child("paste").child("chord").child("controls").child("pick").child("items").child("Ctrl+Shift+V"))
+    assert p.sent == [want]
+}

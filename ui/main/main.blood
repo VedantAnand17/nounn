@@ -1,4 +1,4 @@
-/// The main window shell: tab bar, child scopes, drafts and snapshot handling. No services.
+/// The main window shell: obsidian sidebar, live status pill, child scopes, drafts and snapshot handling.
 namespace vox.ui.main
 
 pub const W: f32 = 760.0
@@ -34,6 +34,13 @@ pub enum UiMsg {
 
 const TABS: [vox.contracts.Tab; 5] = [.Settings, .Models, .Dictionary, .History, .Permissions]
 const TAB_NAMES: [str; 5] = ["General", "Models", "Dictionary", "History", "Advanced"]
+const TAB_SUBS: [str; 5] = [
+    "Shortcut, activation mode, paste behavior, microphone, and memory."
+    "Local speech models, hardware acceleration, and downloads."
+    "Custom spellings and Whisper vocabulary prompt bias."
+    "Recent local dictations with instant copy."
+    "Optional BYOK polish, system readiness, and credits."
+]
 
 /// The state before `vox` sends its first snapshot, which revision 0 marks.
 pub fn new_state() -> UiState {
@@ -111,26 +118,167 @@ fn on_tab(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.CommandActio
 }
 
 pub fn draw(s: UiState, mut v: ui.View<UiMsg>) {
-    let t = ui.Theme.dark()
-    let page = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    v.col("main", ui.Box { h: .Fill, style: page }) { mut v =>
-        let active: u64 = 0
-        for i in 0..TABS.len() { if TABS[i] == s.tab { active = i } }
-        v.col("nav", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
-            ui.kit.tabs(mut v, "tabs", TAB_NAMES, active, .Underline, DARK, |i| .Select { tab: TABS[i] })
-        }
-        if s.error != "" {
-            v.col("alert", ui.Box { pad: ui.Insets.xy(20.0, 8.0) }) { mut v =>
-                ui.kit.callout(mut v, "error", .Danger, "", s.error, DARK)
-                v.describe_live_polite()
+    let root = v.style(ui.Style { bg: .Some(solid(BG_CANVAS)), color: .Some(solid(INK_PRIMARY)) })
+    let sep = v.style(ui.Style { bg: .Some(border_subtle()) })
+    v.row("main", ui.Box { h: .Fill, style: root }) { mut v =>
+        draw_sidebar(s, mut v)
+        v.col("sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: sep }) { mut v => v.decorative() }
+        v.col("content", ui.Box { h: .Fill }) { mut v =>
+            draw_header(s, mut v)
+            hairline(mut v, "rule")
+            if s.error != "" {
+                v.col("alert", ui.Box { pad: ui.Insets { left: SP_5, top: SP_3, right: SP_5, bottom: 0.0 } }) { mut v =>
+                    callout(mut v, "error", .Coral, "", s.error)
+                    v.describe_live_polite()
+                }
+            }
+            v.scroll("page", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(SP_5, SP_3) }) { mut v =>
+                if s.snapshot.revision == 0 {
+                    empty_card(mut v, "waiting", EmptyCopy { title: "Connecting to vox", detail: "Settings appear once the local daemon answers." })
+                } else { draw_tab(s, mut v) }
             }
         }
-        v.scroll("page", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(20.0, 16.0) }) { mut v =>
-            if s.snapshot.revision == 0 {
-                ui.kit.empty_state(mut v, "waiting", "", "Connecting to vox", "Settings appear once it answers.", "", DARK, .None)
-            } else { draw_tab(s, mut v) }
+    }
+}
+
+fn draw_sidebar(s: UiState, mut v: ui.View<UiMsg>) {
+    let rail = v.style(ui.Style { bg: .Some(solid(BG_PILL)), pad: ui.Insets.xy(SP_3, SP_4) })
+    let wordmark = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    v.col("nav", ui.Box { w: .Fixed(168.0), h: .Fill, gap: SP_4, style: rail }) { mut v =>
+        v.row("brand", ui.Box { gap: SP_2, align: .Center, pad: ui.Insets.xy(SP_1, 0.0) }) { mut v =>
+            draw_emblem(mut v, "emblem", 20.0)
+            v.text("name", "vox", wordmark)
+            v.spacer("push", .Fill, .Fixed(0.0))
+            mono_chip(mut v, "ver", VERSION, .Neutral)
+        }
+        v.col("tabs", ui.Box { gap: 2.0 }) { mut v =>
+            v.col("items", ui.Box { gap: 3.0 }) { mut v =>
+                for i in 0..TABS.len() {
+                    let selected = TABS[i] == s.tab
+                    v.col_ix(i, ui.Box {}) { mut v => draw_nav_item(TAB_NAMES[i], i, selected, mut v) }
+                }
+            }
+        }
+        v.spacer("fill", .Fixed(0.0), .Fill)
+        draw_status_pill(s, mut v)
+    }
+}
+
+fn draw_nav_item(label: str, index: u64, selected: bool, mut v: ui.View<UiMsg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { solid(BG_SURFACE_2) } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { solid(BG_SURFACE_2) } else { rgb(0xffffff, 0.05) })
+        pressed_bg: .Some(if selected { solid(BG_SURFACE_2) } else { ui.Color.clear() })
+        border: .Some(if selected { border_default() } else { ui.Color.clear() })
+        border_w: 1.0, radius: RAD_MD
+        pad: ui.Insets { left: 12.0, top: 7.0, right: 10.0, bottom: 7.0 }
+        color: .Some(solid(if selected { INK_PRIMARY } else { INK_SECONDARY }))
+        hover_color: .Some(solid(INK_PRIMARY))
+        font: if selected { font_body_medium() } else { font_body() }
+    })
+    v.stack("item", ui.Box { h: .Fixed(32.0) }) { mut v =>
+        v.button_box("tab", label, .Fill, .Fill, st, .Select { tab: TABS[index] })
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        if selected {
+            v.row("bar", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 3.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 2.5, 14.0), fill: solid(STATE_CYAN), radius: 1.25, pin_y: .Center })
+                v.decorative()
+            }
         }
     }
+}
+
+fn draw_status_pill(s: UiState, mut v: ui.View<UiMsg>) {
+    let (tone, text) = live_status(s)
+    let shell = v.style(ui.Style {
+        bg: .Some(solid(BG_SURFACE_1)), border: .Some(border_default()), border_w: 1.0
+        radius: RAD_LG, pad: ui.Insets.xy(10.0, 9.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_badge() })
+    let sub_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_mono(10.5) })
+    v.col("status", ui.Box { gap: 5.0, style: shell }) { mut v =>
+        v.row("top", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.row("led", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0) }) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 7.0, 7.0), fill: tone_ink(tone), radius: 3.5 })
+                v.decorative()
+            }
+            v.text("label", clip(text, 18), title_st)
+        }
+        let key_text = if s.snapshot.revision == 0 { "Waiting…" } else { "${chord_label(s.snapshot.settings.chord)} · ${mode_short(s.snapshot.settings.mode)}" }
+        v.text("meta", clip(key_text, 22), sub_st)
+    }
+}
+
+fn draw_header(s: UiState, mut v: ui.View<UiMsg>) {
+    let idx = tab_index(s.tab)
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_page_title() })
+    let sub_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+    v.row("header", ui.Box { gap: SP_3, align: .Center, pad: ui.Insets.xy(SP_5, 11.0) }) { mut v =>
+        v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", TAB_NAMES[idx], title_st)
+            v.text("sub", TAB_SUBS[idx], sub_st)
+        }
+        if s.snapshot.revision > 0 { draw_header_chip(s, mut v) }
+    }
+}
+
+fn draw_header_chip(s: UiState, mut v: ui.View<UiMsg>) {
+    match s.tab {
+        .Settings => keycap(mut v, "chip", chord_label(s.snapshot.settings.chord))
+        .Models => {
+            let (tone, text) = live_status(s)
+            dot_badge(mut v, "chip", clip(text, 22), tone)
+        }
+        .Dictionary => {
+            let n = enabled_rules_count(s.snapshot.rules)
+            let on_whisper = active_is_whisper(s.snapshot)
+            let label = if on_whisper { "Whisper prompt · $n synced" } else { "$n active rules" }
+            dot_badge(mut v, "chip", label, if n > 0 && on_whisper { .Emerald } else if n > 0 { .Cyan } else { .Neutral })
+        }
+        .History => mono_chip(mut v, "chip", "${s.snapshot.history.len()} shown", .Neutral)
+        .Permissions => dot_badge(mut v, "chip", if s.snapshot.settings.polish { "Polish On" } else { "100% Local" }, if s.snapshot.settings.polish { .Cyan } else { .Emerald })
+    }
+}
+
+fn tab_index(tab: vox.contracts.Tab) -> u64 {
+    for i in 0..TABS.len() { if TABS[i] == tab { return i } }
+    0
+}
+
+fn mode_short(m: vox.contracts.ActivationMode) -> str {
+    match m { .Hold => "Hold", .Toggle => "Toggle", .Lock => "Lock" }
+}
+
+fn live_status(s: UiState) -> (Tone, str) {
+    if s.snapshot.revision == 0 { return (.Neutral, "Connecting") }
+    for m in s.snapshot.models {
+        if m.state is .Downloading { return (.Amber, "Downloading") }
+        if m.state is .Verifying { return (.Cyan, "Verifying") }
+    }
+    if s.snapshot.settings.active_model is .Some(id) {
+        for m in s.snapshot.models {
+            if m.id == id { return (.Emerald, short_model_name(m.name)) }
+        }
+        return (.Emerald, "Ready")
+    }
+    (.Coral, "No model")
+}
+
+fn short_model_name(name: str) -> str {
+    if name == "Whisper large turbo" { return "Whisper turbo" }
+    name.clone()
+}
+
+fn enabled_rules_count(rules: Vec<vox.contracts.Rule>) -> u64 {
+    let n: u64 = 0
+    for r in rules { if r.enabled { n += 1 } }
+    n
+}
+
+fn active_is_whisper(snap: vox.contracts.Snapshot) -> bool {
+    let .Some(id) = snap.settings.active_model else { return false }
+    for m in snap.models { if m.id == id && m.backend is .Whisper { return true } }
+    false
 }
 
 fn draw_tab(s: UiState, mut v: ui.View<UiMsg>) {

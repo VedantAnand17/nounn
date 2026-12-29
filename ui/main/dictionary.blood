@@ -1,4 +1,4 @@
-/// Dictionary: replacements applied to every transcript.
+/// Dictionary: custom glossary replacements and Whisper prompt bias status.
 namespace vox.ui.main
 
 pub fn draw_dictionary(s: UiState, mut v: ui.View<TabMsg>) { draw_rules(s, V02, mut v) }
@@ -17,28 +17,48 @@ pub fn on_dictionary(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.C
 
 fn draw_rules(s: UiState, editable: bool, mut v: ui.View<TabMsg>) {
     if editable { draw_editor(s, mut v) } else {
-        ui.kit.callout(mut v, "later", .Info, "Coming in 0.2", "You will be able to replace words vox mishears.", DARK)
+        callout(mut v, "later", .Cyan, "Coming in 0.2", "You will be able to replace words vox mishears.")
     }
     if s.snapshot.rules.is_empty() {
-        if editable { ui.kit.empty_state(mut v, "empty", "", "No replacements yet", "Add a word vox gets wrong and what to write instead.", "", DARK, .None) }
+        if editable {
+            empty_card(mut v, "empty", EmptyCopy { title: "No glossary rules yet", detail: "Add domain names, acronyms, or terms vox mishears — e.g. \"vocks\" → \"vox\"." })
+        }
         return
     }
-    card(mut v, "rules", "Replacements", "") { mut v =>
+    let active_n = enabled_rules_count(s.snapshot.rules)
+    let note = if active_is_whisper(s.snapshot) {
+        "Applied after transcription and synced to Whisper's initial prompt ($active_n active)."
+    } else {
+        "Applied to every transcript ($active_n active). Also primes Whisper when selected."
+    }
+    card(mut v, "rules", "Glossary Rules", note) { mut v =>
         for i in 0..s.snapshot.rules.len() {
             let r = s.snapshot.rules[i]
+            if i > 0 { hairline(mut v, "sep-$i") }
             v.row_ix(r.id.to_u64(), ui.Box {}) { mut v => draw_rule(r, editable, mut v) }
         }
     }
 }
 
 fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
-    line(mut v, "rule", "${clip(r.from_text, 80)} → ${clip(r.to_text, 80)}", if r.enabled { "" } else { "Off" }) { mut v =>
-        if editable {
-            let flipped = r.clone()
-            flipped.enabled = !r.enabled
-            button(mut v, "enable", if r.enabled { "Turn off" } else { "Turn on" }, .Secondary, .SaveRule { rule: flipped })
-            ui.kit.button(mut v, "edit", "Edit", .{ size: .Sm }, DARK, .Edit { field: 2, text: "${r.id}" })
-            button(mut v, "delete", "Delete", .Danger, .DeleteRule { id: r.id })
+    let from_st = v.style(ui.Style { color: .Some(solid(if r.enabled { INK_SECONDARY } else { INK_DISABLED })), font: font_body() })
+    let arrow_st = v.style(ui.Style { color: .Some(solid(if r.enabled { STATE_CYAN } else { INK_DISABLED })), font: font_body_medium() })
+    let to_st = v.style(ui.Style { color: .Some(solid(if r.enabled { INK_PRIMARY } else { INK_MUTED })), font: font_body_medium() })
+    v.row("rule", ui.Box { gap: SP_3, align: .Center, min_h: 32.0 }) { mut v =>
+        v.row("about", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+            v.text("from", clip(r.from_text, 44), from_st)
+            v.text("arrow", "→", arrow_st)
+            v.text("to", clip(r.to_text, 44), to_st)
+            if !r.enabled { badge(mut v, "off", "Paused", .Neutral) }
+        }
+        v.row("controls", ui.Box { w: .Hug, gap: SP_2, align: .Center }) { mut v =>
+            if editable {
+                let flipped = r.clone()
+                flipped.enabled = !r.enabled
+                button(mut v, "enable", if r.enabled { "Pause" } else { "Enable" }, .Ghost, .SaveRule { rule: flipped })
+                btn(mut v, "edit", "Edit", .Secondary, false, .Edit { field: 2, text: "${r.id}" })
+                button(mut v, "delete", "Delete", .Danger, .DeleteRule { id: r.id })
+            }
         }
     }
 }
@@ -46,13 +66,15 @@ fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
 fn draw_editor(s: UiState, mut v: ui.View<TabMsg>) {
     let .Some(rule) = draft_rule(s) else { return }
     let fresh = rule.id == 0
-    card(mut v, "editor", if fresh { "Add a replacement" } else { "Edit replacement" }, "") { mut v =>
-        v.row("fields", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+    let arrow_st = v.style(ui.Style { color: .Some(solid(STATE_CYAN)), font: font_body_medium() })
+    card(mut v, "editor", if fresh { "Add Replacement" } else { "Edit Replacement" }, "Word or phrase replacements apply instantly after dictation.") { mut v =>
+        v.row("fields", ui.Box { gap: SP_2, align: .Center }) { mut v =>
             v.field("from", "When vox hears", s.drafts[0], field_spec(mut v), |move text| .Edit { field: 0, text: move text })
-            v.field("to", "Write", s.drafts[1], field_spec(mut v), |move text| .Edit { field: 1, text: move text })
+            v.text("arrow", "→", arrow_st)
+            v.field("to", "Write instead", s.drafts[1], field_spec(mut v), |move text| .Edit { field: 1, text: move text })
             let blank = rule.from_text == ""
-            ui.kit.button(mut v, "save", if fresh { "Add" } else { "Save" }, .{ kind: .Primary, disabled: blank }, DARK, .Submit { action: .SaveRule { rule: rule.clone() } })
-            if !fresh { ui.kit.button(mut v, "discard", "Cancel", .{}, DARK, .Edit { field: 2, text: "0" }) }
+            btn(mut v, "save", if fresh { "Add" } else { "Save" }, .Primary, blank, .Submit { action: .SaveRule { rule: rule.clone() } })
+            if !fresh { btn(mut v, "discard", "Cancel", .Ghost, false, .Edit { field: 2, text: "0" }) }
         }
     }
 }

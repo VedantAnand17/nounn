@@ -20,6 +20,13 @@
     "**/abi_tests.blood"
   ],
   "cards": {
+    "Brand": {
+      "allow": [
+        "README.md", "branding/**", "docs/brand/**", "site/**",
+        "ui/main/*.blood", "ui/web/index.html", "packaging/linux/vox.svg",
+        "tools/cards.json"
+      ]
+    },
     "Hotkeys": {
       "allow": [
         "os/linux/evdev/*", "os/linux/evdev/csrc/*", "os/linux/keys/**",
@@ -72,7 +79,7 @@
       "allow": ["native/mic/*.blood", "native/mic/csrc/voice_mic.c"]
     },
     "U0": {
-      "allow": ["ui/app/main.blood", "ui/app/hud.blood", "ui/app/ipc.blood", "ui/app/lifecycle_tests.blood", "ui/main/main.blood", "ui/main/settings.blood", "ui/main/models.blood", "ui/main/history.blood", "ui/main/dictionary.blood", "ui/main/permissions.blood", "ui/pill/pill.blood", "ui/pill/motion.blood", "ui/pill/motion_tests.blood", "fixtures/ui/**", "docs/overlay-findings.md", "ui/app/pipes.blood", "ui/app/script.blood", "ui/main/parts.blood"]
+      "allow": ["ui/app/main.blood", "ui/app/hud.blood", "ui/app/ipc.blood", "ui/app/lifecycle_tests.blood", "ui/main/main.blood", "ui/main/settings.blood", "ui/main/models.blood", "ui/main/history.blood", "ui/main/dictionary.blood", "ui/main/permissions.blood", "ui/pill/pill.blood", "ui/pill/motion.blood", "ui/pill/motion_tests.blood", "fixtures/ui/**", "docs/overlay-findings.md", "ui/app/pipes.blood", "ui/app/script.blood", "ui/main/parts.blood", "ui/main/theme.blood"]
     },
     "L0": {
       "allow": ["docs/linux-findings.md", "spikes/linux/*"]
@@ -96,27 +103,27 @@
     },
     "U2a": {
       "allow": ["ui/main/settings.blood"],
-      "prepare": ["ui/main/settings.blood", "ui/main/settings_tests.blood", "ui/main/headless.blood", "fixtures/ui/settings/**", "ui/main/parts.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
+      "prepare": ["ui/main/settings.blood", "ui/main/settings_tests.blood", "ui/main/headless.blood", "fixtures/ui/settings/**", "ui/main/parts.blood", "ui/main/theme.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
       "transfer": ["ui/main/settings.blood"]
     },
     "U2b": {
       "allow": ["ui/main/models.blood"],
-      "prepare": ["ui/main/models.blood", "ui/main/models_tests.blood", "ui/main/headless.blood", "fixtures/ui/models/**", "ui/main/parts.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
+      "prepare": ["ui/main/models.blood", "ui/main/models_tests.blood", "ui/main/headless.blood", "fixtures/ui/models/**", "ui/main/parts.blood", "ui/main/theme.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
       "transfer": ["ui/main/models.blood"]
     },
     "U2c": {
       "allow": ["ui/main/history.blood"],
-      "prepare": ["ui/main/history.blood", "ui/main/history_tests.blood", "ui/main/headless.blood", "fixtures/ui/history/**", "ui/main/parts.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
+      "prepare": ["ui/main/history.blood", "ui/main/history_tests.blood", "ui/main/headless.blood", "fixtures/ui/history/**", "ui/main/parts.blood", "ui/main/theme.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
       "transfer": ["ui/main/history.blood"]
     },
     "U2d": {
       "allow": ["ui/main/dictionary.blood"],
-      "prepare": ["ui/main/dictionary.blood", "ui/main/dictionary_tests.blood", "ui/main/headless.blood", "fixtures/ui/dictionary/**", "ui/main/parts.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
+      "prepare": ["ui/main/dictionary.blood", "ui/main/dictionary_tests.blood", "ui/main/headless.blood", "fixtures/ui/dictionary/**", "ui/main/parts.blood", "ui/main/theme.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
       "transfer": ["ui/main/dictionary.blood"]
     },
     "U2e": {
       "allow": ["ui/main/permissions.blood"],
-      "prepare": ["ui/main/permissions.blood", "ui/main/permissions_tests.blood", "ui/main/headless.blood", "fixtures/ui/permissions/**", "ui/main/parts.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
+      "prepare": ["ui/main/permissions.blood", "ui/main/permissions_tests.blood", "ui/main/headless.blood", "fixtures/ui/permissions/**", "ui/main/parts.blood", "ui/main/theme.blood", "ui/main/main_tests.blood", "ui/main/tabs_tests.blood"],
       "transfer": ["ui/main/permissions.blood"]
     },
     "L1": {

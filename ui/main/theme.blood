@@ -1,0 +1,94 @@
+/// Obsidian brand design tokens for the desktop Settings window (Brand Book v1.0).
+/// Harmonized 1:1 with `ui/pill/pill.blood`.
+namespace vox.ui.main
+
+// Obsidian surface ladder (cool ~250 deg low-chroma slate).
+const BG_CANVAS: u32 = 0x090a0e
+const BG_PILL: u32 = 0x0c0d12
+const BG_SURFACE_1: u32 = 0x0f1117
+const BG_SURFACE_2: u32 = 0x151821
+const BG_SURFACE_3: u32 = 0x1c202c
+const BG_WELL: u32 = 0x0a0b10
+
+// Text hierarchy (WCAG AA/AAA verified across canvas, surface 1, surface 2).
+const INK_PRIMARY: u32 = 0xf4f4f7
+const INK_SECONDARY: u32 = 0xa1a7b8
+const INK_MUTED: u32 = 0x7b8299
+const INK_DISABLED: u32 = 0x52586c
+
+// Semantic acoustic state palette (locked to `ui/pill/pill.blood`).
+const STATE_QUIET: u32 = 0x7f8ab8
+const STATE_AMBER: u32 = 0xf7b955
+const STATE_CYAN: u32 = 0x4fd8f0
+const STATE_MINT: u32 = 0x6ff5c0
+const STATE_INDIGO: u32 = 0x818cf8
+const STATE_EMERALD: u32 = 0x34d399
+const STATE_CORAL: u32 = 0xff6b61
+
+// Spacing grid (4 / 8 / 12 / 16 / 24 pt).
+const SP_1: f32 = 4.0
+const SP_2: f32 = 8.0
+const SP_3: f32 = 12.0
+const SP_4: f32 = 16.0
+const SP_5: f32 = 20.0
+
+// Radii.
+const RAD_SM: f32 = 6.0
+const RAD_MD: f32 = 8.0
+const RAD_LG: f32 = 12.0
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Neutral, Cyan, Mint, Emerald, Amber, Coral, Indigo }
+
+@derive(Copy, Eq, Show)
+pub enum BtnKind { Primary, Secondary, Ghost, Danger }
+
+fn rgb(hex: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(hex, alpha) }
+
+fn solid(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn border_subtle() -> ui.Color { rgb(0xffffff, 0.06) }
+
+fn border_default() -> ui.Color { rgb(0xffffff, 0.09) }
+
+fn border_strong() -> ui.Color { rgb(0xffffff, 0.16) }
+
+fn tone_hex(tone: Tone) -> u32 {
+    match tone {
+        .Neutral => INK_SECONDARY
+        .Cyan => STATE_CYAN
+        .Mint => STATE_MINT
+        .Emerald => STATE_EMERALD
+        .Amber => STATE_AMBER
+        .Coral => STATE_CORAL
+        .Indigo => STATE_INDIGO
+    }
+}
+
+fn tone_ink(tone: Tone) -> ui.Color { solid(tone_hex(tone)) }
+
+fn tone_bg(tone: Tone) -> ui.Color {
+    if tone is .Neutral { return solid(BG_SURFACE_2) }
+    ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(tone_hex(tone)), 0.13)
+}
+
+fn tone_border(tone: Tone) -> ui.Color {
+    if tone is .Neutral { return border_default() }
+    ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(tone_hex(tone)), 0.30)
+}
+
+fn font_page_title() -> ui.Font { ui.Font.sized(16.0, ui.FACE_SEMIBOLD) }
+
+fn font_card_title() -> ui.Font { ui.Font.sized(14.0, ui.FACE_MEDIUM) }
+
+fn font_body() -> ui.Font { ui.Font.sized(13.0, ui.FACE_REGULAR) }
+
+fn font_body_medium() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MEDIUM) }
+
+fn font_caption() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
+
+fn font_badge() -> ui.Font { ui.Font.sized(11.0, ui.FACE_MEDIUM) }
+
+fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_TABULAR_MONO) }
+
+fn font_btn() -> ui.Font { ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center) }

@@ -1,27 +1,381 @@
-/// Pieces shared by the tabs.
+/// Shared crafted UI primitives for the obsidian Settings window.
 namespace vox.ui.main
 
-const DARK: ui.tokens.Theme = .Dark
-
-/// A titled card.
-fn card(mut v: ui.View<TabMsg>, key: str, title: str, note: str, body: |mut ui.View<TabMsg>| -> ()) {
-    ui.kit.card_titled(mut v, key, title, note, .Default, DARK) { mut v => body(mut v) }
-}
-
-/// A row whose text takes the room its buttons leave.
-fn line(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
-    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    v.row(key, ui.Box { gap: 16.0, align: .Center, min_h: 32.0 }) { mut v =>
-        v.col("about", ui.Box { gap: 3.0 }) { mut v =>
-            v.text("title", title, ui.StyleId.none())
-            if detail != "" { v.text("detail", detail, muted) }
-        }
-        v.row("controls", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => controls(mut v) }
+/// Precision V-Crest 5-bar acoustic mark + coral live-REC orb (64x64 grid scaled to `size`).
+fn draw_emblem<Msg>(mut v: ui.View<Msg>, key: str, size: f32) {
+    let s = size / 64.0
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+        // Crown live-REC orb
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(27.8 * s, 8.8 * s, 8.4 * s, 8.4 * s)
+            fill: solid(STATE_CORAL), radius: 4.2 * s
+        })
+        // 5-bar V-crest acoustic waveform (outer -> inner -> center)
+        let outer = rgb(STATE_CYAN, 0.85)
+        let inner = ui.Color.mix_srgb(solid(STATE_CYAN), solid(STATE_MINT), 0.50)
+        let center = solid(STATE_MINT)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0 * s, 14.0 * s, 8.0 * s, 20.0 * s), fill: outer, radius: 4.0 * s })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(16.0 * s, 19.0 * s, 8.0 * s, 28.0 * s), fill: inner, radius: 4.0 * s })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(28.0 * s, 25.0 * s, 8.0 * s, 31.0 * s), fill: center, radius: 4.0 * s })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(40.0 * s, 19.0 * s, 8.0 * s, 28.0 * s), fill: inner, radius: 4.0 * s })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(52.0 * s, 14.0 * s, 8.0 * s, 20.0 * s), fill: outer, radius: 4.0 * s })
+        v.decorative()
     }
 }
 
-fn button(mut v: ui.View<TabMsg>, key: str, label: str, kind: ui.kit.ButtonKind, move action: vox.contracts.CommandAction) {
-    ui.kit.button(mut v, key, label, .{ kind, size: .Sm }, DARK, .Submit { action: move action })
+/// A titled obsidian card on Surface 1 with a 1px hairline border.
+fn card(mut v: ui.View<TabMsg>, key: str, title: str, note: str, body: |mut ui.View<TabMsg>| -> ()) {
+    card_accent(mut v, key, title, note, .None, body)
+}
+
+/// A titled card with an optional semantic accent border (e.g. active emerald model card).
+fn card_accent(mut v: ui.View<TabMsg>, key: str, title: str, note: str, accent: Option<Tone>, body: |mut ui.View<TabMsg>| -> ()) {
+    let border = if accent is .Some(t) { tone_border(t) } else { border_default() }
+    let bg = if accent is .Some(t) { ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(tone_hex(t)), 0.04) } else { solid(BG_SURFACE_1) }
+    let shell = v.style(ui.Style {
+        bg: .Some(bg), border: .Some(border), border_w: 1.0, radius: RAD_LG, pad: ui.Insets.xy(SP_4, SP_3)
+    })
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_card_title() })
+    let note_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+    v.col(key, ui.Box { gap: 10.0, style: shell }) { mut v =>
+        if title != "" || note != "" {
+            v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+                if title != "" { v.text("title", title, title_st) }
+                if note != "" { v.text("note", note, note_st) }
+            }
+        }
+        body(mut v)
+    }
+}
+
+/// A compact card without a header block (used for scannable list items like History).
+fn card_plain(mut v: ui.View<TabMsg>, key: str, body: |mut ui.View<TabMsg>| -> ()) {
+    let shell = v.style(ui.Style {
+        bg: .Some(solid(BG_SURFACE_1))
+        hover_bg: .Some(ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(BG_SURFACE_2), 0.65))
+        border: .Some(border_default())
+        hover_border: .Some(border_strong())
+        border_w: 1.0, radius: RAD_LG, pad: ui.Insets.xy(SP_4, SP_3)
+    })
+    v.col(key, ui.Box { gap: SP_2, style: shell }) { mut v => body(mut v) }
+}
+
+/// 1px structural divider inside cards.
+fn hairline<Msg>(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(border_subtle()) })
+    v.col(key, ui.Box { h: .Fixed(1.0), style: st }) { mut v => v.decorative() }
+}
+
+/// A two-column setting row: title/detail on the left, controls clustered on the right.
+fn line(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_body() })
+    let detail_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+    v.row(key, ui.Box { gap: SP_4, align: .Center, min_h: 32.0 }) { mut v =>
+        v.col("about", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", title, title_st)
+            if detail != "" { v.text("detail", detail, detail_st) }
+        }
+        v.row("controls", ui.Box { w: .Hug, gap: SP_2, align: .Center }) { mut v => controls(mut v) }
+    }
+}
+
+/// A crisp semantic pill badge.
+fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone) {
+    let shell = v.style(ui.Style {
+        bg: .Some(tone_bg(tone)), border: .Some(tone_border(tone)), border_w: 1.0
+        radius: RAD_SM, pad: ui.Insets.xy(7.0, 2.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(tone_ink(tone)), font: font_badge() })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: shell }) { mut v =>
+        v.text("label", label, ink)
+    }
+}
+
+/// A semantic pill badge with a luminous 6px hardware LED status dot.
+fn dot_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone) {
+    let shell = v.style(ui.Style {
+        bg: .Some(tone_bg(tone)), border: .Some(tone_border(tone)), border_w: 1.0
+        corners: .Capsule, pad: ui.Insets.xy(8.0, 3.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(tone_ink(tone)), font: font_badge() })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: shell }) { mut v =>
+        v.row("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 6.0, 6.0), fill: tone_ink(tone), radius: 3.0 })
+            v.decorative()
+        }
+        v.text("label", label, ink)
+    }
+}
+
+/// A compact tabular-monospace metadata chip (sizes, versions, licenses, counts).
+fn mono_chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone) {
+    let shell = v.style(ui.Style {
+        bg: .Some(tone_bg(tone)), border: .Some(tone_border(tone)), border_w: 1.0
+        radius: RAD_SM, pad: ui.Insets.xy(6.0, 2.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(tone_ink(tone)), font: font_mono(11.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: shell }) { mut v =>
+        v.text("label", label, ink)
+    }
+}
+
+/// Tactile hardware keycap chip with a recessed bezel and elevated key top.
+fn keycap<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
+    let outer = v.style(ui.Style {
+        bg: .Some(solid(BG_WELL)), border: .Some(border_strong()), border_w: 1.0
+        radius: RAD_MD, pad: ui.Insets { left: 1.0, top: 1.0, right: 1.0, bottom: 3.0 }
+    })
+    let top = v.style(ui.Style {
+        bg: .Some(solid(BG_SURFACE_2)), border: .Some(rgb(0xffffff, 0.10)), border_w: 1.0
+        radius: RAD_SM, pad: ui.Insets.xy(9.0, 4.0)
+    })
+    let ink = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_mono(12.0) })
+    v.col(key, ui.Box { w: .Hug, h: .Hug, style: outer }) { mut v =>
+        v.row("cap", ui.Box { w: .Hug, h: .Hug, align: .Center, style: top }) { mut v =>
+            v.text("keys", text, ink)
+        }
+    }
+}
+
+/// Translates raw X11/evdev chord tokens (`Alt_R`, `Control_L`) into crisp human keycap labels.
+fn chord_label(raw: str) -> str {
+    match raw.trim() {
+        "" => "Unset"
+        "Alt_R" => "Right Alt"
+        "Alt_L" => "Left Alt"
+        "Control_R" => "Right Ctrl"
+        "Control_L" => "Left Ctrl"
+        "Shift_R" => "Right Shift"
+        "Shift_L" => "Left Shift"
+        "Super_L" => "Left Super"
+        "Super_R" => "Right Super"
+        other => other.clone()
+    }
+}
+
+/// Tactile button with brand-calibrated Obsidian / Cyan / Coral states.
+fn btn<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: BtnKind, disabled: bool, move msg: Msg) {
+    if disabled {
+        let _ = move msg
+        let st = v.style(ui.Style {
+            bg: .Some(solid(BG_SURFACE_2)), border: .Some(border_subtle()), border_w: 1.0
+            radius: RAD_MD, pad: ui.Insets.xy(11.0, 6.0)
+            color: .Some(solid(INK_DISABLED)), font: font_btn()
+        })
+        v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+            v.text("label", label, st)
+            v.describe(ui.DISABLED, "")
+        }
+        return
+    }
+    let st = match kind {
+        .Primary => v.style(ui.Style {
+            bg: .Some(solid(STATE_CYAN))
+            hover_bg: .Some(ui.Color.mix_srgb(solid(STATE_CYAN), solid(STATE_MINT), 0.35))
+            pressed_bg: .Some(ui.Color.mix_srgb(solid(STATE_CYAN), solid(BG_CANVAS), 0.16))
+            color: .Some(solid(BG_CANVAS))
+            radius: RAD_MD, pad: ui.Insets.xy(12.0, 6.0), font: font_btn()
+        })
+        .Secondary => v.style(ui.Style {
+            bg: .Some(solid(BG_SURFACE_2))
+            hover_bg: .Some(solid(BG_SURFACE_3))
+            pressed_bg: .Some(ui.Color.mix_srgb(solid(BG_SURFACE_3), solid(0xffffff), 0.06))
+            border: .Some(border_default()), hover_border: .Some(tone_border(.Cyan)), border_w: 1.0
+            color: .Some(solid(INK_PRIMARY)), hover_color: .Some(solid(STATE_CYAN))
+            radius: RAD_MD, pad: ui.Insets.xy(11.0, 5.5), font: font_btn()
+        })
+        .Ghost => v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(solid(BG_SURFACE_2))
+            pressed_bg: .Some(solid(BG_SURFACE_3))
+            border: .Some(ui.Color.clear()), hover_border: .Some(border_subtle()), border_w: 1.0
+            color: .Some(solid(INK_MUTED)), hover_color: .Some(solid(INK_PRIMARY))
+            radius: RAD_MD, pad: ui.Insets.xy(9.0, 5.5), font: font_btn()
+        })
+        .Danger => v.style(ui.Style {
+            bg: .Some(tone_bg(.Coral))
+            hover_bg: .Some(ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(STATE_CORAL), 0.22))
+            pressed_bg: .Some(ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(STATE_CORAL), 0.30))
+            border: .Some(tone_border(.Coral))
+            hover_border: .Some(ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(STATE_CORAL), 0.50))
+            border_w: 1.0
+            color: .Some(solid(STATE_CORAL))
+            radius: RAD_MD, pad: ui.Insets.xy(11.0, 6.0), font: font_btn()
+        })
+    }
+    v.button_styled(key, label, st, move msg)
+}
+
+fn button(mut v: ui.View<TabMsg>, key: str, label: str, kind: BtnKind, move action: vox.contracts.CommandAction) {
+    btn(mut v, key, label, kind, false, .Submit { action: move action })
+}
+
+/// Obsidian segmented control with a recessed well and tactile active plate.
+/// Keeps `key -> items -> <label>` key paths for accessibility and tests.
+fn segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, width: f32, pick: |u64| -> Msg) {
+    if labels.is_empty() || width <= 4.0 { return }
+    let w = (width - 6.0) / labels.len().to_f32()
+    let shell = v.style(ui.Style {
+        bg: .Some(solid(BG_WELL)), border: .Some(border_default()), border_w: 1.0
+        radius: RAD_MD, pad: ui.Insets.all(2.0)
+    })
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(30.0), style: shell }) { mut v =>
+        v.row("rail", ui.Box.fill()) { mut v =>
+            v.decorative()
+            if choice < labels.len() {
+                v.spacer("left", .Fixed(choice.to_f32() * w), .Fill)
+                let plate = v.style(ui.Style {
+                    bg: .Some(solid(BG_SURFACE_3)), border: .Some(border_strong()), border_w: 1.0, radius: RAD_SM
+                })
+                v.rect("choice", ui.Box { w: .Fixed(w), h: .Fill, style: plate })
+            }
+        }
+        v.row("items", ui.Box.fill()) { mut v =>
+            for i in 0..labels.len() {
+                let selected = i == choice
+                let id = v.scope_id().child(labels[i])
+                let st = v.style(ui.Style {
+                    font: ui.Font.aligned(12.0, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center)
+                    focus_for: id, radius: RAD_SM
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(if selected { ui.Color.clear() } else { rgb(0xffffff, 0.04) })
+                    color: .Some(solid(if selected { INK_PRIMARY } else { INK_MUTED }))
+                    hover_color: .Some(solid(INK_PRIMARY))
+                })
+                v.button_box(labels[i], labels[i], .Fixed(w), .Fill, st, pick(i))
+                v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}
+
+/// Custom obsidian radio option sharing one hit target (`key -> action`).
+fn radio<Msg>(mut v: ui.View<Msg>, key: str, label: str, selected: bool, move msg: Msg) {
+    let row_st = v.style(ui.Style {
+        bg: .Some(if selected { ui.Color.mix_srgb(solid(BG_SURFACE_1), solid(STATE_CYAN), 0.06) } else { ui.Color.clear() })
+        hover_bg: .Some(solid(BG_SURFACE_2))
+        border: .Some(if selected { tone_border(.Cyan) } else { ui.Color.clear() })
+        border_w: 1.0, radius: RAD_MD
+    })
+    v.stack(key, ui.Box { h: .Fixed(30.0), style: row_st }) { mut v =>
+        let action_st = v.style(ui.Style {
+            pad: ui.Insets { left: 32.0, top: 5.0, right: 10.0, bottom: 5.0 }
+            bg: .Some(ui.Color.clear())
+            color: .Some(solid(if selected { INK_PRIMARY } else { INK_SECONDARY }))
+            font: if selected { font_body_medium() } else { font_body() }
+        })
+        v.button_box("action", label, .Fill, .Fill, action_st, move msg)
+        let owner = v.last_id()
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("overlay", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            let ring_st = v.style(ui.Style {
+                corners: .Circle
+                border_w: if selected { 0.0 } else { 1.5 }
+                bg: .Some(if selected { solid(STATE_CYAN) } else { ui.Color.clear() })
+                border: if selected { .None } else { .Some(solid(INK_MUTED)) }
+                pad: ui.Insets.all(5.0), focus_for: owner
+            })
+            v.stack("ring", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: ring_st }) { mut v =>
+                let dot_st = v.style(ui.Style { corners: .Circle, bg: .Some(solid(BG_CANVAS)), opacity: if selected { 1.0 } else { 0.0 } })
+                v.col("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st }) { mut _v => }
+            }
+        }
+    }
+}
+
+/// Custom obsidian toggle switch with emerald ON track.
+fn toggle_switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, move msg: Msg) {
+    v.stack(key, ui.Box { h: .Fixed(36.0) }) { mut v =>
+        let owner = v.scope_id().child("action")
+        let action_st = v.style(ui.Style {
+            pad: ui.Insets { left: 0.0, top: 8.0, right: 52.0, bottom: 8.0 }
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0xffffff, 0.03)), radius: RAD_MD
+            color: .Some(solid(INK_PRIMARY)), font: font_body_medium()
+        })
+        v.button_box("action", label, .Fill, .Fill, action_st, move msg)
+        v.describe_switch(checked)
+        v.row("overlay", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.spacer("lead", .Fill, .Fill)
+            let track_st = v.style(ui.Style {
+                corners: .Capsule
+                bg: .Some(if checked { solid(STATE_EMERALD) } else { solid(BG_SURFACE_3) })
+                border: .Some(if checked { solid(STATE_EMERALD) } else { border_strong() })
+                border_w: 1.0, pad: ui.Insets.all(2.0), focus_for: owner
+            })
+            v.row("track", ui.Box { w: .Fixed(38.0), h: .Fixed(22.0), align: .Center, justify: if checked { .End } else { .Start }, style: track_st }) { mut v =>
+                let knob = v.style(ui.Style { corners: .Circle, bg: .Some(solid(if checked { BG_CANVAS } else { INK_PRIMARY })) })
+                v.col("thumb", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: knob }) { mut _v => }
+            }
+        }
+    }
+}
+
+/// Obsidian determinate progress bar with cyan-to-mint acoustic fill.
+fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, value: f32, width: f32) {
+    let clamped = std.f32.clamp(if value >= 0.0 { value } else { 0.0 }, 0.0, 1.0)
+    let fill_w = std.f32.max(if clamped > 0.0 { 6.0 } else { 0.0 }, width * clamped)
+    let track = v.style(ui.Style {
+        corners: .Capsule, bg: .Some(solid(BG_WELL)), border: .Some(border_subtle()), border_w: 1.0, clip_children: true
+    })
+    let fill_color = ui.Color.mix_srgb(solid(STATE_CYAN), solid(STATE_MINT), clamped)
+    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(fill_color), opacity: if clamped > 0.0 { 1.0 } else { 0.0 } })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(6.0), style: track }) { mut v =>
+        v.col("fill", ui.Box { w: .Fixed(fill_w), h: .Fill, style: fill }) { mut _v => }
+    }
+}
+
+/// Semantic callout banner with a crisp 3px left accent stripe.
+fn callout<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, title: str, body: str) {
+    let shell = v.style(ui.Style {
+        bg: .Some(tone_bg(tone)), border: .Some(tone_border(tone)), border_w: 1.0
+        radius: RAD_MD, pad: ui.Insets.xy(SP_3, 10.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(tone_ink(tone)), font: font_body_medium() })
+    let body_st = v.style(ui.Style { color: .Some(solid(INK_SECONDARY)), font: font_caption() })
+    v.row(key, ui.Box { gap: 10.0, align: .Center, style: shell }) { mut v =>
+        let bar = v.style(ui.Style { bg: .Some(tone_ink(tone)), radius: 2.0 })
+        v.col("stripe", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: bar }) { mut v => v.decorative() }
+        v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
+            if title != "" { v.text("title", title, title_st) }
+            if body != "" { v.text("body", body, body_st) }
+        }
+    }
+}
+
+struct EmptyCopy {
+    title: str
+    detail: str
+    hint: str = ""
+}
+
+/// Crafted obsidian empty state panel.
+fn empty_card<Msg>(mut v: ui.View<Msg>, key: str, copy: EmptyCopy) {
+    let shell = v.style(ui.Style {
+        bg: .Some(solid(BG_SURFACE_1)), border: .Some(border_default()), border_w: 1.0
+        radius: RAD_LG, pad: ui.Insets.xy(24.0, 28.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_card_title() })
+    let detail_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+    v.col(key, ui.Box { gap: SP_2, align: .Center, style: shell }) { mut v =>
+        draw_emblem(mut v, "mark", 28.0)
+        v.text("title", copy.title, title_st)
+        if copy.detail != "" { v.text("detail", copy.detail, detail_st) }
+        if copy.hint != "" { keycap(mut v, "hint", copy.hint) }
+    }
+}
+
+/// Recessed obsidian text input field style with cyan caret ink.
+fn field_spec(mut v: ui.View<TabMsg>) -> ui.FieldSpec {
+    let style = v.style(ui.Style {
+        bg: .Some(solid(BG_WELL))
+        color: .Some(solid(INK_PRIMARY))
+        caret_ink: .Some(solid(STATE_CYAN))
+        border_w: 1.0, border: .Some(border_default()), hover_border: .Some(border_strong())
+        radius: RAD_MD, pad: ui.Insets.xy(10.0, 7.0), font: font_body()
+    })
+    ui.FieldSpec { style }
 }
 
 /// The settings with one change, ready to send.

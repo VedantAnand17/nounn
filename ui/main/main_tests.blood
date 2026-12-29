@@ -33,7 +33,7 @@ fn tap(mut g: Stage, mut p: Peer, id: ui.Id) {
     show(mut g, p)
 }
 
-fn page(tab: str) -> ui.Id { ui.key("main").child("page").child(tab) }
+fn page(tab: str) -> ui.Id { ui.key("main").child("content").child("page").child(tab) }
 
 fn model(move id: str, state: vox.contracts.InstallState) -> vox.contracts.ModelState {
     vox.contracts.ModelState {
@@ -72,7 +72,7 @@ test "a click on each tab selects it and shows only that tab" {
     let names: [str; 5] = ["settings", "models", "dictionary", "history", "permissions"]
     let firsts: [str; 5] = ["shortcut", "", "editor", "pages", "polish"]
     for i in 0..5u64 {
-        let nav = ui.key("main").child("nav").child("tabs").child("items").index(i).child("tab")
+        let nav = ui.key("main").child("nav").child("tabs").child("items").index(i).child("item").child("tab")
         tap(mut g, mut p, nav)
         assert p.s.tab == TABS[i] && p.sent.is_empty()
         for j in 0..5u64 {
@@ -84,7 +84,7 @@ test "a click on each tab selects it and shows only that tab" {
 test "nothing shows but a waiting note before the first snapshot" {
     let g = stage(1.0)
     show(mut g, Peer { s: new_state() })
-    assert g.w.rect_of(ui.key("main").child("page").child("waiting")) is .Some(_)
+    assert g.w.rect_of(ui.key("main").child("content").child("page").child("waiting")) is .Some(_)
     assert g.w.rect_of(page("settings").child("shortcut")) is .None
 }
 
@@ -115,8 +115,8 @@ test "an error shows above the page and clears on the next command" {
     let p = Peer { s: sample(.Models) }
     p.s.error = "vox is busy"
     show(mut g, p)
-    let alert = ui.key("main").child("alert")
-    let (.Some(a), .Some(body)) = (g.w.rect_of(alert), g.w.rect_of(ui.key("main").child("page"))) else { assert false; return }
+    let alert = ui.key("main").child("content").child("alert")
+    let (.Some(a), .Some(body)) = (g.w.rect_of(alert), g.w.rect_of(ui.key("main").child("content").child("page"))) else { assert false; return }
     assert a.y + a.h <= body.y && body.y + body.h <= H
     tap(mut g, mut p, page("models").index(0).child("model").child("state").child("controls").child("download"))
     assert p.sent == [vox.contracts.CommandAction.Download { id: "a" }]

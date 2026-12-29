@@ -1,4 +1,4 @@
-/// Models: what is installed, what is downloading and which one is active.
+/// Models: crafted model cards with hardware/language badges, tabular metadata, progress and actions.
 namespace vox.ui.main
 
 pub fn draw_models(s: UiState, mut v: ui.View<TabMsg>) { draw_catalog(s, V02, mut v) }
@@ -15,35 +15,72 @@ fn draw_catalog(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         v.row_ix(i, ui.Box {}) { mut v => draw_model(m, active, mut v) }
     }
     if shown == 0 {
-        ui.kit.empty_state(mut v, "empty", "", "No models", "The model catalog is empty.", "", DARK, .None)
+        empty_card(mut v, "empty", EmptyCopy { title: "No models available", detail: "The local model catalog is empty." })
     }
 }
 
 fn draw_model(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
-    let note = "${megabytes(m.installed_bytes)}, ${m.license} license"
-    card(mut v, "model", m.name, note) { mut v =>
-        line(mut v, "state", state_name(m), if m.error is .Some(code) { "Error $code. Check your connection and free space." } else { "" }) { mut v =>
-            if m.state is .Downloading && m.progress is .Some(p) { ui.kit.progress_bar(mut v, "progress", fraction(p), 160.0, DARK) }
-            if active { ui.kit.badge(mut v, "active", "Active", .Ok, DARK) }
-            match m.state {
-                .Absent => button(mut v, "download", "Download", .Primary, .Download { id: m.id.clone() })
-                .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() })
-                .Verifying => {}
-                .Partial => {
-                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-                    button(mut v, "download", "Resume", .Primary, .Download { id: m.id.clone() })
-                }
-                .Failed => {
-                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-                    button(mut v, "download", "Retry", .Primary, .Download { id: m.id.clone() })
-                }
-                .Installed => {
-                    button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
-                    if !active { button(mut v, "use", "Use", .Primary, .Activate { id: m.id.clone() }) }
-                }
+    let accent: Option<Tone> = if active { .Some(.Emerald) } else { .None }
+    let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_card_title() })
+    let meta_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_mono(11.5) })
+    card_accent(mut v, "model", "", "", accent) { mut v =>
+        v.row("top", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+            v.text("name", m.name, title_st)
+            let (hw_label, hw_tone) = hardware_badge(m)
+            badge(mut v, "hw", hw_label, hw_tone)
+            let lang = language_badge(m)
+            if lang != "" { badge(mut v, "lang", lang, .Neutral) }
+            v.spacer("push", .Fill, .Fixed(0.0))
+            v.text("meta", "${megabytes(m.installed_bytes)} · ${m.license}", meta_st)
+        }
+        hairline(mut v, "div")
+        let detail = if m.error is .Some(code) { "Error $code — check network connection and disk space." } else { "" }
+        line(mut v, "state", state_name(m), detail) { mut v =>
+            if m.state is .Downloading && m.progress is .Some(p) {
+                let pct = (fraction(p) * 100.0).to_u64()
+                mono_chip(mut v, "pct", "$pct%", .Cyan)
+                progress_bar(mut v, "progress", fraction(p), 116.0)
             }
+            if active { dot_badge(mut v, "active", "Active", .Emerald) }
+            draw_model_actions(m, active, mut v)
         }
     }
+}
+
+fn draw_model_actions(m: vox.contracts.ModelState, active: bool, mut v: ui.View<TabMsg>) {
+    match m.state {
+        .Absent => button(mut v, "download", "Download", .Primary, .Download { id: m.id.clone() })
+        .Downloading => button(mut v, "cancel", "Cancel", .Secondary, .CancelDownload { id: m.id.clone() })
+        .Verifying => mono_chip(mut v, "verifying", "SHA-256…", .Cyan)
+        .Partial => {
+            button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+            button(mut v, "download", "Resume", .Primary, .Download { id: m.id.clone() })
+        }
+        .Failed => {
+            button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+            button(mut v, "download", "Retry", .Primary, .Download { id: m.id.clone() })
+        }
+        .Installed => {
+            button(mut v, "delete", "Delete", .Danger, .DeleteModel { id: m.id.clone() })
+            if !active { button(mut v, "use", "Use", .Primary, .Activate { id: m.id.clone() }) }
+        }
+    }
+}
+
+fn hardware_badge(m: vox.contracts.ModelState) -> (str, Tone) {
+    match m.backend {
+        .Whisper => ("Vulkan GPU", .Cyan)
+        .Parakeet => ("CPU Fast", .Indigo)
+        .Moonshine => ("Ultra-Light", .Mint)
+        .Qwen => ("ONNX CPU", .Neutral)
+    }
+}
+
+fn language_badge(m: vox.contracts.ModelState) -> str {
+    if m.id == "whisper-large-v3-turbo-q5_0" || m.backend is .Qwen { return "Multilingual" }
+    if m.id == "parakeet-tdt-0.6b-v3-int8" { return "25 Languages" }
+    if m.backend is .Moonshine || m.id == "parakeet-tdt-0.6b-v2-int8" || m.backend is .Whisper { return "English" }
+    ""
 }
 
 fn state_name(m: vox.contracts.ModelState) -> str {

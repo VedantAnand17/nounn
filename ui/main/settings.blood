@@ -1,8 +1,10 @@
-/// General: shortcut, activation, microphone and unload time.
+/// General: tactile keycap shortcut, activation mode, paste chord, microphone and idle unload.
 namespace vox.ui.main
 
 const MODES: [vox.contracts.ActivationMode; 3] = [.Hold, .Toggle, .Lock]
 const MODE_NAMES: [str; 3] = ["Hold", "Toggle", "Double-tap lock"]
+const PASTES: [vox.contracts.PasteChord; 3] = [.CtrlV, .CtrlShiftV, .ShiftInsert]
+const PASTE_NAMES: [str; 3] = ["Ctrl+V", "Ctrl+Shift+V", "Shift+Insert"]
 const UNLOADS: [Option<u64>; 4] = [.Some(0), .Some(60_000), .Some(300_000), .None]
 const UNLOAD_NAMES: [str; 4] = ["Now", "1 min", "5 min", "Never"]
 
@@ -12,51 +14,70 @@ pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.Com
 
 fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     let now = s.snapshot.settings
-    card(mut v, "shortcut", "Shortcut", "The key that starts dictation.") { mut v =>
+    card(mut v, "shortcut", "Shortcut & Activation", "") { mut v =>
         let chord = if s.drafts.is_empty() { now.chord.clone() } else { s.drafts[0].clone() }
-        v.row("chord", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.field("key", "Shortcut", chord, field_spec(mut v), |move text| .Edit { field: 0, text: move text })
+        v.row("chord", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+            keycap(mut v, "cap", chord_label(chord))
+            v.field("key", "Keysym (e.g. Alt_R, F8)", chord, field_spec(mut v), |move text| .Edit { field: 0, text: move text })
             let wanted = chord.trim().clone()
-            ui.kit.button(mut v, "save", "Save", .{ kind: .Primary, disabled: wanted == "" || wanted == now.chord }, DARK,
+            btn(mut v, "save", "Save", .Primary, wanted == "" || wanted == now.chord,
                 changed(s, |mut n| { n.chord = wanted.clone() }))
         }
+        hairline(mut v, "div")
         let shown: u64 = if v02 { 3 } else { 2 }
         let mode: u64 = match now.mode { .Hold => 0, .Toggle => 1, .Lock => 2 }
-        line(mut v, "mode", "Activation", if now.mode is .Hold { "Speak while the key is down." } else { "Press once to start and again to stop." }) { mut v =>
-            ui.kit.segments(mut v, "pick", MODE_NAMES[0..shown], mode, shown.to_f32() * 110.0, DARK, |i| changed(s, |mut n| { n.mode = MODES[i] }))
+        let seg_w: f32 = if v02 { 330.0 } else { 184.0 }
+        line(mut v, "mode", "Activation", mode_detail(now.mode)) { mut v =>
+            segments(mut v, "pick", MODE_NAMES[0..shown], mode, seg_w, |i| changed(s, |mut n| { n.mode = MODES[i] }))
+        }
+    }
+    card(mut v, "paste", "", "") { mut v =>
+        let paste_ix: u64 = match now.paste { .CtrlV => 0, .CtrlShiftV => 1, .ShiftInsert => 2 }
+        line(mut v, "chord", "Paste Mode", paste_detail(now.paste)) { mut v =>
+            segments(mut v, "pick", PASTE_NAMES, paste_ix, 276.0, |i| changed(s, |mut n| { n.paste = PASTES[i] }))
         }
     }
     card(mut v, "microphone", "Microphone", "") { mut v =>
-        ui.kit.radio_row(mut v, "default", "System default", now.device_id == "", changed(s, |mut n| { n.device_id = "" }), DARK)
+        radio(mut v, "default", "System default", now.device_id == "", changed(s, |mut n| { n.device_id = "" }))
         for i in 0..s.snapshot.devices.len() {
             let d = s.snapshot.devices[i]
             v.row_ix(i, ui.Box {}) { mut v =>
-                ui.kit.radio_row(mut v, "device", d.name, now.device_id == d.id, changed(s, |mut n| { n.device_id = d.id.clone() }), DARK)
+                radio(mut v, "device", d.name, now.device_id == d.id, changed(s, |mut n| { n.device_id = d.id.clone() }))
             }
         }
         if now.device_id != "" && !s.snapshot.devices.any({ d => d.id == now.device_id }) {
-            ui.kit.callout(mut v, "missing", .Warn, "", "Your chosen microphone is not connected.", DARK)
+            callout(mut v, "missing", .Amber, "Microphone disconnected", "Your selected microphone is not connected.")
         }
     }
-    card(mut v, "memory", "Memory", "") { mut v =>
-        line(mut v, "unload", "Unload the model after", "Frees its memory. The next dictation loads it again.") { mut v =>
+    card(mut v, "memory", "", "") { mut v =>
+        line(mut v, "unload", "Idle Unload", "Releases RAM & GPU VRAM after idle.") { mut v =>
             if v02 {
                 let picked = UNLOADS.len()
                 for i in 0..UNLOADS.len() { if UNLOADS[i] == now.unload_ms { picked = i } }
-                ui.kit.segments(mut v, "pick", UNLOAD_NAMES, picked, 260.0, DARK, |i| changed(s, |mut n| { n.unload_ms = UNLOADS[i] }))
-            } else { v.text("fixed", unload_name(now.unload_ms), ui.StyleId.none()) }
+                segments(mut v, "pick", UNLOAD_NAMES, picked, 240.0, |i| changed(s, |mut n| { n.unload_ms = UNLOADS[i] }))
+            } else {
+                mono_chip(mut v, "fixed", unload_name(now.unload_ms), .Neutral)
+            }
         }
+    }
+}
+
+fn mode_detail(m: vox.contracts.ActivationMode) -> str {
+    match m {
+        .Hold => "Speak while held; release to transcribe."
+        .Toggle => "Tap once to start and again to stop."
+        .Lock => "Hold for quick bursts, double-tap to lock."
+    }
+}
+
+fn paste_detail(p: vox.contracts.PasteChord) -> str {
+    match p {
+        .CtrlV => "Standard chord for browsers, editors, and chat."
+        .CtrlShiftV => "Recommended when dictating into terminals."
+        .ShiftInsert => "Classic X11 and Wayland terminal paste."
     }
 }
 
 fn unload_name(ms: Option<u64>) -> str {
-    match ms { .Some(n) => if n == 0 { "Now" } else { "${n / 1_000} seconds" }, .None => "Never" }
-}
-
-fn field_spec(mut v: ui.View<TabMsg>) -> ui.FieldSpec {
-    let t = ui.Theme.dark()
-    let style = v.style(ui.Style {
-        bg: .Some(t.bg), color: .Some(t.text), border_w: 1.0, border: .Some(t.subtle), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0)
-    })
-    ui.FieldSpec { style }
+    match ms { .Some(n) => if n == 0 { "Now" } else { "${n / 1_000} s" }, .None => "Never" }
 }

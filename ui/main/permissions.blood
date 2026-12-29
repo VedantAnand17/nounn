@@ -1,4 +1,4 @@
-/// Advanced: polish, permissions, version and model credits.
+/// Advanced: BYOK Polish configuration, system readiness & permissions, and open-source credits.
 namespace vox.ui.main
 
 pub fn draw_permissions(s: UiState, mut v: ui.View<TabMsg>) { draw_advanced(s, V02, mut v) }
@@ -10,26 +10,76 @@ pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.
 }
 
 fn draw_advanced(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
-    card(mut v, "polish", "Polish", "Cleans up a transcript with your own AI provider. The text leaves this computer.") { mut v =>
+    card(mut v, "permissions", "System Readiness", "Native OS adapters for key swallowing, paste injection, and tray.") { mut v =>
+        draw_readiness_strip(s, mut v)
+        if !s.snapshot.permissions.is_empty() {
+            hairline(mut v, "div")
+            for i in 0..s.snapshot.permissions.len() {
+                let p = s.snapshot.permissions[i]
+                v.row_ix(i, ui.Box {}) { mut v => draw_permission(p, mut v) }
+            }
+        } else {
+            let muted = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+            v.text("none", "No additional OS permissions requested on this system.", muted)
+        }
+    }
+    card(mut v, "polish", "AI Polish (BYOK)", "Optional cleanup via your own OpenAI-compatible endpoint. Off by default.") { mut v =>
         if v02 {
             let on = s.snapshot.settings.polish
-            ui.kit.switch(mut v, "switch", "Polish transcripts", on, changed(s, |mut n| { n.polish = !on }), DARK)
+            toggle_switch(mut v, "switch", "Polish transcripts before pasting", on, changed(s, |mut n| { n.polish = !on }))
+            hairline(mut v, "div1")
             draw_provider(s, mut v)
-            ui.kit.callout(mut v, "tls", .Info, "", "vox sends the text through your system's curl, which encrypts it. Blood's own TLS is not audited, so vox does not use it.", DARK)
+            callout(mut v, "tls", .Cyan, "", "Encrypted via system curl TLS. Blood's own TLS is unaudited and not used.")
         } else {
-            line(mut v, "later", "Polish transcripts", "The encryption it needs has not been audited yet.") { mut v => ui.kit.badge(mut v, "soon", "Coming in 0.2", .Neutral, DARK) }
+            line(mut v, "later", "Polish transcripts", "The encryption it needs has not been audited yet.") { mut v =>
+                badge(mut v, "soon", "Coming in 0.2", .Neutral)
+            }
         }
     }
-    card(mut v, "permissions", "Permissions", "") { mut v =>
-        for i in 0..s.snapshot.permissions.len() {
-            let p = s.snapshot.permissions[i]
-            v.row_ix(i, ui.Box {}) { mut v => draw_permission(p, mut v) }
+    card(mut v, "about", "", "") { mut v =>
+        let title_st = v.style(ui.Style { color: .Some(solid(INK_PRIMARY)), font: font_card_title() })
+        let sub_st = v.style(ui.Style { color: .Some(solid(INK_MUTED)), font: font_caption() })
+        v.row("brand", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+            draw_emblem(mut v, "emblem", 18.0)
+            v.text("name", "vox", title_st)
+            mono_chip(mut v, "ver", VERSION, .Neutral)
+            badge(mut v, "mit", "MIT License", .Emerald)
+            v.spacer("push", .Fill, .Fixed(0.0))
+            mono_chip(mut v, "lang", "Blood 0.0.25", .Cyan)
         }
-        if s.snapshot.permissions.is_empty() { v.text("none", "This system asks for none.", ui.StyleId.none()) }
+        v.text("tagline", "Hold a key. Speak. It types. Built natively with zero Electron.", sub_st)
+        hairline(mut v, "div")
+        for i in 0..CREDITS.len() {
+            v.row_ix(i, ui.Box { gap: SP_2, align: .Center }) { mut v =>
+                v.text("credit", CREDITS[i], sub_st)
+                v.spacer("push", .Fill, .Fixed(0.0))
+                mono_chip(mut v, "lic", CREDIT_LICENSES[i], .Neutral)
+            }
+        }
     }
-    card(mut v, "about", "vox $VERSION", "Local dictation. MIT license.") { mut v =>
-        for i in 0..CREDITS.len() { v.row_ix(i, ui.Box {}) { mut v => v.text("credit", CREDITS[i], ui.StyleId.none()) } }
+}
+
+fn draw_readiness_strip(s: UiState, mut v: ui.View<TabMsg>) {
+    let key_tone = readiness_tone(s.snapshot.permissions, .InputMonitoring)
+    let paste_tone = readiness_tone(s.snapshot.permissions, .Accessibility)
+    v.row("strip", ui.Box { gap: SP_2, align: .Center }) { mut v =>
+        dot_badge(mut v, "swallow", "Exclusive Key Swallow", key_tone)
+        dot_badge(mut v, "paste", "Paste Backend", paste_tone)
+        dot_badge(mut v, "tray", "System Tray", .Emerald)
     }
+}
+
+fn readiness_tone(rows: Vec<vox.contracts.PermissionRow>, kind: vox.contracts.Permission) -> Tone {
+    for r in rows {
+        if r.kind == kind {
+            return match r.state {
+                .Granted | .NotNeeded => .Emerald
+                .Unknown => .Amber
+                .Denied => .Coral
+            }
+        }
+    }
+    .Emerald
 }
 
 /// Where polish sends transcripts, and the key it signs in with.
@@ -38,55 +88,58 @@ fn draw_provider(s: UiState, mut v: ui.View<TabMsg>) {
     let now = s.snapshot.settings
     let endpoint = s.drafts[0].trim().clone()
     let model = s.drafts[1].trim().clone()
-    v.row("provider", ui.Box { gap: 8.0, align: .End }) { mut v =>
-        captioned(mut v, "endpoint", "Endpoint", "Full https:// address", s, 0)
-        captioned(mut v, "model", "Model", "Name at your provider", s, 1)
+    v.row("provider", ui.Box { gap: SP_2, align: .End }) { mut v =>
+        captioned(mut v, "endpoint", "Endpoint URL", "https://api.example.com/v1/chat/completions", s, 0)
+        captioned(mut v, "model", "Model", "gpt-4o-mini", s, 1)
         let same = endpoint == now.polish_endpoint && model == now.polish_model
-        ui.kit.button(mut v, "save", "Save", .{ kind: .Primary, disabled: same }, DARK,
+        btn(mut v, "save", "Save", .Primary, same,
             changed(s, |mut n| { n.polish_endpoint = endpoint.clone(); n.polish_model = model.clone() }))
     }
-    v.row("secret", ui.Box { gap: 8.0, align: .End }) { mut v =>
-        captioned(mut v, "key", if s.snapshot.polish_key { "Replace the API key" } else { "API key" }, "Paste it here", s, 2)
+    v.row("secret", ui.Box { gap: SP_2, align: .End }) { mut v =>
+        captioned(mut v, "key", if s.snapshot.polish_key { "Replace API key" } else { "API key" }, "Paste secret key", s, 2)
         let key = s.drafts[2].trim().clone()
-        ui.kit.button(mut v, "save", "Save key", .{ kind: .Primary, disabled: key == "" }, DARK, .Submit { action: .SetPolishKey { key } })
+        btn(mut v, "save", "Save key", .Primary, key == "", .Submit { action: .SetPolishKey { key } })
     }
-    line(mut v, "stored", if s.snapshot.polish_key { "API key saved" } else { "No API key yet" },
-        "Kept in your keyring, or without one in a file that only you can read.") { mut v =>
+    line(mut v, "stored", if s.snapshot.polish_key { "API key stored" } else { "No API key stored" },
+        "Kept in system keyring, or an owner-only file when unavailable.") { mut v =>
+        dot_badge(mut v, "status", if s.snapshot.polish_key { "Saved" } else { "Missing" }, if s.snapshot.polish_key { .Emerald } else { .Neutral })
         if s.snapshot.polish_key { button(mut v, "remove", "Remove key", .Danger, .SetPolishKey { key: "" }) }
     }
 }
 
 /// A field for `s.drafts[field]` with its name above it. An empty one shows `hint`.
 fn captioned(mut v: ui.View<TabMsg>, key: str, name: str, hint: str, s: UiState, field: u64) {
-    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+    let muted = v.style(ui.Style { color: .Some(solid(INK_SECONDARY)), font: font_caption() })
+    v.col(key, ui.Box { gap: SP_1 }) { mut v =>
         v.text("name", name, muted)
         v.field("field", hint, s.drafts[field], field_spec(mut v), |move text| .Edit { field, text: move text })
     }
 }
 
 const CREDITS: [str; 5] = [
-    "Parakeet TDT 0.6B v2 and v3 by NVIDIA, CC BY 4.0, converted to int8 ONNX by the sherpa-onnx project."
-    "Moonshine Tiny English by Useful Sensors, MIT."
-    "Whisper by OpenAI, MIT, run by whisper.cpp from the ggml authors, MIT."
-    "Qwen3-ASR 0.6B by the Qwen team at Alibaba Cloud, Apache 2.0, converted to int8 ONNX by the sherpa-onnx project."
-    "Silero VAD by Silero Team, MIT."
+    "Parakeet TDT 0.6B v2 & v3 · NVIDIA / sherpa-onnx"
+    "Moonshine Tiny English · Useful Sensors"
+    "Whisper · OpenAI / whisper.cpp (ggml)"
+    "Qwen3-ASR 0.6B · Alibaba Cloud / sherpa-onnx"
+    "Silero VAD · Silero Team"
 ]
+
+const CREDIT_LICENSES: [str; 5] = ["CC BY 4.0", "MIT", "MIT", "Apache 2.0", "MIT"]
 
 fn draw_permission(p: vox.contracts.PermissionRow, mut v: ui.View<TabMsg>) {
     let (name, why) = match p.kind {
-        .Microphone => ("Microphone", "Hears you while you dictate.")
-        .InputMonitoring => ("Input monitoring", "Notices your shortcut in other apps.")
-        .Accessibility => ("Accessibility", "Types the text into the app you are using.")
+        .Microphone => ("Microphone", "Captures speech while your shortcut is active.")
+        .InputMonitoring => ("Exclusive Key Swallow", "Intercepts your shortcut globally without leaking keys.")
+        .Accessibility => ("Paste Backend", "Delivers finished transcripts into the focused app.")
     }
-    let (state, tone): (str, ui.kit.BadgeTone) = match p.state {
-        .Granted => ("Granted", .Ok)
-        .Denied => ("Denied", .Danger)
-        .Unknown => ("Not checked", .Warn)
-        .NotNeeded => ("Not needed", .Neutral)
+    let (state, tone): (str, Tone) = match p.state {
+        .Granted => ("Ready", .Emerald)
+        .Denied => ("Action needed", .Coral)
+        .Unknown => ("Not checked", .Amber)
+        .NotNeeded => ("Ready", .Emerald)
     }
     line(mut v, "permission", name, why) { mut v =>
-        ui.kit.badge(mut v, "state", state, tone, DARK)
+        dot_badge(mut v, "state", state, tone)
         if !(p.state is .NotNeeded) { button(mut v, "open", "Open settings", .Secondary, .OpenPermission { kind: p.kind }) }
     }
 }
