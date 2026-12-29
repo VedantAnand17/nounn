@@ -1,0 +1,19 @@
+# Opt-in, inactive where the package installs it.
+# On Wayland a bare modifier such as Right Alt needs this rule and 70-vox-evdev.rules:
+# vox-keys reads the keyboard through one and hands on every other key through the other.
+# X11 needs neither, and F8 or a combination needs neither anywhere.
+#
+# Warning: this lets EVERY program run by the user at the active local seat create input
+# devices, and so press any key in any app. Leave it off unless you accept that.
+#
+# Enable:
+#   sudo install -m644 /usr/share/vox/71-vox-uinput.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#   sudo udevadm trigger --subsystem-match=input --subsystem-match=misc
+# From an AppImage, get the file first and install it from squashfs-root/usr/share/vox:
+#   ./vox-*.AppImage --appimage-extract 'usr/share/vox/*.rules'
+# Disable: delete the copy in /etc/udev/rules.d, then repeat the udevadm lines and log in again.
+#
+# The file must sort before 73-seat-late.rules, which applies the uaccess tag.
+# static_node covers a kernel that loads the uinput module only when somebody opens it.
+SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", TAG+="uaccess"

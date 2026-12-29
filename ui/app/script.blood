@@ -1,7 +1,11 @@
 /// The fixed session behind `--headless-render` and `--headless-pill`.
 namespace vox.ui.app
 
+/// How often `vox` sends a level.
+const LEVEL_MS: u64 = 40
+
 /// A listening pill with 24 known levels, sent through the real encoder, pipe splits and decoder.
+/// Its clock moves with the levels, so the pen has written something.
 fn scripted() -> Shell fails { std.Malformed } {
     let out = std.bytes.Bytes.new()
     for i in 0..vox.ui.pill.BARS {
@@ -10,11 +14,15 @@ fn scripted() -> Shell fails { std.Malformed } {
     }
     let s = Shell.new()
     let bytes = out.view_of()
-    let at: u64 = 0
+    let (at, now): (u64, u64) = (0, 0)
     while at < bytes.len() {
         let end = std.num.min(bytes.len(), at + 7)
         s.receive(bytes[at..end])?
         at = end
+        if s.take_changed() {
+            now += LEVEL_MS
+            vox.ui.pill.tick(mut s.pill, now)
+        }
     }
     s
 }

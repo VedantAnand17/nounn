@@ -1,0 +1,209 @@
+/// Pipes that `Poll` refuses, as Windows refuses every pipe. Both ends run on threads.
+namespace vox.ui.app
+
+const LIMIT_NS: u64 = 5_000_000_000
+
+/// The other side of both pipes. After `input` it stays silent until it hangs up.
+struct Peer {
+    gone: std.sync.Shared<std.sync.Latch>
+    input: std.sync.Shared<std.sync.Mutex<Vec<u8>>>
+    output: std.sync.Shared<std.sync.Mutex<Vec<u8>>>
+    kind: Kind
+}
+
+/// `Stalled` takes no output until it hangs up. `Broken` fails both ways.
+@derive(Copy, Eq)
+enum Kind { Reading, Stalled, Broken }
+
+fn Peer.new(input: [u8], kind: Kind) -> Peer {
+    Peer { gone: std.sync.Shared.new(std.sync.Latch.new(1)), input: std.sync.Shared.new_mutex(input.to_vec()), output: std.sync.Shared.new_mutex<Vec<u8>>([]), kind }
+}
+
+fn Peer.share(p: Peer) -> Peer { Peer { gone: p.gone.share(), input: p.input.share(), output: p.output.share(), kind: p.kind } }
+
+fn Peer.release(move p: Peer) {
+    let Peer { gone, input, output, .. } = move p
+    std.sync.Shared.release(move gone)
+    std.sync.Shared.release_mutex(move input)
+    std.sync.Shared.release_mutex(move output)
+}
+
+fn Peer.wait(p: Peer) { p.gone.with { l => l.wait() } }
+fn Peer.hang_up(p: Peer) { p.gone.with { l => l.count_down() } }
+fn Peer.received(p: Peer) -> Vec<u8> { p.output.with_mutex { mut v => v.clone() } }
+
+layer PeerPipes(p: Peer): std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn read_in_max(mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        if p.kind is .Broken { fail std.sys.io_of(std.os.EIO, "") }
+        let sent = p.input.with_mutex { mut v => std.mem.replace(mut v, []) }
+        if sent.is_empty() { p.wait() }
+        into.push_bytes(sent)
+        sent.len()
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        match p.kind {
+            .Reading => p.output.with_mutex { mut v => v.push_bytes(bytes) }
+            .Stalled => p.wait()
+            .Broken => fail std.sys.io_of(std.os.EPIPE, "")
+        }
+    }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } {}
+    fn eprintln(s: str) {}
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+/// The end of a process ends whatever its threads were waiting for.
+layer Exit(p: Peer): std.sys.Process needs { std.sys.Process } {
+    fn exit(code: u8) { p.hang_up() }
+    ..
+}
+
+struct ReadJob { peer: Peer, queue: std.sync.Sink<Vec<u8>> }
+struct WriteJob { peer: Peer, queue: std.sync.Receiver<Vec<u8>> }
+
+fn reads(move job: ReadJob) {
+    let ReadJob { peer, queue } = move job
+    provide { PeerPipes(peer) } { read_all(move queue) }
+    Peer.release(move peer)
+}
+
+fn writes(move job: WriteJob) {
+    let WriteJob { peer, queue } = move job
+    provide { PeerPipes(peer) } { write_all(move queue) }
+    Peer.release(move peer)
+}
+
+fn reader_of(peer: Peer) -> Reader needs { std.sys.Threads } fails { std.sys.IoError } {
+    let queue = std.sync.Channel.new<Vec<u8>>(QUEUE)
+    match std.sys.Thread.spawn(ReadJob { peer: peer.share(), queue: queue.sink() }, std.sys.Thread.Options {}, reads) {
+        .Ok(thread) => Reader { queue: move queue, thread: move thread }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = move e
+            let ReadJob { peer: mine, queue: sink } = move arg
+            Peer.release(move mine)
+            std.sync.Sink.release(move sink)
+            std.sync.Channel.release(move queue)
+            fail error
+        }
+    }
+}
+
+fn writer_of(peer: Peer) -> Writer needs { std.sys.Threads } fails { std.sys.IoError } {
+    let queue = std.sync.Channel.new<Vec<u8>>(QUEUE)
+    let job = WriteJob { peer: peer.share(), queue: queue.with_receiver({ r => r.share() }) }
+    match std.sys.Thread.spawn(move job, std.sys.Thread.Options {}, writes) {
+        .Ok(thread) => Writer { queue: move queue, thread: move thread }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = move e
+            let WriteJob { peer: mine, queue: receiver } = move arg
+            Peer.release(move mine)
+            std.sync.Receiver.release(move receiver)
+            std.sync.Channel.release(move queue)
+            fail error
+        }
+    }
+}
+
+/// What `Pipes.open` gives on Windows, with `peer` in place of `vox`.
+fn threaded(peer: Peer) -> Pipes needs { std.sys.Poll, std.sys.Threads } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let writer: Option<Writer> = .Some(writer_of(peer)?)
+    errdefer Writer.stop(move writer)
+    let reader: Option<Reader> = .Some(reader_of(peer)?)
+    Pipes { poller, reader: move reader, writer: move writer }
+}
+
+/// Pumps until `done` or the end, as the window loop does.
+fn pump_until(mut p: Pipes, mut s: Shell, done: |Shell| -> bool) -> Option<PipeEnd>
+    needs { std.sys.Clock, std.sys.Poll, std.sys.Stdio } {
+    let limit = std.sys.Clock.now() + LIMIT_NS
+    while std.sys.Clock.now() < limit {
+        let end = p.pump(mut s)
+        if end is .Some(_) || done(s) { return end }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    .None
+}
+
+/// Refuses to watch anything.
+layer Unwatchable: std.sys.Poll needs { std.sys.Poll } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        fail std.sys.io_of(std.os.ENOTSUP, "")
+    }
+    ..
+}
+
+test "a silent peer never holds up the windows or the exit" {
+    provide { std.sys.Clock.Live, std.sys.Poll.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.sys.Threads.Live } {
+        let peer = Peer.new([], .Stalled)
+        defer Peer.release(move peer)
+        provide { Exit(peer) } {
+            let p = threaded(peer)?
+            let s = Shell.new()
+            s.act(chord("x".repeat(60_000)))
+            // One chunk is in the blocked write and the queue is full. The rest stays here.
+            let held = (QUEUE + 1) * CHUNK
+            assert pump_until(mut p, mut s, |s| s.written == held) is .None
+            for _ in 0..50 { assert p.pump(mut s) is .None }
+            assert s.written == held && !s.unsent().is_empty()
+            // Neither thread can be joined before the exit.
+            assert Pipes.close(move p, 3) == 3
+        }
+    }
+}
+
+test "threads carry frames both ways and report the end of input" {
+    provide { std.sys.Clock.Live, std.sys.Poll.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.sys.Threads.Live } {
+        let out = std.bytes.Bytes.new()
+        for id in 1..200u64 { vox.contracts.put_ui_message(mut out, pill(id, .Listening, 0.5))? }
+        let peer = Peer.new(out.view_of(), .Reading)
+        defer Peer.release(move peer)
+        provide { Exit(peer) } {
+            let p = threaded(peer)?
+            let s = Shell.new()
+            s.act(chord("x".repeat(60_000)))
+            assert pump_until(mut p, mut s, |s| s.session == 199 && s.unsent().is_empty()) is .None
+            assert s.session == 199 && s.unsent().is_empty()
+            peer.hang_up()
+            assert pump_until(mut p, mut s, |_s| false) == .Some(PipeEnd.Eof)
+            assert Pipes.close(move p, 0) == 0
+        }
+        let buf = peer.received()
+        let .Some(f) = vox.contracts.take_frame(mut buf)? else { assert false; return }
+        assert vox.contracts.read_ui_request(f)? is .Command(c) && c.command_id == 1 && buf.is_empty()
+    }
+}
+
+test "garbage or a broken pipe behind a thread ends the pump" {
+    provide { std.sys.Clock.Live, std.sys.Poll.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.sys.Threads.Live } {
+        for (input, kind, end) in [([1u8, 0, 0, 0, 99, 0], Kind.Reading, PipeEnd.Garbage), ([0u8; 6], Kind.Broken, PipeEnd.Failed)] {
+            let peer = Peer.new(input, kind)
+            defer Peer.release(move peer)
+            provide { Exit(peer) } {
+                let p = threaded(peer)?
+                let s = Shell.new()
+                assert pump_until(mut p, mut s, |_s| false) == .Some(end)
+                assert Pipes.close(move p, 1) == 1
+            }
+        }
+    }
+}
+
+test "an end that cannot be watched gets a thread, and without threads the pipes do not open" {
+    provide { std.sys.Clock.Live, std.sys.Poll.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.sys.Threads.Live } {
+        let p = Pipes.open()?
+        assert p.reader is .None && p.writer is .None
+        assert Pipes.close(move p, 0) == 0
+        provide { Unwatchable } {
+            let p = Pipes.open()?
+            assert p.reader is .Some(_) && p.writer is .Some(_)
+            let s = Shell.new()
+            assert pump_until(mut p, mut s, |_s| false) == .Some(PipeEnd.Eof)
+            assert Pipes.close(move p, 0) == 0
+            provide { std.sys.Threads.Denied } {
+                assert try { let _ = Pipes.close(Pipes.open()?, 0); false } catch { std.sys.IoError { .. } => true }
+            }
+        }
+    }
+}

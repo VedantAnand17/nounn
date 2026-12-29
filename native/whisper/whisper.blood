@@ -5,6 +5,7 @@ pub const ABI_VERSION: u32 = 1
 
 extern service VxWhisper {
     fn abi_version() -> u32 = "vw_abi_version"
+    fn gpu(path: [u8]) -> i32 = "vw_gpu"
     fn open(path: [u8], threads: i32, mut out: u64) -> i32 = "vw_open"
     fn device(model: u64, mut out: [u8]) -> i64 = "vw_device"
     fn decode(model: u64, pcm: [f32], prompt: [u8]) -> i32 = "vw_decode"

@@ -44,3 +44,33 @@ test "tidy uppercases only the first alphabetic scalar and collapses whitespace"
     ]
     for row in rows { assert tidy(row.0) == row.1 }
 }
+
+test "rules in scripts without spaces match inside a sentence" {
+    let rows: Vec<(str, Vec<Rule>, str)> = [
+        ("我在北京工作", [rule("北京", "上海")], "我在上海工作"),
+        ("東京に行く", [rule("東京", "京都")], "京都に行く"),
+        ("ฉันรักแมวมาก", [rule("แมว", "หมา")], "ฉันรักหมามาก"),
+        ("我用vox写字", [rule("用vox写", "用Vox写")], "我用Vox写字"),
+        ("我用vox写字", [rule("vox", "Vox")], "我用vox写字"),
+        ("新アイスを買う", [rule("アイス", "氷")], "新氷を買う"),
+        ("アイスを買う", [rule("アイ", "X")], "アイスを買う"),
+        ("アイス・クリーム", [rule("アイス", "氷")], "氷・クリーム"),
+        ("アイス・クリーム", [rule("クリーム", "乳")], "アイス・乳"),
+        ("アイス゠クリーム", [rule("アイス", "氷")], "氷゠クリーム"),
+        ("アイスクリーム", [rule("アイス", "氷")], "アイスクリーム"),
+        ("北京大学", [rule("北京", "A"), rule("北京大学", "B")], "B"),
+        ("한국어로 한국", [rule("한국", "Korea")], "한국어로 Korea")
+    ]
+    for row in rows { assert apply(row.0, row.1) == row.2 }
+}
+
+test "spaces around the source of a rule are ignored and inner ones are not" {
+    let rows: Vec<(str, Vec<Rule>, str)> = [
+        ("a vox b", [rule(" vox ", "Vox")], "a Vox b"),
+        ("vox", [rule("\tvox", "Vox")], "Vox"),
+        ("a new york b", [rule("new york ", "NYC")], "a NYC b"),
+        ("a b", [rule("  ", "bad")], "a b"),
+        ("vox", [rule("vox", " Vox ")], " Vox ")
+    ]
+    for row in rows { assert apply(row.0, row.1) == row.2 }
+}

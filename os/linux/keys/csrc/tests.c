@@ -1,11 +1,17 @@
+#define _GNU_SOURCE
 /* No desktop, input devices or system bus. Exercise the production decoder
  * through a real socket, and the watchdog against an isolated stopped child. */
 #include "../../evdev/csrc/identity.h"
 #include "keys.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/eventfd.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -63,6 +69,7 @@ int vx_keys_test_panic(void) {
         for (unsigned i = 0; i < 3; i++) {
             unsigned code = codes[(last + i) % 3];
             CHECK(consume(&f, &f.boards[i % 2], KEY(code, 1)) == (i < 2));
+            CHECK(f.panic == (i == 2));
         }
     }
     Filter f = {.count = 1, .code = KEY_RIGHTALT};
@@ -73,6 +80,7 @@ int vx_keys_test_panic(void) {
     CHECK(!consume(&f, k, KEY(KEY_B, 2)));
     k->mirror = -1;
     CHECK(!consume(&f, k, REPORT));
+    CHECK(!f.panic);
     return 0;
 }
 
@@ -113,5 +121,216 @@ int vx_keys_test_watchdog(void) {
     CHECK(read(pipefd[0], &byte, 1) == 0);
     close(pipefd[0]);
     close(pulse);
+    return 0;
+}
+
+/* The keyboard of these tests: `down` for every board, once `looks` calls have seen `held`. */
+static uint8_t down[KEY_CNT / 8], held[KEY_CNT / 8];
+static unsigned looks;
+static bool fake_state(int fd, uint8_t keys[KEY_CNT / 8]) {
+    (void)fd;
+    memcpy(keys, looks ? held : down, sizeof down);
+    if (looks) looks--;
+    return true;
+}
+static void set(uint8_t *keys, unsigned code) { keys[code / 8] |= 1u << (code % 8); }
+static bool (*real_state)(int, uint8_t *);
+static void fake_keys(void) {
+    if (!real_state) real_state = key_state;
+    memset(down, 0, sizeof down);
+    memset(held, 0, sizeof held);
+    looks = 0;
+    key_state = fake_state;
+}
+
+int vx_keys_test_dropped(void) {
+    int output[2], edges[2];
+    CHECK(!pipe(output));
+    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, edges));
+    Filter f = {.count = 1, .code = KEY_RIGHTALT, .channel = edges[0]};
+    Keyboard *k = f.boards;
+    k->mirror = output[1];
+    fake_keys();
+    set(down, KEY_A);
+    set(down, KEY_B);
+    /* Shift and Right Alt went up and B went down unseen. A is still held, C was still pending.
+     * What follows the loss is older than the state, so its shift must not come back. */
+    Event batch[] = {KEY(KEY_LEFTSHIFT, 1), KEY(KEY_RIGHTALT, 1), KEY(KEY_A, 1), REPORT,
+                     KEY(KEY_C, 1), {.type = EV_SYN, .code = SYN_DROPPED},
+                     KEY(KEY_LEFTSHIFT, 1), REPORT};
+    CHECK(forward(&f, k, batch, sizeof batch / sizeof(Event)));
+    Event expected[] = {KEY(KEY_LEFTSHIFT, 1), KEY(KEY_A, 1), REPORT, KEY(KEY_C, 1), REPORT,
+                        KEY(KEY_LEFTSHIFT, 0), KEY(KEY_C, 0), KEY(KEY_B, 1), REPORT};
+    Event got[16];
+    CHECK(read(output[0], got, sizeof got) == sizeof expected);
+    CHECK(!memcmp(got, expected, sizeof expected));
+    char edge;
+    CHECK(read(edges[1], &edge, 1) == 1 && edge == 'D');
+    CHECK(read(edges[1], &edge, 1) == 1 && edge == 'U');
+    CHECK(read(edges[1], &edge, 1) < 0);
+    CHECK(!k->down[KEY_LEFTSHIFT] && !k->down[KEY_RIGHTALT] && k->down[KEY_A] && k->down[KEY_B]);
+    /* More differences than one frame holds. */
+    memset(down, 0xff, sizeof down);
+    for (unsigned code = KEY_ESC; code <= KEY_RIGHTSHIFT; code++)
+        if (code == KEY_ESC || code == KEY_RIGHTSHIFT) down[code / 8] &= ~(1u << (code % 8));
+    CHECK(consume(&f, k, (Event){.type = EV_SYN, .code = SYN_DROPPED}) && !f.panic);
+    /* The chord counts even if its events were lost. */
+    set(down, KEY_ESC);
+    set(down, KEY_RIGHTSHIFT);
+    CHECK(!consume(&f, k, (Event){.type = EV_SYN, .code = SYN_DROPPED}) && f.panic);
+    key_state = real_state;
+    for (int i = 0; i < 2; i++) {
+        close(output[i]);
+        close(edges[i]);
+    }
+    return 0;
+}
+
+int vx_keys_test_classifier(void) {
+    Node good = {.path = "/dev/input/event3", .sys = "/sys/devices/pci/input", .seat = "seat0",
+                 .keyboard = true, .events = 1u << EV_SYN | 1u << EV_KEY | 1u << EV_LED};
+    set(good.keys, KEY_A);
+    set(good.keys, KEY_SPACE);
+    set(good.keys, KEY_ENTER);
+    CHECK(judge(&good, KEY_RIGHTALT) == -ENODEV);
+    set(good.keys, KEY_RIGHTALT);
+    CHECK(!judge(&good, KEY_RIGHTALT));
+    Node n = good;
+    n.seat = "seat1";
+    CHECK(judge(&n, KEY_RIGHTALT) == -ENODEV);
+    n = good;
+    n.sys = "/sys/devices/virtual/input/input9";
+    CHECK(judge(&n, KEY_RIGHTALT) == -ENODEV);
+    n = good;
+    n.keyboard = false;
+    CHECK(judge(&n, KEY_RIGHTALT) == -ENODEV);
+    n = good;
+    n.events |= 1u << EV_REL;
+    CHECK(judge(&n, KEY_RIGHTALT) == -ENOTSUP);
+    n = good;
+    n.mixed = true;
+    CHECK(judge(&n, KEY_RIGHTALT) == -ENOTSUP);
+    return 0;
+}
+
+/* A desktop with a name nobody has heard of. It listens itself, or leaves that to its parent. */
+static int desktop(const char *dir, bool wrapped, bool source, bool mirror) {
+    Filter f = {.count = 1};
+    char path[64];
+    snprintf(path, sizeof path, "%s/display", dir);
+    snprintf(f.boards[0].path, sizeof f.boards[0].path, "%s/source", dir);
+    snprintf(f.boards[0].output, sizeof f.boards[0].output, "%s/mirror", dir);
+    int ready[2];
+    if (pipe(ready)) return -1;
+    pid_t pid = fork();
+    if (!pid) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        struct sockaddr_un a = {.sun_family = AF_UNIX};
+        strcpy(a.sun_path, path);
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 4)) _exit(1);
+        pid_t inner = wrapped ? fork() : 0;
+        if (!inner) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            if (source && open(f.boards[0].path, O_RDONLY | O_CREAT, 0600) < 0) _exit(1);
+            if (mirror && open(f.boards[0].output, O_RDONLY | O_CREAT, 0600) < 0) _exit(1);
+            if (write(ready[1], "", 1) != 1) _exit(1);
+        }
+        for (;;) pause();
+    }
+    close(ready[1]);
+    char byte;
+    int result = -1;
+    if (pid > 0 && read(ready[0], &byte, 1) == 1 && !setenv("WAYLAND_DISPLAY", path, 1))
+        result = display_server() == pid ? desktop_ready(&f, pid) : -1;
+    close(ready[0]);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    unlink(path);
+    unlink(f.boards[0].path);
+    unlink(f.boards[0].output);
+    return result;
+}
+
+int vx_keys_test_desktop(void) {
+    char dir[] = "/tmp/vox-keys-XXXXXX";
+    CHECK(mkdtemp(dir));
+    pid_t pid = fork(); /* the environment is for this test only */
+    CHECK(pid >= 0);
+    if (!pid) {
+        for (int wrapped = 0; wrapped < 2; wrapped++) {
+            if (desktop(dir, wrapped, true, true) != 1) _exit(10 + wrapped);
+            if (desktop(dir, wrapped, true, false)) _exit(20 + wrapped);
+            if (desktop(dir, wrapped, false, true)) _exit(30 + wrapped);
+            if (desktop(dir, wrapped, false, false)) _exit(40 + wrapped);
+        }
+        unsetenv("DISPLAY");
+        _exit(display_server() ? 50 : 0);
+    }
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid);
+    rmdir(dir);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : __LINE__;
+}
+
+int vx_keys_test_acquire(void) {
+    int source[2], channel[2], pulse = eventfd(0, EFD_NONBLOCK), stop = eventfd(0, EFD_NONBLOCK);
+    CHECK(pulse >= 0 && stop >= 0 && !pipe2(source, O_NONBLOCK));
+    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, channel));
+    Filter f = {.count = 1, .code = KEY_RIGHTALT, .channel = channel[0]};
+    f.boards[0].source = source[0];
+    fake_keys();
+    set(held, KEY_J);
+    looks = 100; /* far longer than the 350 ms after which this used to give up */
+    int64_t start = milliseconds();
+    /* A pipe cannot be grabbed, which shows that it came to that. The lease has to start first. */
+    CHECK(acquire(&f, pulse, stop) == EXIT_LOST && !looks);
+    CHECK(milliseconds() - start >= 450 && milliseconds() - start < HELD_MS);
+    eventfd_t beats;
+    CHECK(!eventfd_read(pulse, &beats) && beats >= SETUP_BEAT && beats % SETUP_BEAT == LEASE_BEAT);
+    CHECK(!panicking(&f));
+    set(held, KEY_LEFTSHIFT);
+    set(held, KEY_RIGHTSHIFT);
+    set(held, KEY_ESC);
+    looks = 100;
+    CHECK(acquire(&f, pulse, stop) == EXIT_LOST && looks == 99 && panicking(&f));
+    CHECK(!eventfd_read(pulse, &beats) && beats == SETUP_BEAT);
+    looks = 100;
+    close(channel[1]);
+    CHECK(acquire(&f, pulse, stop) == EXIT_LOST && looks == 100);
+    key_state = real_state;
+    close(channel[0]);
+    close(source[0]);
+    close(source[1]);
+    close(pulse);
+    close(stop);
+    return 0;
+}
+
+/* The verdict on a filter that beats once and then sleeps, stops or exits. */
+static int verdict(eventfd_t beat, unsigned ms, bool stop, int code) {
+    int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    pid_t pid = fork();
+    if (!pid) {
+        (void)eventfd_write(pulse, beat);
+        if (stop) kill(getpid(), SIGSTOP);
+        usleep(ms * 1000);
+        _exit(code);
+    }
+    int result = supervise(pid, pulse);
+    close(pulse);
+    return result;
+}
+
+int vx_keys_test_verdict(void) {
+    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_DONE) == EXIT_DONE);
+    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_OFF) == EXIT_OFF);
+    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_PANIC) == EXIT_PANIC);
+    /* Before the grab there is time to wait, afterwards there is not. */
+    CHECK(verdict(SETUP_BEAT, LEASE_MS + 200, false, EXIT_DONE) == EXIT_DONE);
+    CHECK(verdict(SETUP_BEAT + LEASE_BEAT, LEASE_MS + 700, false, EXIT_DONE) == EXIT_LOST);
+    /* Hanging while it lets go does not turn the panic chord into a loss that passes. */
+    CHECK(verdict(PANIC_BEAT, 0, true, EXIT_DONE) == EXIT_PANIC);
+    CHECK(verdict(PANIC_BEAT, 0, false, EXIT_LOST) == EXIT_PANIC);
     return 0;
 }

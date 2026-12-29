@@ -68,3 +68,32 @@ test "cancellation discards even a queued result for the matching session" {
         assert vox.fakes.NetCtl.calls() == ["post", "post_cancel"]
     }
 }
+
+test "plain HTTP is only for a server on this computer" {
+    for url in ["http://localhost", "http://localhost:11434/v1/chat/completions", "http://127.0.0.1:1234/v1",
+                "http://[::1]/v1", "http://[::1]:8080/v1", "https://example.org/v1", "https://example.org:8443/v1"] {
+        assert valid_endpoint(url)
+    }
+    for url in ["http://example.org/v1", "http://localhost.evil.org/v1", "http://localhost@evil.org/v1",
+                "http://localhost:1@evil.org/v1", "http://127.0.0.1.evil.org/v1", "http://127.0.0.10/v1",
+                "http://127.0.0.2/v1", "http://[::1]evil.org/v1", "http://[::2]/v1", "http://0.0.0.0/v1",
+                "http://192.168.1.2/v1", "http://localhost:0/v1", "http://localhost:70000/v1", "http://localhost:/v1",
+                "http://localhost\\@evil.org/v1", "http://localhost/#", "http://localhost /v1", "http://user@localhost/v1",
+                "https://[::1]/v1", "localhost:11434/v1"] {
+        assert !valid_endpoint(url)
+    }
+    provide { vox.fakes.FakeNet } {
+        let client = Client {}
+        let cfg = settings()
+        cfg.endpoint = "http://localhost:11434/v1/chat/completions"
+        assert client.start(1, cfg, "key", "hi")
+        assert vox.fakes.NetCtl.posts()[0].0 == cfg.endpoint
+        client.cancel(1)
+        // Only a server on this computer may do without a key, and a damaged one stays refused.
+        assert client.start(2, cfg, "", "hi")
+        client.cancel(2)
+        assert !client.start(3, cfg, "a b", "hi")
+        cfg.endpoint = "https://example.org/v1"
+        assert !client.start(3, cfg, "", "hi") && vox.fakes.NetCtl.posts().len() == 2
+    }
+}

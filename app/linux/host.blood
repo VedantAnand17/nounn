@@ -65,20 +65,42 @@ fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
     if p.programs != "" && (std.sys.Fs.exists(sibling) ?? false) { sibling } else { name.clone() }
 }
 
-fn Places.workers(p: Places) -> vox.asr_client.Workers needs { std.sys.Fs } {
-    vox.asr_client.Workers {
-        asr: std.sys.command(p.program("vox-asr")), whisper: std.sys.command(p.program("vox-whisper"))
-        qwen: std.sys.command(p.program("vox-qwen-asr"))
+/// `vox-asr` and `vox-qwen-asr` cannot read the environment, so both start in the folder of the speech detector.
+fn Places.workers(p: Places, detector: Option<str>) -> vox.asr_client.Workers needs { std.sys.Fs } {
+    let asr = std.sys.command(p.program("vox-asr"))
+    let qwen = std.sys.command(p.program("vox-qwen-asr"))
+    if detector is .Some(dir) {
+        std.sys.in_dir(mut asr, dir)
+        std.sys.in_dir(mut qwen, dir)
     }
+    vox.asr_client.Workers { asr: move asr, whisper: std.sys.command(p.program("vox-whisper")), qwen: move qwen }
 }
 
-/// The first folder with the whole catalog. The working folder comes after the installed ones,
-/// because its hashes decide what is trusted. An AppImage is found relative to the program.
-fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+/// Where the installed data may be, best first. An AppImage is found relative to the program.
+fn Places.shares(p: Places) -> Vec<str> needs { std.sys.Env } {
     let dirs: Vec<str> = []
     if folder("VOX_DATA_DIR") is .Some(dir) { dirs.push(dir) }
     if p.programs != "" { dirs.push("${p.programs}/../share/vox") }
-    dirs.append_move(["/usr/share/vox", ".", "core/models"])
+    dirs.push("/usr/share/vox")
+    dirs
+}
+
+/// The first folder with an intact speech detector.
+fn Places.detector(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs = p.shares()
+    dirs.push("fixtures")
+    for dir in dirs {
+        vox.models.verify_silero(dir) ?? continue
+        return .Some(dir.clone())
+    }
+    .None
+}
+
+/// The first folder with the whole catalog. The working folder comes after the installed ones,
+/// because its hashes decide what is trusted.
+fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs = p.shares()
+    dirs.append_move([".", "core/models"])
     for dir in dirs {
         if (std.sys.Fs.exists("$dir/models.json") ?? false) && (std.sys.Fs.exists("$dir/archive-policy.json") ?? false) {
             return .Some(dir.clone())

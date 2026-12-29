@@ -18,6 +18,10 @@ static int file_path(char *path, const uint8_t *dir, size_t n, const char *suffi
     return VX_OK;
 }
 
+// A 20 s segment takes about 280 tokens of audio and prompt. Hindi needs 4.4 tokens per word, so
+// 448 cover 100 words. The model's cache is allocated for the total.
+enum { MAX_NEW = 448, MAX_TOTAL = 768 };
+
 int32_t vx_qwen_open(const uint8_t *dir, size_t n, int32_t threads, uint64_t *out) {
     if (!out) return VX_E_ARG;
     *out = 0;
@@ -42,8 +46,8 @@ int32_t vx_qwen_open(const uint8_t *dir, size_t n, int32_t threads, uint64_t *ou
         .encoder = enc,
         .decoder = dec,
         .tokenizer = tok,
-        .max_total_len = 512,
-        .max_new_tokens = 192,
+        .max_total_len = MAX_TOTAL,
+        .max_new_tokens = MAX_NEW,
         .temperature = 1e-6f,
         .top_p = 0.8f,
         .seed = 42,

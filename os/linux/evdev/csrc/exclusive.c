@@ -1,9 +1,11 @@
 #define _GNU_SOURCE
+#include "exits.h"
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -79,9 +81,10 @@ int32_t vx_evdev_receive(uint64_t handle) {
     }
 }
 
-void vx_evdev_stop(uint64_t handle) {
+/* True if the helper itself says that it ended for a reason that passes. */
+bool vx_evdev_stop(uint64_t handle) {
     Client *c = (Client *)(uintptr_t)handle;
-    if (!c) return;
+    if (!c) return false;
     close(c->socket);
     int fd = pidfd_open(c->pid, 0);
     if (fd >= 0) {
@@ -89,7 +92,11 @@ void vx_evdev_stop(uint64_t handle) {
         if (poll(&p, 1, 150) <= 0) pidfd_send_signal(fd, SIGKILL, NULL, 0);
         close(fd);
     }
-    while (waitpid(c->pid, NULL, 0) < 0 && errno == EINTR) {
+    int status = 0;
+    pid_t reaped;
+    while ((reaped = waitpid(c->pid, &status, 0)) < 0 && errno == EINTR) {
     }
+    bool passes = reaped == c->pid && WIFEXITED(status) && WEXITSTATUS(status) == EXIT_LOST;
     free(c);
+    return passes;
 }

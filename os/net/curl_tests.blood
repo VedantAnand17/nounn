@@ -67,3 +67,71 @@ test "interrupt leaves a bounded partial resume verifies ranges and unsupported 
         }
     }
 }
+
+priv fn fake_post(program: str, url: str, key: str = "private\"a\\b") -> bool needs { VxArchive, std.sys.Clock } {
+    let handle = VxArchive.curl(program, url, r#"{"private":"body"}"#, key, 4000, 1)
+    if handle == 0 { return false }
+    let _ = wait_job(handle)
+    post_result(mut handle) == .Some(.Done { body: r#"{"n":200}"# })
+}
+
+test "curl inherits proxies and certificate stores and no other variable" {
+    provide { VxArchive, std.sys.Clock.Live } {
+        let passed: Vec<str> = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY",
+            "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"]
+        let secrets: Vec<str> = ["VOX_TEST_SECRET", "http_proxy", "https_proxy_password", "LD_PRELOAD_X", "CURL_HOME"]
+        for name in passed { assert VxArchive.test_setenv(name, "value of ${name}") == 0 }
+        for name in secrets { assert VxArchive.test_setenv(name, "secret") == 0 }
+        // The stand-in compares every value and fails on any name it does not expect.
+        assert fake_post("os/net/fake_curl.py", "https://host/environment")
+        assert VxArchive.test_setenv("NO_PROXY", "") == 0
+        assert !fake_post("os/net/fake_curl.py", "https://host/environment")
+        for name in passed { assert VxArchive.test_setenv(name, "") == 0 }
+        for name in secrets { assert VxArchive.test_setenv(name, "") == 0 }
+        assert fake_post("os/net/fake_curl.py", "https://host/200")
+    }
+}
+
+test "curl is found in the absolute folders of PATH and falls back to /usr/bin" {
+    provide { VxArchive, std.sys.SystemFs, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "path")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        defer { let _ = VxArchive.test_setenv("PATH", "/usr/local/bin:/usr/bin:/bin") }
+        // Neither a folder nor a file without the execute bit is a program.
+        for folder in ["folder", "plain", "good"] { std.sys.Fs.create_dir_mode(temp.join(folder)?, 0o700)? }
+        std.sys.Fs.create_dir_mode(temp.join("folder/curl")?, 0o700)?
+        std.sys.write_text(temp.join("plain/curl")?, "")?
+        std.sys.Fs.symlink(std.sys.Fs.resolve("os/net/fake_curl.py")?, temp.join("good/curl")?)?
+        let root = temp.path()
+        assert VxArchive.test_setenv("PATH", "::os/net:/nonexistent:${root}/folder:${root}/plain:${root}/good:/usr/bin") == 0
+        assert fake_post("curl", "https://host/200")
+        // The system curl runs, and nothing listens on port 1.
+        for path in ["", "relative:/nonexistent"] {
+            assert VxArchive.test_setenv("PATH", path) == 0
+            assert !fake_post("curl", "http://127.0.0.1:1/200")
+        }
+    }
+}
+
+test "plain HTTP is accepted for a POST to this computer and nothing else" {
+    provide { VxArchive, std.sys.Clock.Live } {
+        // The stand-in fails if a local request learns of the proxy, which would receive the key.
+        assert VxArchive.test_setenv("ALL_PROXY", "http://proxy.example.org") == 0
+        defer { let _ = VxArchive.test_setenv("ALL_PROXY", "") }
+        for origin in ["http://localhost", "http://localhost:11434", "http://127.0.0.1:1234", "http://[::1]", "http://[::1]:8080"] {
+            assert fake_post("os/net/fake_curl.py", "${origin}/200")
+            assert VxArchive.curl("os/net/fake_curl.py", "${origin}/200", "a.part", "", 3, 0) == 0
+            // The stand-in fails if there is an Authorization header without a key, or none with one.
+            assert fake_post("os/net/fake_curl.py", "${origin}/keyless", "")
+            assert !fake_post("os/net/fake_curl.py", "${origin}/200", "")
+        }
+        assert VxArchive.curl("os/net/fake_curl.py", "https://host/keyless", "{}", "", 4000, 1) == 0
+        for url in ["http://localhost.evil.org/200", "http://localhost@evil.org/200", "http://localhost:1@evil.org/200",
+                    "http://127.0.0.1.evil.org/200", "http://127.0.0.10/200", "http://127.0.0.2/200", "http://[::1]evil.org/200",
+                    "http://[::2]/200", "http://0.0.0.0/200", "http://192.168.1.2/200", "http://localhost:0/200",
+                    "http://localhost:70000/200", "http://localhost\\@evil.org/200", "http://localhost/#/200",
+                    "http://localhost /200", "http:/localhost/200", "ftp://localhost/200", "http://user@localhost/200"] {
+            assert VxArchive.curl("os/net/fake_curl.py", url, "{}", "key", 4000, 1) == 0
+        }
+    }
+}

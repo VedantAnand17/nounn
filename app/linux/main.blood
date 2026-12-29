@@ -5,7 +5,7 @@ const VERSION: str = "0.1.0"
 /// Name of the installed desktop file, by which the portal knows this app.
 const APP_ID: str = "vox"
 const DATABASE: str = "vox: cannot open the database"
-const USAGE: str = "usage: vox [--version | --toggle | --start | --stop | --cancel]\n\nWithout a flag, vox starts, or opens Settings if it is already running."
+const USAGE: str = "usage: vox [--version | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, vox starts, or opens Settings if it is already running."
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.Threads.Live } {
@@ -25,14 +25,15 @@ pub fn main() -> u8 {
             provide {
                 vox.mic.VxMic, vox.mic.MiniaudioMic, vox.net.VxArchive, vox.net.CurlNet, vox.net.LibArchive
                 vox.linux.tray.VxTray, vox.linux.tray.DbusTray(desk.bus), vox.linux.tray.DbusNotify(desk.bus)
-                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper
+                vox.linux.inject.HelperProcess, vox.asr_client.BackgroundReaper, SharedGpu(places.program("vox-whisper"))
                 SecretStore("secret-tool", "${places.data}/$SECRETS_FILE")
             } {
                 if !vox.mic.abi_matches() { return complain("vox: voice_bridge ABI mismatch", 1) }
-                let .Some(shelf) = open_shelf(places) else { return 1 }
+                let .Some(shelf) = open_shelf(places, desk.display) else { return 1 }
                 defer std.sync.Shared.release_mutex(move shelf)
-                if !hears_speech() { say("The speech detector is missing or damaged. Install vox again.") }
-                provide { AppStore(shelf), vox.asr_client.WorkerAsr(places.workers()) } {
+                let detector = places.detector()
+                if detector is .None { say("The speech detector is missing or damaged. Install vox again.") }
+                provide { AppStore(shelf), vox.asr_client.WorkerAsr(places.workers(detector)), SoleAsr } {
                     let .Some(app) = App.new(desk, places.program("vox-ui")) else { return complain(DATABASE, 1) }
                     defer App.close(move app)
                     let helper = places.program("vox-keys")
@@ -56,11 +57,11 @@ pub fn main() -> u8 {
                             provide { vox.linux.inject.DesktopInjector, vox.linux.portal.VxPortal, vox.linux.evdev.VxEvdev } {
                                 loop {
                                     let outcome = if app.listener is .Some(.Evdev) {
-                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), EvdevDesk(desk.name) } {
+                                        provide { vox.linux.evdev.ExclusiveHotkeys(helper), EvdevDesk } {
                                             app.run(mut doors, shelf)
                                         }
                                     } else {
-                                        provide { vox.linux.portal.PortalHotkeys(desk.bus, APP_ID), PortalDesk(desk.name) } {
+                                        provide { vox.linux.portal.PortalHotkeys(desk.bus, APP_ID), PortalDesk } {
                                             app.run(mut doors, shelf)
                                         }
                                     }
@@ -95,6 +96,7 @@ fn command(flag: str) -> u8 needs { Machine, std.sys.Env } {
         "--start" => .Start
         "--stop" => .Stop
         "--cancel" => .Cancel
+        "--quit" => .Quit
         _ => return complain(USAGE, 2)
     }
     let .Some(places) = places() else { return complain("vox: HOME is not set", 1) }
@@ -119,7 +121,7 @@ fn open_doors(places: Places) -> Option<Doors> needs { Machine } fails { std.sys
 }
 
 /// The catalog, what is installed of it, and the settings. `.None` once it has said what is wrong.
-fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, vox.contracts.Secrets } {
+fn open_shelf(places: Places, display: Display) -> Option<std.sync.Shared<std.sync.Mutex<Library>>> needs { Machine, vox.contracts.Secrets } {
     let .Some(dir) = places.catalog() else {
         std.sys.Stdio.eprintln("vox: models.json is not installed")
         return .None
@@ -133,21 +135,13 @@ fn open_shelf(places: Places) -> Option<std.sync.Shared<std.sync.Mutex<Library>>
     }
     let root = "${places.data}/models"
     inventory.recover(root) ?? std.sys.Stdio.eprintln("vox: could not check every model in $root")
-    let library = Library.open(move inventory, root, Records { path: "${places.data}/vox.db" }) ?? {
+    let library = Library.open(move inventory, root, Records { path: "${places.data}/vox.db" }, default_chord(display)) ?? {
         std.sys.Stdio.eprintln(DATABASE)
         return .None
     }
+    if library.salvaged { std.sys.Stdio.eprintln("vox: the saved settings are from another version, so some of them start over") }
     library.write_prompt()
     // Reading the keyring may ask the user to unlock it, so only do it for someone who uses polish.
     if library.settings.polish_endpoint != "" { library.keyed = has_key() }
     .Some(std.sync.Shared.new_mutex(move library))
-}
-
-/// `vox-asr` looks in these two places and in no other.
-fn hears_speech() -> bool needs { std.sys.Fs } {
-    for dir in ["/usr/share/vox", "fixtures"] {
-        vox.models.verify_silero(dir) ?? continue
-        return true
-    }
-    false
 }

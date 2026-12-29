@@ -1,12 +1,13 @@
 # Exclusive shortcuts on Linux
 
-Choosing a bare modifier such as Right Alt opts into exclusive keyboard forwarding.
+On Wayland a bare modifier such as Right Alt uses exclusive keyboard forwarding.
+X11 grabs that one key itself and needs none of this.
 While armed, the key belongs to Vox even when idle, including taps and combinations such as AltGr.
 Choose F8 for desktop shortcuts without keyboard forwarding.
 
 **Hold both Shift keys and press Escape to release every keyboard.**
-To rearm, use Advanced, Permissions, Input monitoring, Open settings.
-The same retry applies after lock, suspend, or a keyboard change.
+After that nothing is armed until you ask: use Advanced, Permissions, Input monitoring, Open settings.
+A lock, a suspend or a keyboard change also releases everything, but the shortcut then comes back by itself.
 The tray and `vox --toggle` remain available when the shortcut is off.
 
 ## Requirements
@@ -17,8 +18,11 @@ The package grants no privileges and changes no keymaps.
 Keyboard access exposes sensitive input and uinput allows arbitrary injection.
 Do not enable these permissions system-wide.
 
-The helper checks udev keyboard classification, physical ancestry, capabilities, identity, and evidence that a supported desktop process has both the source and mirror open.
-A mixed pointer device, unexpected keyboard, inaccessible compositor descriptors or a failed grab can prevent activation.
+The helper checks udev keyboard classification, physical ancestry, capabilities and identity.
+It also needs evidence that the desktop has both the source and mirror open.
+The desktop is the process that listens on the Wayland or X11 socket, whatever its name, or its direct parent or child if it opens no keyboard itself.
+A keyboard that is also a pointer, or that cannot be opened, is left out and keeps typing by itself.
+Inaccessible compositor descriptors or a failed grab can prevent activation.
 Virtual keyboards, including ydotoold, stay independent.
 Check the service log for device paths and the final exclusive readiness message.
 Applications reading input outside the desktop, unsupported devices and the short handoff interval are outside the guarantee.
@@ -38,7 +42,13 @@ The supervisor uses a pidfd to kill a stalled child.
 Parent death also kills the owner.
 Kernel close releases grabs after exit, including on SIGKILL.
 Scheduler delays or uninterruptible kernel waits can extend the lease.
-Loss of synchronization, a full socket, a mirror write error or an emergency chord disarms the filter.
+After lost input events the filter reads the real key state and releases stale keys.
+A full socket, a mirror write error or an emergency chord disarms the filter.
+
+The exit code tells why, see `../evdev/csrc/exits.h`.
+Only a loss that passes is armed again, at most five times in a row, with waits from 0.5 to 8 seconds.
+A locked screen is waited out inside the helper with nothing open, and a held key for up to 10 seconds with nothing grabbed.
+The supervisor remembers the emergency chord even if the filter then hangs, so it never leads to a new grab.
 
 ## Testing
 

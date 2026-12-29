@@ -16,10 +16,13 @@ pub fn on_settings(mut s: UiState, move msg: TabMsg) -> Option<vox.contracts.Com
 
 fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
     let now = s.snapshot.settings
+    let stacked = is_narrow(mut v)
     section(mut v, "shortcut", "", 14.0) { mut v =>
         let chord = if s.drafts.is_empty() { now.chord.clone() } else { s.drafts[0].clone() }
+        let cap = clip(chord_label(chord), 14)
+        if stacked { keycap(mut v, "cap", cap, 46.0) }
         v.row("chord", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("shown", ui.Box {}) { mut v => keycap(mut v, "cap", clip(chord_label(chord), 14), 46.0) }
+            if !stacked { v.col("shown", ui.Box {}) { mut v => keycap(mut v, "cap", cap, 46.0) } }
             v.field("key", "Alt_R, F8 or Super_L", chord, field_spec(mut v, chord, .Fixed(PICK_W - ACTION_W - 8.0)), |move text| .Edit { field: 0, text: move text })
             let wanted = chord.trim().clone()
             btn(mut v, "save", "Save key", .Primary, wanted == "" || wanted == now.chord,
@@ -28,20 +31,20 @@ fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         rule(mut v, "rule-mode")
         let shown: u64 = if v02 { 3 } else { 2 }
         let mode: u64 = match now.mode { .Hold => 0, .Toggle => 1, .Lock => 2 }
-        line(mut v, "mode", "How it starts", mode_detail(now.mode)) { mut v =>
+        choice(mut v, "mode", "How it starts", mode_detail(now.mode)) { mut v =>
             segments(mut v, "pick", MODE_NAMES[0..shown], mode, if v02 { PICK_W } else { 184.0 }, |i| changed(s, |mut n| { n.mode = MODES[i] }))
         }
     }
     rule(mut v, "rule-paste")
     section(mut v, "paste", "", 10.0) { mut v =>
         let paste_ix: u64 = match now.paste { .CtrlV => 0, .CtrlShiftV => 1, .ShiftInsert => 2 }
-        line(mut v, "chord", "Paste with", paste_detail(now.paste)) { mut v =>
+        choice(mut v, "chord", "Paste with", paste_detail(now.paste)) { mut v =>
             segments(mut v, "pick", PASTE_NAMES, paste_ix, PICK_W, |i| changed(s, |mut n| { n.paste = PASTES[i] }))
         }
     }
     rule(mut v, "rule-memory")
     section(mut v, "memory", "", 10.0) { mut v =>
-        line(mut v, "unload", "Unload the model", "Frees memory when idle.") { mut v =>
+        choice(mut v, "unload", "Unload the model", "Frees memory when idle.") { mut v =>
             if v02 {
                 let picked = UNLOADS.len()
                 for i in 0..UNLOADS.len() { if UNLOADS[i] == now.unload_ms { picked = i } }
@@ -64,6 +67,15 @@ fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
             callout(mut v, "missing", "Microphone disconnected", "Plug it back in or pick another one.")
         }
     }
+}
+
+/// A `line` whose choices are `PICK_W` wide.
+fn choice(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
+    if !is_narrow(mut v) {
+        line(mut v, key, title, detail, controls)
+        return
+    }
+    v.col(key, ui.Box { gap: 8.0 }) { mut v => line_parts(mut v, title, detail, controls) }
 }
 
 fn mode_detail(m: vox.contracts.ActivationMode) -> str {

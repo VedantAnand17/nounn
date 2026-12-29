@@ -26,6 +26,6 @@ install -m 644 "$ui/linux/shaders.wgsl.inc" "$out/ui.wgsl"
 install -m 644 "$here/index.html" "$out/"
 install -m 644 "$here"/../fonts/*.ttf "$here/../../branding/app-icon.svg" "$here/../../branding/logo-wordmark-light.svg" "$out/"
 # The host has no way to register a font, so give its table the three slots of ui/app/fonts.blood.
-sed 's/^const FACES = {$/&\n  16: "400 {s}px Familjen", 17: "600 {s}px Familjen", 18: "700 {s}px Familjen",/' "$web/js/render.js" > "$out/render.js"
+awk '{ print } $0 == "const FACES = {" { print "  16: \"400 {s}px Familjen\", 17: \"600 {s}px Familjen\", 18: \"700 {s}px Familjen\"," }' "$web/js/render.js" > "$out/render.js"
 grep -q '^  16: ' "$out/render.js" || { echo "build.sh: ui.web changed its font table" >&2; exit 1; }
 echo "built $out"

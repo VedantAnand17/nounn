@@ -72,7 +72,7 @@ The pill is the same key, floating.
 | Starting | Grey, already down | The microphone is opening |
 | Listening | Red, down, a pen writes loops as big as your voice is loud | It is recording |
 | Transcribing | Grey, back up, the pen writes two small words | The model is writing |
-| Typed | A return arrow draws itself | The text is in your app |
+| Done | A return arrow draws itself | The text is in your app |
 | Could not transcribe | Yellow | Nothing was typed |
 
 The red key glows while you talk and goes dark when you pause.

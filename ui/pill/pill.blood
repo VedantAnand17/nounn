@@ -131,8 +131,8 @@ pub fn draw(p: Pill, mut v: ui.View<Msg>) {
                 }
                 .Listening => {
                     draw_ink(p, mut v)
-                    draw_timer(p, mut v, inside(p, 64.0))
-                    draw_cancel(mut v, PAPER, inside(p, 98.0))
+                    draw_timer(p, mut v, inside(p, 66.0))
+                    draw_cancel(mut v, PAPER, inside(p, 100.0))
                 }
                 .Working => {
                     draw_words(p, mut v, ink)
@@ -199,9 +199,12 @@ fn draw_dots(p: Pill, mut v: ui.View<Msg>, ink: f32) {
     }
 }
 
+/// "10:00" is 33.3 wide.
+const TIMER_W: f32 = 36.0
+
 fn draw_timer(p: Pill, mut v: ui.View<Msg>, ink: f32) {
     let st = v.style(ui.Style { color: .Some(rgb(PAPER, 1.0)), opacity: ink, font: ui.Font.aligned(13.0, FACE_STRONG, .Right) })
-    v.text_box("timer", clock(p.motion.now - p.motion.shown_at), .Fixed(32.0), .Fixed(18.0), st)
+    v.text_box("timer", clock(p.motion.now - p.motion.shown_at), .Fixed(TIMER_W), .Fixed(18.0), st)
 }
 
 /// The arrow printed on every return key, drawn the way a hand would.
@@ -220,7 +223,7 @@ fn draw_done(p: Pill, mut v: ui.View<Msg>, ink: f32) {
         }
     }
     v.decorative()
-    say(mut v, "done", "Typed", ink)
+    say(mut v, "done", "Done", ink)
 }
 
 fn draw_cancel(mut v: ui.View<Msg>, on: u32, ink: f32) {

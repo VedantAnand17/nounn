@@ -12,6 +12,10 @@ struct Session {
     sent_warm: bool = false
     ready: bool = false
     finishing: bool = false
+    /// First poll that saw a loaded worker with nothing more to come.
+    decoding: Option<u64> = .None
+    /// Samples of the whole session, sent or not.
+    fed: u64 = 0
     pcm: u64 = 0
     offset: u64 = 0
     queue: std.VecDeque<Frame>
@@ -41,6 +45,7 @@ fn queue_pcm(mut s: Session, samples: [f32]) fails { vox.contracts.HostError } {
         }
         s.queue.push_back(Frame { bytes: std.bytes.Bytes.into_vec(move bytes), samples: end - at })
         s.pcm += end - at
+        s.fed += end - at
         at = end
     }
 }

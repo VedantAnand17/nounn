@@ -10,7 +10,8 @@ pub struct Hud {
 }
 
 /// Opens hidden, then shows only where the desktop lets it float without taking focus.
-/// Native Wayland uses layer-shell. On GNOME the daemon selects XWayland for this child.
+/// Native Wayland uses layer-shell. Windows, macOS and X11 move the panel instead.
+/// On GNOME the daemon selects XWayland for this child.
 pub fn open_hud(fonts: Option<str>) -> Option<Hud> needs { ui.WindowHost, ui.WaylandHost } {
     // The shadow needs room around the pill.
     let (w, h) = (vox.ui.pill.W + 2.0 * vox.ui.pill.HALO, vox.ui.pill.H + 2.0 * vox.ui.pill.HALO)
@@ -22,7 +23,7 @@ pub fn open_hud(fonts: Option<str>) -> Option<Hud> needs { ui.WindowHost, ui.Way
         sh.close()
         return .None
     }
-    if fonts is .Some(dir) { for font in FONTS { let _ = sh.font(font.0, "$dir/${font.1}", 0) } }
+    if fonts is .Some(dir) { for font in FONTS { let _ = sh.font(font.0, font_file(dir, font.1), 0) } }
     let scene = ui.Scene.open<vox.ui.pill.Msg>(64, w, h)
     sh.set_visible(true)
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
@@ -31,7 +32,10 @@ pub fn open_hud(fonts: Option<str>) -> Option<Hud> needs { ui.WindowHost, ui.Way
 
 fn sit_at_bottom(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     if !sh.has_cap(ui.CAP_PANEL_ORIGIN) { return false }
-    let .Some(d) = sh.display_at_pointer() else { return false }
+    // Wayland and some X servers do not say where the pointer is.
+    let at = sh.display_at_pointer()
+    if at is .None { at = sh.window_display() }
+    let .Some(d) = at else { return false }
     let (x, y) = bottom_center(d.frame_rect(), d.visible_rect(), d.top_left_origin())
     sh.set_panel_origin(x - vox.ui.pill.HALO, y - vox.ui.pill.HALO)
 }

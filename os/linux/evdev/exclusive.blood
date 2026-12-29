@@ -2,20 +2,25 @@
 /// deliver an old release to the next binding.
 namespace vox.linux.evdev
 
+/// `Lost` is for a reason that passes: a lock, a sleep, a new keyboard. The caller may `bind` again by itself.
+/// `Off` needs the user, above all after the panic chord.
+@derive(Copy, Eq, Show)
+pub enum ExclusiveState { Waiting, Ready, Lost, Off }
+
 pub service ExclusiveStatus {
-    fn ready() -> Option<bool>
+    fn status() -> ExclusiveState
 }
 
 priv linear struct Client {
     handle: u64 = 0
-    ready: Option<bool> = .None
+    status: ExclusiveState = .Waiting
     down: bool = false
     reset: bool = false
 }
 
 priv fn finish(move state: Mutex<Client>) needs { VxEvdev } {
     let Client { handle, .. } = Mutex.into_inner(move state)
-    VxEvdev.stop(handle)
+    let _ = VxEvdev.stop(handle)
 }
 
 pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus needs { VxEvdev } {
@@ -25,19 +30,19 @@ pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus
     fn bind(chord: str) fails { vox.contracts.HostError } {
         let .Some(code) = key_code(chord) else { fail .Unsupported }
         state.with { mut c =>
-            VxEvdev.stop(c.handle)
+            let _ = VxEvdev.stop(c.handle)
             c.handle = VxEvdev.start(program, code)
             c.reset = c.reset || c.down
             c.down = false
-            c.ready = .None
+            c.status = .Waiting
             if c.handle == 0 {
-                c.ready = .Some(false)
+                c.status = .Off
                 fail vox.contracts.HostError.PermissionDenied
             }
         }
     }
 
-    fn ready() -> Option<bool> { state.with { mut c => c.ready } }
+    fn status() -> ExclusiveState { state.with { mut c => c.status } }
 
     fn poll() -> Option<vox.contracts.HotkeyEdge> {
         state.with { mut c =>
@@ -48,11 +53,10 @@ pub layer ExclusiveHotkeys(program: str): vox.contracts.Hotkeys, ExclusiveStatus
             if c.handle == 0 { return .None }
             let edge = VxEvdev.receive(c.handle)
             if edge == 0 { return .None }
-            if edge == 3 { c.ready = .Some(true); return .None }
+            if edge == 3 { c.status = .Ready; return .None }
             if edge < 0 {
-                VxEvdev.stop(c.handle)
+                c.status = if VxEvdev.stop(c.handle) { .Lost } else { .Off }
                 c.handle = 0
-                c.ready = .Some(false)
                 // The application cancels any held shortcut on this transition.
                 c.down = false
                 return .None

@@ -25,8 +25,9 @@ fetch https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE 
 
 python3 "$here/stage.py" "$bins" "$app"
 
-# These name /usr/bin/vox or need root, so they only suit a system package.
-rm -r "$app/usr/lib/systemd" "$app/usr/share/vox/autostart" "$app/usr/share/vox/70-vox-evdev.rules"
+# These name /usr/bin/vox, so they only suit a system package. The udev examples stay: nothing else
+# tells how to use a bare modifier on Wayland.
+rm -r "$app/usr/lib/systemd" "$app/usr/share/vox/autostart"
 install -Dm644 "$work/runtime-license" "$app/usr/share/licenses/vox/appimage-runtime/LICENSE"
 install -m755 "$here/AppRun" "$app/AppRun"
 mkdir "$app/usr/share/vox/fixtures"

@@ -228,3 +228,40 @@ test "chords name one key and never a combination" {
     assert key_code("v") is .None
     assert key_code("") is .None
 }
+
+/// Waits until the helper has said something or is gone.
+fn next_status() -> ExclusiveState needs { VxEvdev, vox.contracts.Hotkeys, ExclusiveStatus } {
+    if vox.contracts.Hotkeys.wake_fd() is .Some(fd) { assert VxEvdev.test_wait(fd, 10_000) }
+    assert drain().is_empty()
+    ExclusiveStatus.status()
+}
+
+test "only a helper that reports a passing loss may be started again unasked" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        let ends: [(str, ExclusiveState); 6] = [
+            // Lost, a clean end, refused, the panic chord, no access, and a crash.
+            ("exit 1", .Lost), ("exit 0", .Off), ("exit 2", .Off), ("exit 3", .Off), ("exit 4", .Off), ("kill -9 $$$$", .Off)
+        ]
+        for (last, want) in ends {
+            assert VxEvdev.test_helper(rig.handle, "#!/bin/sh\nprintf R >&0\nsleep 0.3\n$last\n") == 0
+            provide { ExclusiveHotkeys("${rig.dir}/helper") } {
+                vox.contracts.Hotkeys.bind("Alt_R")?
+                assert ExclusiveStatus.status() is .Waiting && vox.contracts.Hotkeys.wake_fd() is .Some(_)
+                assert next_status() is .Ready
+                assert next_status() == want
+                assert vox.contracts.Hotkeys.wake_fd() is .None
+                // Whoever asks for it gets a new one all the same.
+                vox.contracts.Hotkeys.bind("Alt_R")?
+                assert next_status() is .Ready
+            }
+        }
+        provide { ExclusiveHotkeys("${rig.dir}/none") } {
+            assert try { vox.contracts.Hotkeys.bind("Alt_R")?; false } catch {
+                vox.contracts.HostError.PermissionDenied => true, _ => ?
+            }
+            assert ExclusiveStatus.status() is .Off
+        }
+    }
+}

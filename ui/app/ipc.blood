@@ -148,6 +148,9 @@ pub fn Shell.wrote(mut s: Shell, n: u64) {
     }
 }
 
+/// True when a refused pill leaves nothing on screen. Only the end of this process tells `vox` to notify instead.
+fn Shell.unseen(s: Shell, refused: bool) -> bool { refused && !s.main_open && vox.ui.pill.visible(s.pill) }
+
 /// True once nothing has been on screen for `GRACE_MS`. Call it on every tick.
 pub fn Shell.expired(mut s: Shell, now_ms: u64) -> bool {
     if s.main_open || vox.ui.pill.visible(s.pill) {

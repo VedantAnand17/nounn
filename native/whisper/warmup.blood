@@ -1,0 +1,25 @@
+/// `vox-whisper --warmup <model folder>`: decodes that nobody sees.
+/// A driver compiles the shaders of a model on its first decode, which takes seconds, and keeps them on disk.
+namespace vox.whisper
+
+const WARMUP_ARG: str = "--warmup"
+/// 1 s. Whisper computes a whole window whatever the length.
+const WARMUP: u64 = 16_000
+/// Which shaders run depends on the length of the hint, and the dictionary may grow at any time.
+/// Real words, because Whisper answers a repeated one with a loop that takes many seconds.
+const HINTS: [str; 3] = ["", "Glossary: Vox, Wayland, Vulkan."
+    "Glossary: Vox, Wayland, Vulkan, Silero, Parakeet, Moonshine, Obsidian, PostgreSQL, Kubernetes, Firefox, Ubuntu, Python."]
+
+/// Decodes silence without asking the detector, which would drop it before it reached the GPU.
+fn warm_up(dir: str) needs { std.sys.Fs, VxWhisper } fails { NativeError } {
+    // The CPU has no shaders, only many seconds of work. So do not even read the weights.
+    let gpu = VxWhisper.gpu(model_file(dir)?)
+    if gpu < 0 { fail NativeError { code: gpu } }
+    if gpu == 0 { return }
+    let r = Recognizer.open(vox.contracts.Warm { session_id: 1, backend: .Whisper, dir: dir.clone(), threads: 4 })?
+    defer Recognizer.close(move r)
+    // The GPU has refused the model after all.
+    if r.device()? == "CPU" { return }
+    let silence: Vec<f32> = Vec.filled(WARMUP, 0.0)
+    for hint in HINTS { let _ = r.decode(silence, hint)? }
+}

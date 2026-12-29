@@ -30,6 +30,22 @@ fn Workers.start(w: Workers, p: Program) -> std.sys.IoChild needs { std.sys.Proc
     } catch { std.sys.IoError { .. } => fail vox.contracts.HostError.DeviceLost }
 }
 
+/// Slow computers need time for even a short clip, and up to four times the length of a long one.
+const DECODE_FLOOR_MS: u64 = 45_000
+const DECODE_FACTOR: u64 = 4
+
+fn decode_limit_ms(samples: u64) -> u64 {
+    std.num.max(DECODE_FLOOR_MS, samples * 1_000 / vox.contracts.SAMPLE_RATE.to_u64() * DECODE_FACTOR)
+}
+
+/// Loading has its own deadline, so the time to decode starts once the worker is ready.
+fn overdue(mut s: Session, now: u64) -> bool {
+    if !s.ready || !s.finishing { return false }
+    let since = s.decoding ?? now
+    s.decoding = .Some(since)
+    (now - since) / 1_000_000 >= decode_limit_ms(s.fed)
+}
+
 struct Client {
     child: Option<std.sys.IoChild> = .None
     /// What `child` runs.
@@ -69,6 +85,10 @@ fn tick(mut c: Client) -> Option<vox.contracts.AsrEvent> needs { std.sys.Clock, 
     if !c.session.ready && elapsed >= vox.contracts.LOAD_TIMEOUT_MS {
         retire(mut c)
         return .Some(.Failed { session_id, code: -5 })
+    }
+    if overdue(mut c.session, now) {
+        retire(mut c)
+        return .Some(.Failed { session_id, code: -7 })
     }
     let .Some(child) = c.child.take() else { return .None }
     let event = try {

@@ -1,0 +1,10 @@
+namespace vox.asr
+
+test "the speech detector opens from the last folder when the earlier ones have none" {
+    provide { VxAsr } {
+        let d = Detector.open()?
+        defer Detector.close(move d)
+        let quiet: Vec<f32> = Vec.filled(512, 0.0)
+        assert VxAsr.vad_feed(d.handle, quiet) == 0
+    }
+}

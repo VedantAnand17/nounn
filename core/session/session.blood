@@ -16,15 +16,11 @@ pub bundle Effects = {
     vox.contracts.Secrets, vox.contracts.Notify, vox.contracts.Tray, vox.contracts.Hotkeys, Store
 }
 
-/// Name of the API key in `Secrets`.
-pub const POLISH_KEY: str = "polish"
-
 /// Longest wait during a session, and during clipboard cleanup.
 const ACTIVE_MS: u64 = 15
 const CLEANUP_POLL_MS: u64 = 25
 /// Covers the claim and restore deadlines of an injector, which never reports their end.
 const CLEANUP_MS: u64 = 5_000
-const POLISH_MS: u64 = 4_000
 const ERROR_MS: u64 = 1_500
 const UNLOAD_MS: u64 = 60_000
 
@@ -43,6 +39,10 @@ pub struct Session {
     priv client: vox.polish.Client
     priv polish_end: u64 = 0
     priv capture: Capture
+    /// The user knows that the chosen microphone is missing.
+    priv mic_told: bool = false
+    /// Polish failures the user knows about.
+    priv polish_told: Vec<PolishFailure> = []
     priv started: u64 = 0
     priv duration: u64 = 0
     /// Session that the live worker was last warmed for. `.None` once it is killed or gone.
@@ -149,6 +149,10 @@ priv fn Session.configure(mut s: Session, snapshot: vox.contracts.Snapshot) {
         s.gesture = new_gesture(snapshot.settings.mode, s.v02)
         s.key_down = s.key_down && s.settings.chord == snapshot.settings.chord
     }
+    if s.settings != snapshot.settings {
+        s.mic_told = false
+        s.polish_told = []
+    }
     s.settings = snapshot.settings.clone()
     s.rules = []
     if !s.v02 { return }
@@ -194,7 +198,7 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
             s.error_end = 0
             s.capture.reset()
             s.engine.polish = s.v02 && s.settings.polish
-            vox.contracts.Mic.start(s.settings.device_id) ?? return .Some(.Failed { session_id, stage: .Mic })
+            s.start_mic() ?? return .Some(.Failed { session_id, stage: .Mic })
         }
         .StopMic { .. } => {
             vox.contracts.Mic.stop()
@@ -206,11 +210,10 @@ priv fn Session.perform(mut s: Session, action: vox.engine.Action, now: u64) -> 
         }
         .KillWorker => if s.worker.take() is .Some(_) { vox.contracts.AsrLink.kill() }
         .Polish { session_id, text } => {
-            let key = vox.contracts.Secrets.get(POLISH_KEY) ?? Option.None
-            let .Some(token) = key else { return .Some(.PolishFailed { session_id }) }
-            let polish = vox.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
-            if !s.client.start(session_id, polish, token, text) { return .Some(.PolishFailed { session_id }) }
-            s.polish_end = now + POLISH_MS
+            if s.start_polish(session_id, text, now) is .Some(why) {
+                s.tell_polish(why)
+                return .Some(.PolishFailed { session_id })
+            }
         }
         .CancelPolish { session_id } => s.client.cancel(session_id)
         .Inject { session_id, text } => {
@@ -247,22 +250,6 @@ priv fn Session.warm(mut s: Session) -> bool needs { Effects } {
     s.worker = .Some(s.id())
     vox.contracts.AsrLink.warm(s.id(), model) ?? return false
     true
-}
-
-priv fn Session.listen(mut s: Session, now: u64) needs { Effects } {
-    if !(s.phase() is .Arming | .Recording) { return }
-    let session_id = s.id()
-    if s.capture.read(session_id) is .Some(stage) {
-        s.dispatch(.Failed { session_id, stage }, now)
-    } else if s.capture.heard() {
-        s.dispatch(.MicReady { session_id }, now)
-    }
-}
-
-/// `StopMic` discards what the microphone still holds, so read the last words first.
-priv fn Session.release(mut s: Session, now: u64) needs { Effects } {
-    s.listen(now)
-    s.dispatch(.KeyUp, now)
 }
 
 fn Session.inputs(mut s: Session, now: u64, starting: u64 -> ()) needs { Effects } {
@@ -312,19 +299,6 @@ priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
     }
 }
 
-priv fn Session.clean(mut s: Session, now: u64) needs { Effects } {
-    if !(s.phase() is .PostProcessing) { return }
-    let session_id = s.id()
-    match s.client.poll(session_id) {
-        .Pending => if now >= s.polish_end {
-            s.client.cancel(session_id)
-            s.dispatch(.PolishFailed { session_id }, now)
-        }
-        .Finished { text: .Some(text) } => s.dispatch(.Polished { session_id, text }, now)
-        .Inactive | .Finished { text: .None } => s.dispatch(.PolishFailed { session_id }, now)
-    }
-}
-
 fn Session.inject(mut s: Session, now: u64) -> Option<vox.engine.Event> needs { Effects } {
     let session_id = s.id()
     s.queued = false
@@ -362,37 +336,4 @@ priv fn Session.deliver(mut s: Session, now: u64) needs { Effects } {
     s.save(now)
     if delivery is .ClipboardOnly { alert("The text is on the clipboard. Paste it where you need it.") }
     s.dispatch(.Injected { session_id, delivery }, now)
-}
-
-priv fn Session.show(mut s: Session, now: u64) needs { Effects } {
-    if now >= s.error_end { s.error_end = 0 }
-    let look: (vox.contracts.Face, vox.contracts.TrayFace) = match s.phase() {
-        .Arming | .Recording => (.Listening, .Listening)
-        .Transcribing | .PostProcessing | .Injecting => (.Working, .Working)
-        .Idle => if s.error_end != 0 { (.Error, .Error) } else { (.Hidden, .Idle) }
-    }
-    let (face, tray) = look
-    if s.tray != .Some(tray) {
-        s.tray = .Some(tray)
-        // A desktop without a tray still has the pill.
-        vox.contracts.Tray.show(tray) ?? ()
-    }
-    if s.id() == 0 { return }
-    let level = if face is .Listening { s.capture.level } else { 0.0 }
-    let pill = vox.contracts.Pill { session_id: s.id(), face, level }
-    if s.shown != .Some(pill) {
-        s.shown = .Some(pill)
-        s.pill = .Some(pill)
-    }
-}
-
-priv fn Session.sleep(s: Session, now: u64) -> Option<u64> {
-    if !(s.phase() is .Idle) { return .Some(ACTIVE_MS) }
-    let wake = std.u64.MAX
-    if s.cleanup_end != 0 { wake = now + CLEANUP_POLL_MS }
-    if s.error_end != 0 { wake = std.num.min(wake, s.error_end) }
-    if s.engine.worker is .Ready {
-        wake = std.num.min(wake, std.u64.saturating_add(s.engine.idle_since_ms, s.engine.unload_after_ms))
-    }
-    if wake == std.u64.MAX { .None } else { .Some(std.u64.saturating_sub(wake, now)) }
 }

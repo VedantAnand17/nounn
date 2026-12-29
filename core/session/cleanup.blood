@@ -1,0 +1,56 @@
+/// The optional polish step. Whatever goes wrong here, the raw transcript is delivered.
+namespace vox.session
+
+/// Name of the API key in `Secrets`.
+pub const POLISH_KEY: str = "polish"
+
+const POLISH_MS: u64 = 4_000
+
+@derive(Copy, Eq, Show)
+enum PolishFailure { NoKey, Refused, NoAnswer, TimedOut }
+
+fn PolishFailure.message(f: PolishFailure) -> str {
+    match f {
+        .NoKey => "Could not polish the transcript: no API key is available. The original text was used."
+        .Refused => "Could not polish the transcript. Check the address, model and key in Settings. The original text was used."
+        .NoAnswer => "Could not polish the transcript: the server gave no usable answer. The original text was used."
+        .TimedOut => "Could not polish the transcript: the server took too long. The original text was used."
+    }
+}
+
+/// Each kind of failure is reported once, until a polish succeeds or the settings change.
+fn Session.tell_polish(mut s: Session, why: PolishFailure) needs { vox.contracts.Notify } {
+    if s.polish_told.contains(why) { return }
+    s.polish_told.push(why)
+    alert(why.message())
+}
+
+/// Returns why polish could not start.
+fn Session.start_polish(mut s: Session, session_id: u64, text: str, now: u64) -> Option<PolishFailure> needs { Effects } {
+    let token = (vox.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
+    if token == "" && !vox.polish.local_endpoint(s.settings.polish_endpoint) { return .Some(.NoKey) }
+    let polish = vox.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
+    if !s.client.start(session_id, polish, token, text) { return .Some(.Refused) }
+    s.polish_end = now + POLISH_MS
+    .None
+}
+
+fn Session.clean(mut s: Session, now: u64) needs { Effects } {
+    if !(s.phase() is .PostProcessing) { return }
+    let session_id = s.id()
+    match s.client.poll(session_id) {
+        .Pending => if now >= s.polish_end {
+            s.client.cancel(session_id)
+            s.tell_polish(.TimedOut)
+            s.dispatch(.PolishFailed { session_id }, now)
+        }
+        .Finished { text: .Some(text) } => {
+            s.polish_told = []
+            s.dispatch(.Polished { session_id, text }, now)
+        }
+        .Inactive | .Finished { text: .None } => {
+            s.tell_polish(.NoAnswer)
+            s.dispatch(.PolishFailed { session_id }, now)
+        }
+    }
+}

@@ -16,6 +16,8 @@ pub struct UiState {
     /// The open tab's text fields. `load_drafts` lists what each index holds.
     pub drafts: Vec<str> = []
     pub error: str = ""
+    /// Minutes east of UTC. A view has no time zone service, so the shell sets it. 0 shows UTC.
+    pub utc_offset_min: i64 = 0
 }
 
 @derive(Eq, Show)

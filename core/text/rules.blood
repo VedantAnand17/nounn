@@ -7,42 +7,70 @@ pub struct Rule {
     pub enabled: bool = true
 }
 
+@derive(Copy, Eq)
+enum Script { Other, Spaced, Katakana, Unspaced }
+
+/// `Unspaced` scripts write words without spaces. Katakana does too, but its runs are whole words.
+/// The `゠` and `・` of its block separate them.
+fn script(c: std.text.Char) -> Script {
+    let n: u32 = c
+    if n >= 0x30A1 && n <= 0x30FA || n >= 0x30FC && n <= 0x30FF || n >= 0x31F0 && n <= 0x31FF || n >= 0xFF66 && n <= 0xFF9F { return .Katakana }
+    let ranges: [(u32, u32); 9] = [
+        // Thai and Lao, Myanmar, Khmer, the iteration mark and Hiragana.
+        (0x0E00, 0x0EFF), (0x1000, 0x109F), (0x1780, 0x17FF), (0x3005, 0x3007), (0x3041, 0x309F),
+        // Han
+        (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x20000, 0x3FFFF)
+    ]
+    for (first, last) in ranges { if n >= first && n <= last { return .Unspaced } }
+    if c == '_' || std.text.is_alphanumeric(c) { .Spaced } else { .Other }
+}
+
+/// Whether a match may end at `inner` when `outer` comes next. Only the script of the match counts,
+/// so a Latin rule never matches a word that is attached to Chinese.
+fn splits(inner: Script, outer: Script) -> bool {
+    match inner {
+        .Unspaced => true
+        .Katakana => outer != .Katakana
+        .Other | .Spaced => outer is .Other
+    }
+}
+
+/// Spaces around `from` are typing accidents. Kept, they would stop every match.
 pub fn apply(text: str, rules: Vec<Rule>) -> str {
-    let sources: Vec<(u64, u64)> = []
+    let sources: Vec<(u64, u64, str)> = []
     for i in 0..rules.len() {
-        if rules[i].enabled && !rules[i].from.is_empty() {
-            sources.push((i, rules[i].from.char_count()))
-        }
+        let from = rules[i].from.trim()
+        if rules[i].enabled && !from.is_empty() { sources.push((i, from.char_count(), from)) }
     }
     if sources.is_empty() { return text.clone() }
 
     // Scalar positions map to UTF-8 boundaries even when folding changes byte length.
     let offsets: Vec<u64> = []
-    let word: Vec<bool> = []
+    let scripts: Vec<Script> = []
     for pair in text.char_indices() {
         let (offset, c) = pair
         offsets.push(offset)
-        word.push(c == '_' || std.text.is_alphanumeric(c))
+        scripts.push(script(c))
     }
     offsets.push(text.len())
-    word.push(false)
+    scripts.push(.Other)
 
     let out = std.text.with_capacity(text.len())
     let start: u64 = 0
     let copied: u64 = 0
-    while start < word.len() - 1 {
-        if start > 0 && word[start - 1] {
+    while start < scripts.len() - 1 {
+        if start > 0 && !splits(scripts[start], scripts[start - 1]) {
             start += 1
             continue
         }
         let best_end = start
         let best_rule: u64 = 0
         for source in sources {
-            let (index, count) = source
+            let (index, count, from) = source
             let end = start + count
-            if end <= best_end || end >= word.len() || word[end] { continue }
+            if end <= best_end || end >= scripts.len() || !splits(scripts[end - 1], scripts[end]) { continue }
             let candidate: view str = text[offsets[start]..offsets[end]]
-            if std.text.eq_fold(candidate, rules[index].from) {
+            if std.text.eq_fold(candidate, from) {
                 best_end = end
                 best_rule = index
             }

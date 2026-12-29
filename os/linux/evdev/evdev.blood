@@ -6,7 +6,7 @@ extern service VxEvdev {
     fn start(path: [u8], code: u16) -> u64 = "vx_evdev_start"
     fn receive(client: u64) -> i32 = "vx_evdev_receive"
     fn socket(client: u64) -> i32 = "vx_evdev_socket"
-    fn stop(client: u64) = "vx_evdev_stop"
+    fn stop(client: u64) -> bool = "vx_evdev_stop"
     fn open(dir: [u8], code: u16, mut out: u64) -> i32 = "vx_evdev_open"
     fn next(listener: u64) -> i32 = "vx_evdev_next"
     fn fd(listener: u64) -> i32 = "vx_evdev_fd"
@@ -17,7 +17,9 @@ extern service VxEvdev {
     fn test_send(rig: u64, device: u32, kind: u16, code: u16, value: i32) -> i32 = "vx_evdev_test_send"
     fn test_remove(rig: u64, device: u32, hangup: bool, node: bool) -> i32 = "vx_evdev_test_remove"
     fn test_ready(fd: i32) -> bool = "vx_evdev_test_ready"
+    fn test_wait(fd: i32, ms: i32) -> bool = "vx_evdev_test_wait"
     fn test_fixture(name: [u8], mut out: [u8]) -> i64 = "vx_evdev_test_fixture"
+    fn test_helper(rig: u64, script: [u8]) -> i32 = "vx_evdev_test_helper"
     fn test_close(rig: u64) = "vx_evdev_test_close"
 }
 

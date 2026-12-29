@@ -26,9 +26,23 @@ static bool pressed(const Filter *f, unsigned code) {
     return false;
 }
 
+/* The kernel lost events. What is pending did happen, so it goes out first. Then the difference to
+ * the keys that are down now, releases before presses: no lost modifier may join a new key. */
+static bool resync(Filter *f, Keyboard *k) {
+    uint8_t now[KEY_CNT / 8] = {0};
+    if (!flush(k) || !key_state(k->source, now)) return false;
+    for (int down = 0; down < 2; down++)
+        for (unsigned code = 1; code < KEY_CNT; code++) {
+            if (bit(now, code) != down || k->down[code] == down) continue;
+            if (k->used == FRAME - 1 && !flush(k)) return false;
+            if (!consume(f, k, (Event){.type = EV_KEY, .code = code, .value = down})) return false;
+        }
+    return flush(k);
+}
+
 bool consume(Filter *f, Keyboard *k, Event e) {
     if (e.type == EV_SYN) {
-        if (e.code == SYN_DROPPED) return false;
+        if (e.code == SYN_DROPPED) return resync(f, k);
         return e.code != SYN_REPORT || flush(k);
     }
     /* Keyboard-only mirrors omit all scan metadata, even in mixed frames. */
@@ -36,8 +50,10 @@ bool consume(Filter *f, Keyboard *k, Event e) {
     if (e.code >= KEY_CNT || e.value < 0 || e.value > 2) return false;
     bool prior = k->down[e.code];
     if (e.value != 2) k->down[e.code] = e.value;
-    if (pressed(f, KEY_LEFTSHIFT) && pressed(f, KEY_RIGHTSHIFT) && pressed(f, KEY_ESC))
+    if (pressed(f, KEY_LEFTSHIFT) && pressed(f, KEY_RIGHTSHIFT) && pressed(f, KEY_ESC)) {
+        f->panic = true;
         return false;
+    }
     if (e.code == f->code) {
         if (e.value == 2 || prior == k->down[e.code]) return true;
         if (e.value) return f->held++ || publish(f, 'D');
@@ -45,6 +61,15 @@ bool consume(Filter *f, Keyboard *k, Event e) {
     }
     if (k->used == FRAME - 1) return false;
     k->pending[k->used++] = e;
+    return true;
+}
+
+bool forward(Filter *f, Keyboard *k, const Event *batch, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (!consume(f, k, batch[i])) return false;
+        /* The rest is older than the state that was just read. */
+        if (batch[i].type == EV_SYN && batch[i].code == SYN_DROPPED) break;
+    }
     return true;
 }
 
@@ -75,12 +100,12 @@ bool pump(Filter *f, int pulse, int stop) {
     struct pollfd p[LIMIT + 2] = {{f->channel, POLLIN, 0}, {stop, POLLIN, 0}};
     for (unsigned i = 0; i < f->count; i++)
         p[i + 2] = (struct pollfd){f->boards[i].source, POLLIN, 0};
-    if (eventfd_write(pulse, 1) || !publish(f, 'R')) return false;
+    if (eventfd_write(pulse, LEASE_BEAT) || !publish(f, 'R')) return false;
     int64_t due = milliseconds() + HEARTBEAT_MS;
     for (;;) {
         int64_t left = due - milliseconds();
         if (left <= 0) {
-            if (eventfd_write(pulse, 1)) return false;
+            if (eventfd_write(pulse, LEASE_BEAT)) return false;
             due = milliseconds() + HEARTBEAT_MS;
             left = HEARTBEAT_MS;
         }
@@ -96,8 +121,7 @@ bool pump(Filter *f, int pulse, int stop) {
             if (bytes < 0 && (errno == EAGAIN || errno == EINTR) && p[i + 2].revents == POLLIN)
                 continue;
             if (bytes <= 0 || bytes % sizeof(Event)) return false;
-            for (size_t j = 0; j < (size_t)bytes / sizeof(Event); j++)
-                if (!consume(f, k, batch[j])) return false;
+            if (!forward(f, k, batch, (size_t)bytes / sizeof(Event))) return false;
         }
     }
 }

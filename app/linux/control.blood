@@ -2,7 +2,7 @@
 namespace vox.app.linux
 
 @derive(Copy, Eq, Show)
-enum Request { Start, Stop, Toggle, Cancel, Open }
+enum Request { Start, Stop, Toggle, Cancel, Open, Quit }
 
 /// What another `vox` gets to hear.
 @derive(Copy, Eq, Show)
@@ -14,11 +14,11 @@ const CLIENT_MS: u64 = 1_000
 const REPLY_NS: u64 = 2_000_000_000
 
 fn word(r: Request) -> str {
-    match r { .Start => "start", .Stop => "stop", .Toggle => "toggle", .Cancel => "cancel", .Open => "open" }
+    match r { .Start => "start", .Stop => "stop", .Toggle => "toggle", .Cancel => "cancel", .Open => "open", .Quit => "quit" }
 }
 
 fn request_of(line: str) -> Option<Request> {
-    for r in [Request.Start, Request.Stop, Request.Toggle, Request.Cancel, Request.Open] {
+    for r in [Request.Start, Request.Stop, Request.Toggle, Request.Cancel, Request.Open, Request.Quit] {
         if word(r) == line { return .Some(r) }
     }
     .None

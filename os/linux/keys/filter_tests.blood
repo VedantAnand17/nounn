@@ -5,6 +5,11 @@ extern service Rig {
     fn panic() -> i32 = "vx_keys_test_panic"
     fn identity() -> i32 = "vx_keys_test_identity"
     fn watchdog() -> i32 = "vx_keys_test_watchdog"
+    fn dropped() -> i32 = "vx_keys_test_dropped"
+    fn classifier() -> i32 = "vx_keys_test_classifier"
+    fn desktop() -> i32 = "vx_keys_test_desktop"
+    fn acquire() -> i32 = "vx_keys_test_acquire"
+    fn verdict() -> i32 = "vx_keys_test_verdict"
 }
 
 test "mixed frames drop scans and owned repeats but preserve typing and last release" {
@@ -21,4 +26,24 @@ test "synthetic devices and each mirror identity are independently excluded" {
 
 test "pidfd watchdog kills a frozen owner and the kernel closes its descriptors" {
     provide { Rig } { assert Rig.watchdog() == 0 }
+}
+
+test "after lost events stale keys go up, held ones stay and older events are ignored" {
+    provide { Rig } { assert Rig.dropped() == 0 }
+}
+
+test "one classifier tells keyboards from mixed, virtual and foreign devices" {
+    provide { Rig } { assert Rig.classifier() == 0 }
+}
+
+test "the desktop is whoever listens on the display socket, or its child, whatever its name" {
+    provide { Rig } { assert Rig.desktop() == 0 }
+}
+
+test "a held key delays the grab, and the panic chord or a hangup ends the wait" {
+    provide { Rig } { assert Rig.acquire() == 0 }
+}
+
+test "the supervisor tells a panic from a loss that passes" {
+    provide { Rig } { assert Rig.verdict() == 0 }
 }

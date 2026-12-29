@@ -57,6 +57,7 @@ def assets(root):
         f"{share}/models.json": read(root / "core/models/models.json"),
         f"{share}/archive-policy.json": read(root / "core/models/archive-policy.json"),
         f"{share}/70-vox-evdev.rules": read(HERE / "70-vox-evdev.rules"),
+        f"{share}/71-vox-uinput.rules": read(HERE / "71-vox-uinput.rules"),
         f"{share}/autostart/vox.desktop": read(HERE / "vox-autostart.desktop"),
         "usr/share/applications/vox.desktop": read(HERE / "vox.desktop"),
         "usr/share/icons/hicolor/scalable/apps/vox.svg": read(HERE / "vox.svg"),

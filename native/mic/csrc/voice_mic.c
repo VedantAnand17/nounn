@@ -60,10 +60,10 @@ static void capture(ma_device *device, void *out, const void *in, ma_uint32 fram
     if (in) push(&mic->ring, in, frames);
 }
 
+/* A reroute is no loss: miniaudio reports it after the stream already runs on the new device. */
 static void notify(const ma_device_notification *event) {
     Mic *mic = event->pDevice->pUserData;
     if (event->type == ma_device_notification_type_stopped ||
-        event->type == ma_device_notification_type_rerouted ||
         event->type == ma_device_notification_type_interruption_began) {
         atomic_store_explicit(&mic->lost, true, memory_order_release);
     }
@@ -73,6 +73,15 @@ uint64_t vx_test_push(uint64_t handle, const float *in, size_t n) {
     Mic *mic = (Mic *)(uintptr_t)handle;
     if (!mic || !mic->stopped_test || !in) return 0;
     return push(&mic->ring, in, n);
+}
+
+/* Test hook: what the backend does when a stream stops, moves or is interrupted. */
+int32_t vx_test_notify(uint64_t handle, int32_t type) {
+    Mic *mic = (Mic *)(uintptr_t)handle;
+    if (!mic || !mic->stopped_test) return VX_E_ARG;
+    ma_device_notification event = { .pDevice = &mic->device, .type = (ma_device_notification_type)type };
+    notify(&event);
+    return VX_OK;
 }
 
 int64_t vx_mic_read(uint64_t handle, float *out, size_t cap) {
@@ -166,18 +175,47 @@ static void append_text(Json *json, const char *text) {
     append(json, text, strlen(text));
 }
 
-static void append_name(Json *json, const char *name) {
-    for (; *name; ++name) {
-        unsigned char c = (unsigned char)*name;
-        if (c == '"' || c == '\\') {
-            append(json, "\\", 1);
-        } else if (c < 0x20) {
-            char escape[] = { '\\', 'u', '0', '0', hex[c >> 4], hex[c & 15] };
-            append(json, escape, sizeof(escape));
-            continue;
-        }
-        append(json, name, 1);
+/* Length of the well-formed UTF-8 character at `s`, or 0. Reads no byte after a mismatch. */
+static size_t utf8_length(const unsigned char *s, size_t n) {
+    if (s[0] < 0x80) return 1;
+    size_t len = s[0] >= 0xf0 ? 4 : s[0] >= 0xe0 ? 3 : 2;
+    if (s[0] < 0xc2 || s[0] > 0xf4 || len > n) return 0;
+    /* Overlong forms, surrogates and values past U+10FFFF differ in the second byte. */
+    unsigned char low = s[0] == 0xe0 ? 0xa0 : s[0] == 0xf0 ? 0x90 : 0x80;
+    unsigned char high = s[0] == 0xed ? 0x9f : s[0] == 0xf4 ? 0x8f : 0xbf;
+    if (s[1] < low || s[1] > high) return 0;
+    for (size_t i = 2; i < len; ++i) {
+        if ((s[i] & 0xc0) != 0x80) return 0;
     }
+    return len;
+}
+
+/* Drivers choose these names and miniaudio may cut one inside a character. One bad name must
+ * not cost the whole list, so control characters become spaces and broken bytes U+FFFD. */
+static void append_name(Json *json, const char *name, size_t n) {
+    while (n) {
+        size_t len = utf8_length((const unsigned char *)name, n);
+        unsigned char c = (unsigned char)*name;
+        if (!len) {
+            append_text(json, "\xef\xbf\xbd");
+            len = 1;
+        } else if (c < 0x20 || c == 0x7f) {
+            append(json, " ", 1);
+        } else {
+            if (c == '"' || c == '\\') append(json, "\\", 1);
+            append(json, name, len);
+        }
+        name += len;
+        n -= len;
+    }
+}
+
+/* Test hook: how a device name appears in the list. */
+int64_t vx_test_name(const uint8_t *name, size_t n, uint8_t *out, size_t cap) {
+    if ((!name && n) || (!out && cap)) return VX_E_ARG;
+    Json json = { out, cap, 0 };
+    append_name(&json, (const char *)name, n);
+    return (int64_t)json.len;
 }
 
 int64_t vx_mic_devices(uint8_t *out, size_t cap) {
@@ -201,7 +239,7 @@ int64_t vx_mic_devices(uint8_t *out, size_t cap) {
             append_text(&json, "{\"id\":\"");
             append(&json, id, n);
             append_text(&json, "\",\"name\":\"");
-            append_name(&json, devices[i].name);
+            append_name(&json, devices[i].name, strlen(devices[i].name));
             append_text(&json, "\",\"default\":");
             append_text(&json, devices[i].isDefault ? "true}" : "false}");
         }

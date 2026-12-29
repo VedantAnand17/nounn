@@ -36,6 +36,7 @@ EXPECTED = {
     "usr/share/licenses/vox/docs/licenses/utf8proc.md",
     "usr/share/licenses/vox/onnxruntime/ThirdPartyNotices.txt",
     "usr/share/vox/70-vox-evdev.rules",
+    "usr/share/vox/71-vox-uinput.rules",
     "usr/share/vox/archive-policy.json",
     "usr/share/vox/autostart/vox.desktop",
     "usr/share/vox/fonts/FamiljenGrotesk-Bold.ttf",
@@ -183,6 +184,52 @@ class Packaging(unittest.TestCase):
             recommends,
             r"\blibsecret-tools\b.*\bwtype\b.*\bxclip \| xsel\b.*\bydotool\b",
         )
+
+    def test_appimage(self):
+        """The real script, with stubs for what needs the network or takes long."""
+        tools, image = self.tmp / "tools", self.tmp / "image"
+        tools.mkdir()
+        for name, body in {
+            "curl": 'while [ "$1" != -o ]; do shift; done; echo stub > "$2"',
+            "sha256sum": "exit 0",
+            "mksquashfs": f'cp -a "$1" "{image}" && echo squashfs > "$2"',
+        }.items():
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+        run(HERE / "build-appimage.sh", VERSION, self.bins, self.tmp / "app", env=env)
+        self.assertTrue((self.tmp / f"app/vox-{VERSION}-x86_64.AppImage").is_file())
+        system = {
+            "usr/lib/systemd/user/vox.service",
+            "usr/share/vox/autostart/vox.desktop",
+        }
+        extra = {
+            ".DirIcon",
+            "AppRun",
+            "vox.desktop",
+            "vox.svg",
+            "usr/share/licenses/vox/appimage-runtime/LICENSE",
+            "usr/share/vox/fixtures/silero_vad.onnx",
+        }
+        self.assertEqual(tree(image), EXPECTED - system | extra)
+
+    def test_udev_rules(self):
+        rules = sorted((self.root / "usr/share/vox").glob("*.rules"))
+        self.assertEqual(
+            [r.name for r in rules], ["70-vox-evdev.rules", "71-vox-uinput.rules"]
+        )
+        for rule in rules:
+            text = rule.read_text()
+            self.assertLess(rule.name, "73-seat-late.rules")
+            self.assertIn(f"/usr/share/vox/{rule.name} /etc/udev/rules.d/", text)
+            self.assertIn(
+                "udevadm trigger --subsystem-match=input --subsystem-match=misc", text
+            )
+            active = [x for x in text.splitlines() if x and not x.startswith("#")]
+            self.assertEqual(len(active), 1)
+            self.assertEqual("uinput" in active[0], "uinput" in rule.name)
+        if shutil.which("udevadm") and "verify" in run("udevadm", "--help"):
+            run("udevadm", "verify", *rules)
 
     @unittest.skipUnless(
         shutil.which("desktop-file-validate"), "needs desktop-file-utils"

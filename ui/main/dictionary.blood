@@ -3,6 +3,7 @@ namespace vox.ui.main
 
 /// How wide the word vox hears is, in the editor and in every row under it.
 const HEARD_W: f32 = 196.0
+const HEARD_NARROW_W: f32 = 110.0
 
 pub fn draw_dictionary(s: UiState, mut v: ui.View<TabMsg>) { draw_rules(s, V02, mut v) }
 
@@ -36,25 +37,31 @@ fn draw_rules(s: UiState, editable: bool, mut v: ui.View<TabMsg>) {
 }
 
 fn draw_rule(r: vox.contracts.Rule, editable: bool, mut v: ui.View<TabMsg>) {
+    if is_narrow(mut v) {
+        v.col("rule", ui.Box { gap: 2.0, align: .End }) { mut v => draw_rule_parts(r, editable, HEARD_NARROW_W, mut v) }
+    } else {
+        v.row("rule", ui.Box { gap: 12.0, align: .Center, min_h: 36.0 }) { mut v => draw_rule_parts(r, editable, HEARD_W, mut v) }
+    }
+}
+
+fn draw_rule_parts(r: vox.contracts.Rule, editable: bool, heard_w: f32, mut v: ui.View<TabMsg>) {
     let from_st = v.style(text_style(if r.enabled { INK_3 } else { INK_OFF }, 14.0, FACE_TEXT))
     let to_st = v.style(text_style(if r.enabled { INK } else { INK_OFF }, 14.0, FACE_STRONG))
-    v.row("rule", ui.Box { gap: 12.0, align: .Center, min_h: 36.0 }) { mut v =>
-        v.row("about", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("heard", ui.Box { w: .Fixed(HEARD_W) }) { mut v => v.text("from", clip(r.from_text, 44), from_st) }
-            v.text("arrow", "→", from_st)
-            v.text("to", clip(r.to_text, 44), to_st)
-        }
-        v.row("controls", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
-            if editable { paint_switch(mut v, r.enabled) }
-            if editable {
-                let flipped = r.clone()
-                flipped.enabled = !r.enabled
-                btn(mut v, "edit", "Edit", .Quiet, false, .Edit { field: 2, text: "${r.id}" })
-                button(mut v, "delete", "Delete", .Danger, .DeleteRule { id: r.id })
-                let clear = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
-                v.button_box("enable", "Use this word", .Fixed(SWITCH_W), .Fixed(22.0), clear, .Submit { action: .SaveRule { rule: flipped } })
-                v.describe_switch(r.enabled)
-            }
+    v.row("about", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.col("heard", ui.Box { w: .Fixed(heard_w) }) { mut v => v.text("from", clip(r.from_text, 44), from_st) }
+        v.text("arrow", "→", from_st)
+        v.text("to", clip(r.to_text, 44), to_st)
+    }
+    v.row("controls", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        if editable { paint_switch(mut v, r.enabled) }
+        if editable {
+            let flipped = r.clone()
+            flipped.enabled = !r.enabled
+            btn(mut v, "edit", "Edit", .Quiet, false, .Edit { field: 2, text: "${r.id}" })
+            button(mut v, "delete", "Delete", .Danger, .DeleteRule { id: r.id })
+            let clear = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+            v.button_box("enable", "Use this word", .Fixed(SWITCH_W), .Fixed(22.0), clear, .Submit { action: .SaveRule { rule: flipped } })
+            v.describe_switch(r.enabled)
         }
     }
 }
@@ -63,9 +70,10 @@ fn draw_editor(s: UiState, mut v: ui.View<TabMsg>) {
     let .Some(rule) = draft_rule(s) else { return }
     let fresh = rule.id == 0
     let arrow = v.style(text_style(INK_3, 14.0, FACE_TEXT))
+    let heard_w = if is_narrow(mut v) { HEARD_NARROW_W } else { HEARD_W }
     section(mut v, "editor", "", 10.0) { mut v =>
         v.row("fields", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.field("from", "When it hears", s.drafts[0], field_spec(mut v, s.drafts[0], .Fixed(HEARD_W)), |move text| .Edit { field: 0, text: move text })
+            v.field("from", "When it hears", s.drafts[0], field_spec(mut v, s.drafts[0], .Fixed(heard_w)), |move text| .Edit { field: 0, text: move text })
             v.text("arrow", "→", arrow)
             v.field("to", "Write", s.drafts[1], field_spec(mut v, s.drafts[1]), |move text| .Edit { field: 1, text: move text })
             let blank = rule.from_text == ""

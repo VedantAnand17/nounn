@@ -14,19 +14,14 @@ static uint64_t milliseconds(void) {
     return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static bool https(const char *s) {
-    if (strncmp(s, "https://", 8)) return false;
+static bool visible(const char *s) {
     for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
         if (*p <= 32 || *p >= 127 || *p == '\\' || *p == '#') return false;
-    const char *host = s + 8, *p = host;
-    for (;;) {
-        const char *label = p;
-        while (isalnum((unsigned char)*p) || *p == '-') ++p;
-        if (p == label || p - label > 63 || *label == '-' || p[-1] == '-') return false;
-        if (*p != '.') break;
-        ++p;
-    }
-    if (p - host > 253) return false;
+    return true;
+}
+
+// What follows the host: an optional port, then the path, the query or nothing.
+static bool after_host(const char *p) {
     if (*p == ':') {
         unsigned port = 0;
         for (++p; isdigit((unsigned char)*p); ++p) {
@@ -36,6 +31,73 @@ static bool https(const char *s) {
         if (!port) return false;
     }
     return !*p || *p == '/' || *p == '?';
+}
+
+static bool https(const char *s) {
+    if (strncmp(s, "https://", 8) || !visible(s)) return false;
+    const char *host = s + 8, *p = host;
+    for (;;) {
+        const char *label = p;
+        while (isalnum((unsigned char)*p) || *p == '-') ++p;
+        if (p == label || p - label > 63 || *label == '-' || p[-1] == '-') return false;
+        if (*p != '.') break;
+        ++p;
+    }
+    return p - host <= 253 && after_host(p);
+}
+
+// Plain HTTP reaches only a server on this computer. No other spelling of these hosts passes.
+static bool loopback(const char *s) {
+    static const char *const origins[] = {"http://localhost", "http://127.0.0.1", "http://[::1]"};
+    for (size_t i = 0; i < sizeof(origins) / sizeof(*origins); ++i) {
+        size_t n = strlen(origins[i]);
+        if (!strncmp(s, origins[i], n) && after_host(s + n)) return visible(s);
+    }
+    return false;
+}
+
+static bool runnable(const char *path) {
+    struct stat st;
+    return !stat(path, &st) && S_ISREG(st.st_mode) && !access(path, X_OK);
+}
+
+// A bare name is looked up in the absolute folders of PATH, then in /usr/bin. NixOS has no /usr/bin/curl.
+static char *resolve_program(const char *name) {
+    if (strchr(name, '/')) return strdup(name);
+    char path[4096];
+    for (const char *at = getenv("PATH"); at && *at;) {
+        size_t n = strcspn(at, ":");
+        if (*at == '/' && n < sizeof(path)) {
+            int len = snprintf(path, sizeof(path), "%.*s/%s", (int)n, at, name);
+            if (len > 0 && (size_t)len < sizeof(path) && runnable(path)) return strdup(path);
+        }
+        at += n;
+        if (*at) ++at;
+    }
+    snprintf(path, sizeof(path), "/usr/bin/%s", name);
+    return strdup(path);
+}
+
+// Everything curl may learn from the user's environment: proxies and certificate stores.
+static const char *const PASSED[] = {"https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy",
+    "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"};
+enum { PASSED_COUNT = sizeof(PASSED) / sizeof(*PASSED), ENV_MAX = PASSED_COUNT + 3 };
+
+// Runs before fork. The strings stay in `environ`, which the child then copies with the process.
+// A proxy would carry the key off this computer, so a request to a local server learns of none.
+static void curl_environment(char *env[ENV_MAX], bool local) {
+    size_t n = 0;
+    env[n++] = "PATH=/usr/bin:/bin";
+    env[n++] = "LC_ALL=C";
+    for (size_t i = 0; !local && i < PASSED_COUNT; ++i) {
+        size_t len = strlen(PASSED[i]);
+        for (char **e = environ; e && *e; ++e) {
+            if (strncmp(*e, PASSED[i], len) || (*e)[len] != '=') continue;
+            env[n++] = *e;
+            break;
+        }
+    }
+    env[n] = NULL;
 }
 
 // This is the only data sent to curl's config parser. One atomic pipe write
@@ -106,10 +168,13 @@ static int execute(Job *j, char **argv, int body, uint64_t deadline) {
     int input[2] = {-1, -1}, out[2] = {-1, -1}, err[2] = {-1, -1};
     int rc = FAILED;
     if (pipe2(input, O_CLOEXEC) || pipe2(out, O_CLOEXEC) || pipe2(err, O_CLOEXEC)) goto done;
-    if (body >= 0 && !auth_config(input[1], j->spec)) goto done;
+    // Without a key, curl reads an empty config and sends no Authorization header.
+    if (body >= 0 && *j->spec && !auth_config(input[1], j->spec)) goto done;
     close(input[1]);
     input[1] = -1;
     if (atomic_load(&j->cancel)) goto done;
+    char *env[ENV_MAX];
+    curl_environment(env, loopback(j->source));
     pid_t pid = fork();
     if (pid == 0) {
         // Only async-signal-safe operations between fork and exec.
@@ -120,7 +185,6 @@ static int execute(Job *j, char **argv, int body, uint64_t deadline) {
             struct rlimit size = {j->limit, j->limit};
             if (setrlimit(RLIMIT_FSIZE, &size)) _exit(126);
         }
-        char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", NULL};
         execve(j->program, argv, env);
         _exit(127);
     }
@@ -144,7 +208,7 @@ static void *post_worker(void *arg) {
     // No directory entry survives even a crash. Only curl inherits this descriptor.
     bool ok = !unlink(name) && !fchmod(fd, 0600) && write_all(fd, j->dest, strlen(j->dest))
               && lseek(fd, 0, SEEK_SET) == 0;
-    char *argv[] = {"curl", "-q", "--config", "-", "--globoff", "--proto", "=https",
+    char *argv[] = {"curl", "-q", "--config", "-", "--globoff", "--proto", loopback(j->source) ? "=http" : "=https",
         "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--fail",
         "--header", "Content-Type: application/json", "--data-binary", "@/proc/self/fd/3",
         "--write-out", "%{http_code}", "--url", j->source, NULL};
@@ -212,8 +276,11 @@ uint64_t vx_curl_start(const char *program, size_t pn, const char *url, size_t u
                        uint64_t limit, int32_t post) {
     Job *j = new_job(url, un, data, dn, key, kn, limit);
     if (!j) return 0;
-    j->program = copy_string(program, pn);
-    if (!j->program || !https(j->source) || (post && (!kn || kn > 2000)) ||
+    char *name = copy_string(program, pn);
+    j->program = name && *name ? resolve_program(name) : NULL;
+    free(name);
+    bool local = post && loopback(j->source);
+    if (!j->program || !(https(j->source) || local) || (post && ((!kn && !local) || kn > 2000)) ||
         (!post && (kn || dn < 6 || strcmp(j->dest + dn - 5, ".part")))) {
         release_job(j);
         return 0;
@@ -235,4 +302,13 @@ uint64_t vx_response(uint64_t handle, unsigned char *out, size_t cap) {
     if (!j || atomic_load(&j->result) != DONE || j->length > cap) return 0;
     memcpy(out, j->response, j->length);
     return j->length;
+}
+
+// Test hook. Tests have no other way to change what the process inherited. An empty value removes the name.
+int32_t vx_test_setenv(const char *name, size_t nn, const char *value, size_t vn) {
+    char *key = copy_string(name, nn), *text = copy_string(value, vn);
+    int rc = key && text ? (*text ? setenv(key, text, 1) : unsetenv(key)) : -1;
+    free(key);
+    free(text);
+    return rc;
 }

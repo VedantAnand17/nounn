@@ -58,6 +58,11 @@ test "a page opens playing, shows each face, then types into the note and the hi
     assert rows.len() == 3 && rows[2].final == line(1)
 }
 
+test "the demo window names its key the way a keyboard does" {
+    let chord = page().demo.main.snapshot.settings.chord
+    assert chord == "Alt_R" && vox.ui.main.chord_label(chord) == "Right Alt"
+}
+
 test "stop types nothing and a replay runs at normal speed" {
     let p = page()
     turn(mut p, 100)

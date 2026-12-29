@@ -49,3 +49,24 @@ test "the ink is a fixed length, moves left and keeps its shape" {
 test "only a voice makes the key glow" {
     assert heard(0.0, 1_000).motion.energy < 0.01 && heard(0.5, 1_000).motion.energy > 0.4
 }
+
+/// Strokes in one drawn frame. The pen is three of them and its ink is the rest.
+fn strokes(p: Pill) -> u64 {
+    let s = stage()
+    show(mut s, p)
+    s.sh.core.fb.strokes.len()
+}
+
+test "the pen is there from the first listening frame, before it has written anything" {
+    let p = at(.Hidden)
+    apply(mut p, .Listening, 0.0)
+    let now = run(mut p, 960, 480)
+    assert p.face is .Arming && strokes(p) == 0
+    apply(mut p, .Listening, 0.5)
+    tick(mut p, now + 8)
+    assert p.motion.ink.is_empty() && strokes(p) == 3
+    tick(mut p, now + 8 + 2 * GRID_MS)
+    assert p.motion.ink.len() == 2 && strokes(p) == 5
+    // A pill that never ticked rests its pen on the line.
+    assert strokes(at(.Listening)) == 3
+}

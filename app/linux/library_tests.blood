@@ -28,6 +28,12 @@ fn open_in(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys
     std.sync.Shared.new_mutex(Library.open(move inventory, "$dir/models", Records { path: "$dir/vox.db" })?)
 }
 
+/// The settings that a first run with Right Alt finds.
+fn first_run(dir: str) -> (vox.contracts.Settings, bool) needs { std.sys.Fs, std.sys.Clock } fails { vox.models.StoreError, vox.contracts.HostError } {
+    let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/vox.db" }, "Alt_R")?
+    (l.settings.clone(), l.salvaged)
+}
+
 fn row(id: i64, text: str) -> vox.contracts.HistoryRow {
     vox.contracts.HistoryRow { id, at_ms: id * 10, raw: text.clone(), final: text.clone(), app: "", model: TINY, ms: 5 }
 }
@@ -242,6 +248,45 @@ test "settings from before 0.2 keep every choice and gain an empty polish setup"
         let again = open_in(tmp.path())?
         defer std.sync.Shared.release_mutex(move again)
         assert again.with_mutex { mut l => l.settings == want }
+    }
+}
+
+test "a first shortcut is only for someone who has saved none" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert first_run(tmp.path())? == (first_settings("Alt_R"), false)
+        let records = Records { path: "${tmp.path()}/vox.db" }
+        for chord in ["F8", "Ctrl+F9"] {
+            records.save_settings(std.json.encode(first_settings(chord)))?
+            assert first_run(tmp.path())? == (first_settings(chord), false)
+        }
+    }
+}
+
+test "settings of another version keep every field that still makes sense" {
+    let mine = first_settings("Ctrl+F9")
+    mine.device_id = "usb \"2\""
+    mine.unload_ms = .None
+    mine.paste = .ShiftInsert
+    mine.polish_endpoint = "https://host/v1"
+    let whole = std.json.encode(mine)
+    let newer = "${whole[0..whole.len() - 1]},\"theme\":{\"dark\":[1,2]}}"
+    assert salvage(newer, "F8") == mine
+    let changed = newer.replace("\"ShiftInsert\"", "\"Telepathy\"").replace("\"unload_ms\":null", "\"unload_ms\":\"never\"")
+    let want = mine.clone()
+    want.paste = .CtrlV
+    want.unload_ms = .Some(UNLOAD_MS)
+    assert changed != newer && salvage(changed, "F8") == want
+    assert salvage("{\"mode\":\"Toggle\",\"chord\":\"F9\",\"dev", "F8").chord == "F9"
+    for text in ["", "null", "[]", "{}", "{\"theme\":1}"] { assert salvage(text, "Alt_R") == first_settings("Alt_R") }
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let records = Records { path: "${tmp.path()}/vox.db" }
+        records.prepare()?
+        records.save_settings(newer)?
+        assert first_run(tmp.path())? == (mine, true)
     }
 }
 

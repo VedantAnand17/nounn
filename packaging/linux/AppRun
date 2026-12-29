@@ -1,6 +1,7 @@
 #!/bin/sh
-# Put the bundled workers and vox-ui on PATH. The sherpa workers find the bundled Silero model
-# through their cwd fallback, fixtures/silero_vad.onnx, because /usr/share/vox is absent.
+# Put the bundled workers and vox-ui on PATH. vox finds the bundled Silero model in ../share/vox
+# beside its own folder, and starts vox-asr and vox-qwen-asr there. The cd is the fallback for a worker
+# that vox starts without a folder.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 export PATH="$here/usr/bin:$PATH"

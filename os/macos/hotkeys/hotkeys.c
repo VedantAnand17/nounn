@@ -5,18 +5,32 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
+_Static_assert(VX_FLAG_CONTROL == kCGEventFlagMaskControl &&
+                   VX_FLAG_OPTION == kCGEventFlagMaskAlternate &&
+                   VX_FLAG_COMMAND == kCGEventFlagMaskCommand &&
+                   VX_FLAG_FN == kCGEventFlagMaskSecondaryFn,
+               "modifier flag mismatch");
+_Static_assert(VX_SIDE_LCONTROL == NX_DEVICELCTLKEYMASK &&
+                   VX_SIDE_RCONTROL == NX_DEVICERCTLKEYMASK &&
+                   VX_SIDE_LCOMMAND == NX_DEVICELCMDKEYMASK &&
+                   VX_SIDE_RCOMMAND == NX_DEVICERCMDKEYMASK &&
+                   VX_SIDE_LOPTION == NX_DEVICELALTKEYMASK &&
+                   VX_SIDE_ROPTION == NX_DEVICERALTKEYMASK,
+               "modifier side mismatch");
+
 struct VxTap {
-    CGKeyCode key;
+    VxState state;
+    VxRecovery recovery;
     CFMachPortRef port;
     CFRunLoopRef loop;
     pthread_t worker;
     pthread_mutex_t lock;
     pthread_cond_t started;
-    bool initialized, held, owned, announced, recovered;
+    bool initialized;
     atomic_bool enabled, stopping;
-    VxEdges edges;
     int wake[2];
 };
 
@@ -37,9 +51,8 @@ static void signal_edge(VxTap *t) {
     }
 }
 
-static void reset(VxTap *t) {
-    t->owned = t->announced = false;
-    t->held = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, t->key);
+static uint64_t now_ms(void) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
 }
 
 static CGEventRef filter(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *context) {
@@ -47,10 +60,9 @@ static CGEventRef filter(CGEventTapProxy proxy, CGEventType type, CGEventRef e, 
     VxTap *t = context;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         atomic_store(&t->enabled, false);
-        vx_cancel(&t->edges);
-        reset(t);
-        if (!t->recovered && !atomic_load(&t->stopping) && vx_tap_trusted(false)) {
-            t->recovered = true;
+        vx_state_cancel(&t->state);
+        if (!atomic_load(&t->stopping) && vx_tap_trusted(false) &&
+            vx_recover(&t->recovery, now_ms())) {
             CGEventTapEnable(t->port, true);
             atomic_store(&t->enabled, CGEventTapIsEnabled(t->port));
         }
@@ -61,36 +73,27 @@ static CGEventRef filter(CGEventTapProxy proxy, CGEventType type, CGEventRef e, 
         CGEventGetIntegerValueField(e, kCGEventSourceUserData) == VX_INJECTION_TAG)
         return e;
     CGEventFlags flags = CGEventGetFlags(e);
-    bool option = t->key == kVK_RightOption;
     if ((type == kCGEventFlagsChanged || type == kCGEventKeyDown || type == kCGEventKeyUp) &&
-        CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode) == t->key) {
-        CGEventFlags mask = option ? NX_DEVICERALTKEYMASK : kCGEventFlagMaskSecondaryFn;
-        bool down = type == kCGEventFlagsChanged ? (flags & mask) != 0 : type == kCGEventKeyDown;
-        if (down == t->held) return t->owned ? NULL : e;
-        t->held = down;
-        if (down) {
-            t->owned = true;
-            t->announced = vx_push(&t->edges, VX_DOWN);
-            signal_edge(t);
-            return NULL;
-        }
-        if (!t->owned) return e;
-        if (t->announced) {
-            vx_push(&t->edges, VX_UP);
-            signal_edge(t);
-        }
-        t->owned = t->announced = false;
-        return NULL;
+        CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode) == t->state.key->code) {
+        VxEventKind kind = type == kCGEventFlagsChanged ? VX_FLAGS_CHANGED
+                           : type == kCGEventKeyDown    ? VX_KEY_DOWN
+                                                        : VX_KEY_UP;
+        bool repeat = CGEventGetIntegerValueField(e, kCGKeyboardEventAutorepeat) != 0;
+        int result = vx_state_key(&t->state, kind, flags, repeat);
+        if (result & VX_WAKE) signal_edge(t);
+        return result & VX_CONSUME ? NULL : e;
     }
-    if (t->owned) {
-        if (option) {
-            flags &= ~(CGEventFlags)NX_DEVICERALTKEYMASK;
-            if (!(flags & NX_DEVICELALTKEYMASK)) flags &= ~(CGEventFlags)kCGEventFlagMaskAlternate;
-        } else
-            flags &= ~(CGEventFlags)kCGEventFlagMaskSecondaryFn;
-        CGEventSetFlags(e, flags);
-    }
+    CGEventFlags visible = vx_state_flags(&t->state, flags);
+    if (visible != flags) CGEventSetFlags(e, visible);
     return e;
+}
+
+/* Returns false when the tap has lost Accessibility trust and must stop. */
+static bool watch(VxTap *t) {
+    if (!t->state.announced) return true;
+    bool trusted = vx_tap_trusted(false);
+    if (vx_state_watch(&t->state, IsSecureEventInputEnabled(), trusted)) signal_edge(t);
+    return trusted;
 }
 
 static void *tap_thread(void *context) {
@@ -111,7 +114,6 @@ static void *tap_thread(void *context) {
         t->loop = CFRunLoopGetCurrent();
         CFRetain(t->loop);
         CFRunLoopAddSource(t->loop, source, kCFRunLoopDefaultMode);
-        reset(t);
         CGEventTapEnable(t->port, true);
         atomic_store(&t->enabled, CGEventTapIsEnabled(t->port));
     }
@@ -121,7 +123,8 @@ static void *tap_thread(void *context) {
     pthread_mutex_unlock(&t->lock);
     if (source) {
         while (!atomic_load(&t->stopping) && atomic_load(&t->enabled))
-            if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false) == kCFRunLoopRunFinished)
+            if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false) == kCFRunLoopRunFinished ||
+                !watch(t))
                 break;
         CFRunLoopRemoveSource(t->loop, source, kCFRunLoopDefaultMode);
         CFRelease(source);
@@ -131,16 +134,16 @@ static void *tap_thread(void *context) {
         CFRelease(t->port);
     }
     atomic_store(&t->enabled, false);
-    vx_cancel(&t->edges);
+    vx_state_cancel(&t->state);
     signal_edge(t);
     return NULL;
 }
 
 VxTap *vx_tap_open(CGKeyCode key) {
-    if ((key != kVK_RightOption && key != kVK_Function) || !vx_tap_trusted(false)) return NULL;
+    if (!vx_tap_trusted(false)) return NULL;
     VxTap *t = calloc(1, sizeof *t);
     if (!t) return NULL;
-    t->key = key;
+    if (!vx_state_init(&t->state, key)) goto fail;
     if (pipe(t->wake)) goto fail;
     for (unsigned i = 0; i < 2; i++) {
         if (fcntl(t->wake[i], F_SETFL, O_NONBLOCK) < 0 ||
@@ -179,7 +182,7 @@ int vx_tap_next(VxTap *t) {
     char bytes[128];
     while (read(t->wake[0], bytes, sizeof bytes) > 0) {
     }
-    return vx_pop(&t->edges);
+    return vx_pop(&t->state.edges);
 }
 void vx_tap_close(VxTap *t) {
     if (!t) return;

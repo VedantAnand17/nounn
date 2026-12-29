@@ -2,6 +2,7 @@
 namespace vox.app.linux
 
 const MODEL: str = "moonshine-tiny-en"
+const NO_WHISPER: str = "/nonexistent/vox-whisper"
 
 /// What a test decides about the desktop, and what it finds out.
 struct Scene {
@@ -93,7 +94,7 @@ test "the pill of an older session cannot cancel this one" {
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.X11)?
             defer App.close(move app)
             app.bind(shelf)
@@ -121,7 +122,7 @@ test "without a pill or a visible tray icon, a notification says that vox listen
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.Wayland, "ubuntu:GNOME")?
             defer App.close(move app)
             app.bind(shelf)
@@ -150,7 +151,7 @@ test "the portal's late answer reaches the user and the permission row" {
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.Wayland, "KDE")?
             defer App.close(move app)
             Stage.change({ mut s => s.keys = .Waiting })
@@ -179,7 +180,7 @@ test "a refused shortcut is reported once and vox --toggle still works" {
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.X11)?
             defer App.close(move app)
             vox.fakes.HotkeysCtl.fail_next(.Failed { code: -21 })
@@ -201,7 +202,7 @@ test "vox leaves with its X11 display, and only sleeps for good when idle" {
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             provide { WiredKeys } {
                 let app = new_app(.X11)?
                 defer App.close(move app)
@@ -216,6 +217,146 @@ test "vox leaves with its X11 display, and only sleeps for good when idle" {
                 let _ = app.turn(mut doors, shelf, 60)
                 assert !app.left(49 + LEAVE_MS) && app.left(50 + LEAVE_MS)
             }
+        }
+    }
+}
+
+fn App.turns(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mutex<Library>>, keys: KeyState, now: u64) needs { Machine, Services, Stage } {
+    Stage.change({ mut s => s.keys = keys })
+    for _ in 0..3 { let _ = app.turn(mut doors, shelf, now) }
+}
+
+fn bound() -> u64 needs { vox.fakes.HotkeysCtl } { vox.fakes.HotkeysCtl.chords().len() }
+
+/// A shelf whose shortcut only `vox-keys` can take on Wayland.
+fn exclusive(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+    fails { vox.models.StoreError, std.sys.IoError, std.Malformed, vox.contracts.HostError } {
+    let shelf = stocked(dir)?
+    errdefer std.sync.Shared.release_mutex(move shelf)
+    shelf.with_mutex { mut l =>
+        let next = l.settings.clone()
+        next.chord = "Alt_R"
+        l.save(next)?
+    }
+    move shelf
+}
+
+test "an exclusive shortcut comes back by itself after a loss that passes, and never after the panic chord" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland, "COSMIC")?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            app.turns(mut doors, shelf, .Lost, 100)
+            assert bound() == 1 && app.permissions()[1].state is .Unknown
+            assert app.timeout(false, .None, 100) == .Some(REARM_MS * 1_000_000)
+            app.turns(mut doors, shelf, .Lost, 99 + REARM_MS)
+            assert bound() == 1
+            // Every further try waits twice as long, and there is an end to it.
+            let now: u64 = 100
+            for i in 0..REARMS {
+                now += REARM_MS << i
+                Stage.change({ mut s => s.keys = .Waiting })
+                let _ = app.turn(mut doors, shelf, now)
+                assert bound() == i + 2 && app.keys is .Waiting && said().is_empty()
+                app.turns(mut doors, shelf, .Lost, now)
+            }
+            assert said().len() == 1 && app.permissions()[1].state is .Denied && app.timeout(false, .None, now) is .None
+            app.turns(mut doors, shelf, .Lost, now + 1_000_000)
+            assert bound() == REARMS + 1 && said().len() == 1
+            // The user asks again. Once it has held for a while, a new loss starts from the beginning.
+            app.answer(shelf, .Command(vox.contracts.Command { command_id: 1, action: .OpenPermission { kind: .InputMonitoring } }), now)
+            app.turns(mut doors, shelf, .Ready, now)
+            app.turns(mut doors, shelf, .Lost, now + 10)
+            app.turns(mut doors, shelf, .Ready, now + 10 + REARM_MS)
+            now += 10 + REARM_MS + STEADY_MS
+            app.turns(mut doors, shelf, .Lost, now)
+            assert app.rearm.at == .Some(now + REARM_MS)
+            app.turns(mut doors, shelf, .Ready, now + REARM_MS)
+            let before = bound()
+            app.turns(mut doors, shelf, .Denied, now + REARM_MS + 1)
+            for later in [1_000u64, 100_000, 10_000_000] { app.turns(mut doors, shelf, .Denied, now + later) }
+            assert bound() == before && app.rearm.at is .None && said().len() == 2
+        }
+    }
+}
+
+test "a loss cancels what the held key was recording, and a new chord cancels the way back" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland, "KDE")?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            vox.fakes.HotkeysCtl.push(.Down)
+            app.turns(mut doors, shelf, .Ready, 10)
+            assert app.session.phase() is .Arming
+            app.turns(mut doors, shelf, .Lost, 20)
+            assert app.session.phase() is .Idle && app.rearm.at is .Some(_)
+            let next = shelf.with_mutex { mut l => l.settings.clone() }
+            next.chord = "F8"
+            assert ask(mut app, shelf, .SetSettings { settings: next }) == ok()
+            let _ = app.turn(mut doors, shelf, 20 + REARM_MS)
+            assert app.rearm.at is .None && app.relisten && vox.fakes.HotkeysCtl.chords() == ["Alt_R"]
+        }
+    }
+}
+
+test "a helper that does not start is reported once, by the name on the key" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland, "KDE")?
+            defer App.close(move app)
+            vox.fakes.HotkeysCtl.fail_next(.PermissionDenied)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Denied, 0)
+            assert said() == ["The shortcut Right Alt cannot be used. Choose another one in Settings."]
+            assert app.permissions()[1].state is .Denied
+            // Asking again from the window is answered there.
+            vox.fakes.HotkeysCtl.fail_next(.PermissionDenied)
+            assert ask(mut app, shelf, .OpenPermission { kind: .InputMonitoring }) == no(.Denied)
+            app.turns(mut doors, shelf, .Denied, 10)
+            assert said().len() == 1 && app.permissions()[1].state is .Denied
+        }
+    }
+}
+
+test "vox --quit ends a session and then the program" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland, "GNOME")?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.session.control(.Start, 0)
+            let fd = send("${tmp.path()}/vox.sock", "quit\n")?
+            let _ = app.turn(mut doors, shelf, 10)
+            assert heard(move fd)? == "ok\n" && app.session.phase() is .Idle
+            assert !app.left(9 + LEAVE_MS) && app.left(10 + LEAVE_MS)
         }
     }
 }

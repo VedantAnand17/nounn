@@ -5,8 +5,9 @@ namespace vox.app.linux
 @derive(Copy, Eq, Show)
 enum Listener { X11, Portal, Evdev }
 
+/// `Lost` may be bound again without asking. `Denied` needs the user.
 @derive(Copy, Eq, Show)
-enum KeyState { Waiting, Ready, Denied, Unavailable }
+enum KeyState { Waiting, Ready, Lost, Denied, Unavailable }
 
 service Desk {
     /// Settings that the next delivery uses.
@@ -25,15 +26,14 @@ layer X11Desk: Desk needs { vox.linux.x11.X11Clipboard } {
     fn keys() -> KeyState { .Ready }
 }
 
-fn wayland_options(name: str, paste: vox.contracts.PasteChord) -> vox.linux.inject.Options {
+fn wayland_options(paste: vox.contracts.PasteChord) -> vox.linux.inject.Options {
     // No restore: that needs a delay measured on real apps. No focus: Wayland does not tell it.
-    vox.linux.inject.Options { wlroots: vox.linux.inject.is_wlroots(name), paste }
+    vox.linux.inject.Options { paste }
 }
 
-/// `name` is `XDG_CURRENT_DESKTOP`, here and below.
-layer PortalDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.linux.portal.PortalStatus } {
+layer PortalDesk: Desk needs { vox.linux.inject.InjectorOptions, vox.linux.portal.PortalStatus } {
     fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.inject.InjectorOptions.configure(wayland_options(name, paste))
+        vox.linux.inject.InjectorOptions.configure(wayland_options(paste))
     }
     fn clipboard_fd() -> Option<i32> { .None }
     fn keys() -> KeyState {
@@ -47,10 +47,11 @@ layer PortalDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.
 }
 
 fn exclusive_state() -> KeyState needs { vox.linux.evdev.ExclusiveStatus } {
-    match vox.linux.evdev.ExclusiveStatus.ready() {
-        .None => .Waiting
-        .Some(true) => .Ready
-        .Some(false) => .Denied
+    match vox.linux.evdev.ExclusiveStatus.status() {
+        .Waiting => .Waiting
+        .Ready => .Ready
+        .Lost => .Lost
+        .Off => .Denied
     }
 }
 
@@ -62,21 +63,52 @@ layer ExclusiveX11Desk: Desk needs { vox.linux.x11.X11Clipboard, vox.linux.evdev
     fn keys() -> KeyState { exclusive_state() }
 }
 
-layer EvdevDesk(name: str): Desk needs { vox.linux.inject.InjectorOptions, vox.linux.evdev.ExclusiveStatus } {
+layer EvdevDesk: Desk needs { vox.linux.inject.InjectorOptions, vox.linux.evdev.ExclusiveStatus } {
     fn configure(paste: vox.contracts.PasteChord) {
-        vox.linux.inject.InjectorOptions.configure(wayland_options(name, paste))
+        vox.linux.inject.InjectorOptions.configure(wayland_options(paste))
     }
     fn clipboard_fd() -> Option<i32> { .None }
     fn keys() -> KeyState { exclusive_state() }
 }
 
-/// Wayland leaves keys to the portal. A key it cannot take, such as a bare Right Alt, is the only
-/// thing that makes `vox` read `/dev/input`, so choosing one is the opt-in. `.None` fits neither.
+/// X11 grabs one key without any permission, and Wayland leaves keys to the portal. A key that neither
+/// can take, such as a bare Right Alt on Wayland, is the only thing that makes `vox` ask for
+/// `/dev/input`. `.None` fits nobody.
 fn listener(display: Display, chord: str) -> Option<Listener> {
+    if display is .X11 && vox.linux.x11.parse_chord(chord) is .Some(_) { return .Some(.X11) }
     let portal = vox.linux.portal.trigger_of(chord) is .Some(_)
-    if !portal && vox.linux.evdev.key_code(chord) is .Some(_) { return .Some(.Evdev) }
-    if display is .X11 { return .Some(.X11) }
-    if portal { .Some(.Portal) } else { .None }
+    if display is .Wayland && portal { return .Some(.Portal) }
+    if !portal && vox.linux.evdev.key_code(chord) is .Some(_) { .Some(.Evdev) } else { .None }
+}
+
+/// What the user calls the key. Combinations and F-keys already read well.
+fn chord_label(chord: str) -> str {
+    match vox.linux.evdev.key_code(chord) ?? 0 {
+        100 => "Right Alt"
+        56 => "Left Alt"
+        97 => "Right Ctrl"
+        29 => "Left Ctrl"
+        54 => "Right Shift"
+        42 => "Left Shift"
+        126 => "Right Super"
+        125 => "Left Super"
+        58 => "Caps Lock"
+        70 => "Scroll Lock"
+        _ => chord.clone()
+    }
+}
+
+/// How long a helper may take to name the layout.
+const LAYOUT_NS: u64 = 500_000_000
+
+/// What the system says about its keyboard. Tests have files of their own.
+struct Devices {
+    inputs: str = vox.linux.evdev.INPUT_DIR
+    uinput: str = "/dev/uinput"
+    /// The first that names a layout counts: Debian's, then systemd's.
+    layouts: Vec<str> = ["/etc/default/keyboard", "/etc/vconsole.conf"]
+    gsettings: str = "gsettings"
+    setxkbmap: str = "setxkbmap"
 }
 
 /// True if this user may open at least one input device. Reads nothing from it.
@@ -88,4 +120,107 @@ fn may_read_keys(dir: str) -> bool needs { std.sys.Fs } {
         return true
     }
     false
+}
+
+/// `vox-keys` takes one key and hands on all others, which needs both ends. Opening creates no device.
+fn may_grab_keys(d: Devices) -> bool needs { std.sys.Fs } {
+    if !may_read_keys(d.inputs) { return false }
+    let fd = std.sys.Fs.open(d.uinput, .WriteOnly) ?? return false
+    std.sys.Fs.close_quiet(move fd)
+    true
+}
+
+/// The shortcut of a first run. Right Alt is easy to hold, but on many layouts it types, and on
+/// Wayland it needs access to the keyboard. Unless both are known to be fine, it is a key that works anywhere.
+fn default_chord(display: Display, d: Devices = Devices {}) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if frees_right_alt(display, d) && (display is .X11 || may_grab_keys(d)) { "Alt_R" } else { FIRST_CHORD }
+}
+
+/// True only for the plain US layout, with a language that needs no other letters. Unknown is false.
+priv fn frees_right_alt(display: Display, d: Devices) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        let .Some(locale) = std.sys.Env.var_non_empty(name) else { continue }
+        if !(locale == "C" || locale == "POSIX" || locale.starts_with("C.") || locale.starts_with("en")) { return false }
+        break
+    }
+    if session_keymap(display, d) is .Some(k) { return k.plain_us() }
+    if std.sys.Env.var_non_empty("XKB_DEFAULT_LAYOUT") is .Some(layout) {
+        let (variant, options) = (std.sys.Env.var("XKB_DEFAULT_VARIANT") ?? "", std.sys.Env.var("XKB_DEFAULT_OPTIONS") ?? "")
+        return Keymap { layout, variant, options }.plain_us()
+    }
+    for file in d.layouts {
+        let text = std.sys.Fs.read_text(file) ?? continue
+        if keymap(text, layout: "XKBLAYOUT=", variant: "XKBVARIANT=", options: "XKBOPTIONS=") is .Some(k) { return k.plain_us() }
+    }
+    false
+}
+
+/// In the words of XKB. Several layouts are separated by commas.
+@derive(Eq, Show)
+struct Keymap { layout: str, variant: str, options: str }
+
+/// Options may still give Right Alt a job, such as Compose or switching the layout.
+fn Keymap.plain_us(k: Keymap) -> bool {
+    k.layout == "us" && k.variant == "" && !k.options.contains("ralt") && !k.options.contains("grp:toggle")
+}
+
+/// What the running session uses, which the files of the system do not know. `.None` if it does not tell.
+/// GNOME and KDE keep the choice of the user themselves. An old `kxkbrc` says nothing about another desktop,
+/// and under Wayland `setxkbmap` would only describe XWayland.
+priv fn session_keymap(display: Display, d: Devices) -> Option<Keymap> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let desktop = std.text.ascii_lower_str(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "")
+    if desktop.contains("gnome") {
+        let schema = "org.gnome.desktop.input-sources"
+        let sources = printed(d.gsettings, ["get", schema.clone(), "sources"])
+        if gnome_keymap(sources, printed(d.gsettings, ["get", schema, "xkb-options"])) is .Some(k) { return .Some(k) }
+    }
+    if desktop.contains("kde") {
+        let config = folder("XDG_CONFIG_HOME") ?? "${folder("HOME") ?? ""}/.config"
+        let text = std.sys.Fs.read_text("$config/kxkbrc") ?? ""
+        if keymap(text, layout: "LayoutList=", variant: "VariantList=", options: "Options=") is .Some(k) { return .Some(k) }
+    }
+    if display is .Wayland { return .None }
+    keymap(printed(d.setxkbmap, ["-query"]), layout: "layout:", variant: "variant:", options: "options:")
+}
+
+/// What a helper prints. Nothing if it is missing, fails or takes too long.
+priv fn printed(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = LAYOUT_NS
+    let out = std.sys.Process.run(cmd) ?? return ""
+    out.stdout.clone()
+}
+
+/// Reads `[('xkb', 'us'), ('xkb', 'in+eng')]`. An input method counts as a layout of its own,
+/// because some take Right Alt, such as the one for Hangul.
+priv fn gnome_keymap(sources: str, options: str) -> Option<Keymap> {
+    // Every second part is inside quotes: the kind, then the name.
+    let parts = std.text.split(sources, "'")
+    let layouts: Vec<str> = []
+    let variants: Vec<str> = []
+    for i in 0..parts.len() / 4 {
+        let name = std.text.splitn(parts[4 * i + 3], "+", 2)
+        layouts.push(if parts[4 * i + 1] == "xkb" { name[0].clone() } else { "input method" })
+        variants.push(if name.len() == 2 { name[1].clone() } else { "" })
+    }
+    if layouts.is_empty() { return .None }
+    .Some(Keymap { layout: std.text.join(layouts, ","), variant: std.text.join(variants, ","), options: options.clone() })
+}
+
+/// Reads one `name=value` or `name: value` per line. `names` holds what stands before each value.
+/// `.None` without a layout.
+priv fn keymap(text: str, names: Keymap) -> Option<Keymap> {
+    let k = Keymap { layout: assigned(text, names.layout), variant: assigned(text, names.variant), options: assigned(text, names.options) }
+    if k.layout == "" { .None } else { .Some(k) }
+}
+
+/// The value after `name`, which ends in its separator. Quotes are dropped. The last assignment wins.
+priv fn assigned(text: str, name: str) -> str {
+    let value: str = ""
+    for line in text.lines() {
+        let bare = line.trim().replace("\"", "").replace("'", "")
+        if bare.starts_with(name) { value = bare[name.len()..bare.len()].trim().clone() }
+    }
+    value
 }

@@ -44,9 +44,10 @@ fn inked(p: Pill, at: u64, loud: f32) -> ui.canvas.Pt {
 fn draw_ink(p: Pill, mut v: ui.View<Msg>) {
     v.canvas_static("pen", ui.Size { w: PEN_W, h: PEN_H }) { mut c =>
         let n = p.motion.ink.len()
+        // The first frame has no ink yet, and before the first `tick` the hand is still.
+        let tip = if p.motion.now == 0 { ui.canvas.Pt.new(TIP_X, LINE_Y) } else { inked(p, p.motion.now, loudness(p.motion)) }
         if n > 0 {
             let newest = p.motion.now / GRID_MS * GRID_MS
-            let tip = inked(p, p.motion.now, loudness(p.motion))
             let from = inked(p, newest - (n - 1) * GRID_MS, p.motion.ink[0])
             let start = from
             for i in 1..n + 1 {
@@ -57,8 +58,8 @@ fn draw_ink(p: Pill, mut v: ui.View<Msg>) {
                 start = end
                 from = to
             }
-            paint_pen(mut c, tip, 9.0 * (1.0 - since(p, 0, 160)), 1.0)
         }
+        paint_pen(mut c, tip, 9.0 * (1.0 - since(p, 0, 160)), 1.0)
     }
     v.describe_image("Microphone level")
 }

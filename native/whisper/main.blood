@@ -93,6 +93,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             std.sys.Stdio.eprintln("vox-whisper: whisper_bridge ABI mismatch")
             return 1
         }
+        if std.sys.Env.arg(0) == .Some(WARMUP_ARG) {
+            return try { warm_up(std.sys.Env.arg(1) ?? "")?; 0 } catch { NativeError { .. } => 1 }
+        }
         try { serve()?; 0 } catch {
             std.Malformed { .. } => 1
             std.sys.IoError { .. } => 1

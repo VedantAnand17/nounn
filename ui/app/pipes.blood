@@ -1,4 +1,5 @@
-/// Stdin and stdout without blocking: each is touched only when poll says it is ready.
+/// Stdin and stdout without blocking the windows. An end is touched only when poll says it is ready.
+/// An end that cannot be polled gets a thread, which may block: every pipe on Windows, files elsewhere.
 namespace vox.ui.app
 
 const STDIN: u64 = 0
@@ -6,22 +7,45 @@ const STDOUT: u64 = 1
 const READ_MAX: u64 = 65_536
 /// Reads and writes per tick, so a busy peer cannot starve the windows.
 const TURNS: u64 = 32
+/// Chunks between a thread and the windows. A full queue makes its sender wait or keep the bytes.
+const QUEUE: u64 = 4
 
 @derive(Copy, Eq, Show)
 pub enum PipeEnd { Eof, Garbage, Failed }
 
+/// Queues what arrives. An empty chunk is the end of input. A closed queue without one is a failure.
+struct Reader { queue: std.sync.Channel<Vec<u8>>, thread: std.sys.Thread<()> }
+
+/// Writes what is queued. It closes the queue when the pipe fails.
+struct Writer { queue: std.sync.Channel<Vec<u8>>, thread: std.sys.Thread<()> }
+
 pub struct Pipes {
     poller: std.sys.Poller
     events: Vec<std.sys.PollEvent> = []
-    /// Files and `/dev/null` cannot be polled and never block.
-    always: [bool; 2] = [false, false]
+    reader: Option<Reader> = .None
+    writer: Option<Writer> = .None
 }
 
-pub fn Pipes.open() -> Pipes needs { std.sys.Poll } fails { std.sys.IoError } {
-    let p = Pipes { poller: std.sys.Poll.open()? }
-    p.always[STDIN] = !watch(mut p.poller, STDIN, .Readable)
-    p.always[STDOUT] = !watch(mut p.poller, STDOUT, .Writable)
-    p
+pub fn Pipes.open() -> Pipes needs { std.sys.Poll, std.sys.Stdio, std.sys.Threads } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let writer: Option<Writer> = if watch(mut poller, STDOUT, .Writable) { .None } else { .Some(Writer.start()?) }
+    errdefer Writer.stop(move writer)
+    let reader: Option<Reader> = if watch(mut poller, STDIN, .Readable) { .None } else { .Some(Reader.start()?) }
+    Pipes { poller, reader: move reader, writer: move writer }
+}
+
+/// Call it last. A thread inside a blocking call cannot be joined, so the process ends around it.
+pub fn Pipes.close(move p: Pipes, code: u8) -> u8 needs { std.sys.Process } {
+    if p.reader is .Some(_) || p.writer is .Some(_) { std.sys.Process.exit(code) }
+    Pipes.stop(move p)
+    code
+}
+
+/// Waits for both threads. Only a test gets here with one, because `exit` returns there.
+fn Pipes.stop(move p: Pipes) {
+    let Pipes { reader, writer, .. } = move p
+    Reader.stop(move reader)
+    Writer.stop(move writer)
 }
 
 fn watch(mut poller: std.sys.Poller, fd: u64, flag: std.sys.InterestFlag) -> bool needs { std.sys.Poll } {
@@ -31,9 +55,72 @@ fn watch(mut poller: std.sys.Poller, fd: u64, flag: std.sys.InterestFlag) -> boo
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// Which of stdin and stdout are ready now.
+fn Reader.start() -> Reader needs { std.sys.Stdio, std.sys.Threads } fails { std.sys.IoError } {
+    let queue = std.sync.Channel.new<Vec<u8>>(QUEUE)
+    match std.sys.Thread.spawn(queue.sink(), std.sys.Thread.Options {}, read_all) {
+        .Ok(thread) => Reader { queue: move queue, thread: move thread }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = move e
+            std.sync.Sink.release(move arg)
+            std.sync.Channel.release(move queue)
+            fail error
+        }
+    }
+}
+
+fn read_all(move queue: std.sync.Sink<Vec<u8>>) needs { std.sys.Stdio } {
+    defer std.sync.Sink.release(move queue)
+    loop {
+        let chunk = read_chunk() ?? return
+        let done = chunk.is_empty()
+        if queue.send(move chunk) is .Err(_) || done { return }
+    }
+}
+
+fn read_chunk() -> Vec<u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in_max(mut got, READ_MAX)?
+    std.bytes.Bytes.into_vec(move got)
+}
+
+fn Reader.stop(move reader: Option<Reader>) {
+    let .Some(r) = move reader else { return }
+    let Reader { queue, thread } = move r
+    std.sync.Channel.release(move queue)
+    std.sys.Thread.join(move thread)
+}
+
+fn Writer.start() -> Writer needs { std.sys.Stdio, std.sys.Threads } fails { std.sys.IoError } {
+    let queue = std.sync.Channel.new<Vec<u8>>(QUEUE)
+    match std.sys.Thread.spawn(queue.with_receiver({ r => r.share() }), std.sys.Thread.Options {}, write_all) {
+        .Ok(thread) => Writer { queue: move queue, thread: move thread }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = move e
+            std.sync.Receiver.release(move arg)
+            std.sync.Channel.release(move queue)
+            fail error
+        }
+    }
+}
+
+fn write_all(move queue: std.sync.Receiver<Vec<u8>>) needs { std.sys.Stdio } {
+    defer std.sync.Receiver.release(move queue)
+    loop {
+        let chunk = queue.recv() ?? return
+        std.sys.Stdio.write_out_no_sigpipe(chunk) ?? return
+    }
+}
+
+fn Writer.stop(move writer: Option<Writer>) {
+    let .Some(w) = move writer else { return }
+    let Writer { queue, thread } = move w
+    std.sync.Channel.release(move queue)
+    std.sys.Thread.join(move thread)
+}
+
+/// Which of the polled ends are ready now.
 fn Pipes.ready(mut p: Pipes) -> [bool; 2] needs { std.sys.Poll } fails { std.sys.IoError } {
-    let ready = p.always
+    let ready = [false, false]
     let _ = std.sys.Poll.wait(mut p.poller, mut p.events, .Some(0))?
     for e in p.events {
         if e.token.raw == STDIN && (e.readable || e.hangup || e.error) { ready[STDIN] = true }
@@ -42,22 +129,43 @@ fn Pipes.ready(mut p: Pipes) -> [bool; 2] needs { std.sys.Poll } fails { std.sys
     ready
 }
 
+/// What has arrived, or `.None` if nothing has. Empty at the end of input.
+fn Pipes.take(p: Pipes, ready: bool) -> Option<Vec<u8>> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(r) = p.reader else { return if ready { .Some(read_chunk()?) } else { .None } }
+    match r.queue.try_recv() {
+        .Ok(chunk) => .Some(move chunk)
+        .Err(e) => if e is .Empty { .None } else { fail std.sys.io(std.sys.IoKind.BrokenPipe, "<stdin>") }
+    }
+}
+
+/// False if `bytes` have to wait.
+fn Pipes.put(p: Pipes, ready: bool, move bytes: Vec<u8>) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(w) = p.writer else {
+        if ready { std.sys.Stdio.write_out_no_sigpipe(bytes)? }
+        return ready
+    }
+    match w.queue.try_send(move bytes) {
+        .Ok(_) => true
+        .Err(.Full { .. }) => false
+        .Err(.Closed { .. }) => fail std.sys.io(std.sys.IoKind.BrokenPipe, "<stdout>")
+    }
+}
+
 /// Moves what can move now. `.Some` means the peer is gone or unusable and the process must exit.
 pub fn Pipes.pump(mut p: Pipes, mut s: Shell) -> Option<PipeEnd> needs { std.sys.Poll, std.sys.Stdio } {
     try {
         for _ in 0..TURNS {
             let ready = p.ready()?
             let moved = false
-            if ready[STDIN] {
-                let got = std.bytes.Bytes.new()
-                if std.sys.Stdio.read_in_max(mut got, READ_MAX)? == 0 { return .Some(.Eof) }
+            if p.take(ready[STDIN])? is .Some(got) {
+                if got.is_empty() { return .Some(.Eof) }
                 s.receive(got.view_of())?
                 moved = true
             }
             let next = s.unsent()
-            if ready[STDOUT] && !next.is_empty() {
-                std.sys.Stdio.write_out_no_sigpipe(next)?
-                s.wrote(next.len())
+            let n = next.len()
+            if n != 0 && p.put(ready[STDOUT], move next)? {
+                s.wrote(n)
                 moved = true
             }
             if !moved { return .None }

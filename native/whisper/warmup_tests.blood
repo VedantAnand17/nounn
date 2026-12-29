@@ -1,0 +1,44 @@
+namespace vox.whisper
+
+test "a warmup without a model fails quietly instead of serving" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg(WARMUP_ARG)
+        assert main() == 1
+        std.sys.Env.Test.push_arg("/missing/model")
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        std.sys.Env.Test.clear_args()
+        assert main() == 0
+    }
+}
+
+/// A model of zeros that no GPU has room for, so the outcome is that of a computer without one.
+/// Loading it fails at once, which tells a warmup that tried from one that did not.
+test "without a GPU for the model a warmup neither loads nor decodes it" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("native/whisper")?, "vox-warmup")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let file = "${tmp.path()}/huge.bin"
+        let fd = std.sys.Fs.open(file, .Truncate)?
+        defer std.sys.Fs.close(move fd) ?? ()
+        std.sys.Fs.truncate(fd, 1u64 << 40)?
+        assert VxWhisper.gpu(file) == 0
+        warm_up(tmp.path())?
+        let warm = vox.contracts.Warm { session_id: 1, backend: .Whisper, dir: tmp.path().clone(), threads: 4 }
+        assert try { Recognizer.close(Recognizer.open(warm)?); false } catch { NativeError { code } => code == -6 }
+    }
+}
+
+test "the question about the GPU fails closed" {
+    provide { VxWhisper } {
+        assert VxWhisper.gpu("") == -4 && VxWhisper.gpu("a\0b") == -4 && VxWhisper.gpu("/models/x.bin") == -2
+    }
+}
+
+@tag("model")
+test "the native library accepts the silence of a warmup" {
+    provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        warm_up("native/whisper/lib/models/whisper-base-en-q5_1")?
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+    }
+}

@@ -85,7 +85,10 @@ check "models.json matches the source" same core/models/models.json /usr/share/v
 check "the window font matches the source" same ui/fonts/FamiljenGrotesk-Regular.ttf /usr/share/vox/fonts/FamiljenGrotesk-Regular.ttf
 check "archive-policy.json matches the source" \
     same core/models/archive-policy.json /usr/share/vox/archive-policy.json
-for name in silero_vad.onnx models.json archive-policy.json; do
+for name in 70-vox-evdev.rules 71-vox-uinput.rules; do
+    check "$name matches the source" same "packaging/linux/$name" "/usr/share/vox/$name"
+done
+for name in silero_vad.onnx models.json archive-policy.json 70-vox-evdev.rules 71-vox-uinput.rules; do
     check "$name is root:root 644" meta "/usr/share/vox/$name" 644
 done
 

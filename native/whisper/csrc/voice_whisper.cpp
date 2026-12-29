@@ -92,6 +92,20 @@ int best_gpu(size_t need, std::string &name) {
     return best;
 }
 
+/* Sets the drivers up on its first call. False if there is no such file. */
+bool choose(const std::string &file, int &gpu, std::string &name) {
+    /* On an RTX 3050 these shaders take 12 s to compile after each driver update and decode no faster. */
+    setenv("GGML_VK_DISABLE_COOPMAT2", "1", 0);
+    /* Or an abort starts gdb, which writes into the frames on stdout. */
+    setenv("GGML_NO_BACKTRACE", "1", 0);
+    ggml_log_set(log_errors, nullptr);
+    whisper_log_set(log_errors, nullptr);
+    struct stat info;
+    if (stat(file.c_str(), &info) != 0) return false;
+    gpu = best_gpu(static_cast<size_t>(info.st_size) + WORKSPACE, name);
+    return true;
+}
+
 bool load(Model &m, const std::string &path, int gpu) {
     whisper_context_params params = whisper_context_default_params();
     params.use_gpu = gpu >= 0;
@@ -113,6 +127,8 @@ int32_t transcribe(Model &m, const float *pcm, size_t n, const std::string &prom
     p.no_context = true;
     /* One window, one encode. Timestamps stay on: without them the small models stop at the first pause. */
     p.single_segment = true;
+    /* Music and noise otherwise come out as brackets and notes. */
+    p.suppress_nst = true;
     p.print_progress = false;
     p.print_realtime = false;
     p.print_timestamps = false;
@@ -150,25 +166,30 @@ int64_t copy_out(const std::string &text, uint8_t *out, size_t cap) {
 
 uint32_t vw_abi_version(void) { return VW_ABI_VERSION; }
 
+int32_t vw_gpu(const uint8_t *path, size_t path_len) {
+    if (!path || !path_len || std::memchr(path, 0, path_len)) return VW_E_ARG;
+    if (!cpu_supported()) return VW_E_UNSUPPORTED;
+    return guarded([&] {
+        std::string name;
+        int gpu = -1;
+        if (!choose(std::string(reinterpret_cast<const char *>(path), path_len), gpu, name))
+            return static_cast<int32_t>(VW_E_UNSUPPORTED);
+        return static_cast<int32_t>(gpu >= 0);
+    });
+}
+
 int32_t vw_open(const uint8_t *path, size_t path_len, int32_t threads, uint64_t *out) {
     if (!out) return VW_E_ARG;
     *out = 0;
     if (!path || !path_len || std::memchr(path, 0, path_len) || threads <= 0) return VW_E_ARG;
     if (!cpu_supported()) return VW_E_UNSUPPORTED;
     return guarded([&] {
-        /* On an RTX 3050 these shaders take 12 s to compile after each driver update and decode no faster. */
-        setenv("GGML_VK_DISABLE_COOPMAT2", "1", 0);
-        /* Or an abort starts gdb, which writes into the frames on stdout. */
-        setenv("GGML_NO_BACKTRACE", "1", 0);
-        ggml_log_set(log_errors, nullptr);
-        whisper_log_set(log_errors, nullptr);
         auto m = std::make_unique<Model>();
         m->threads = threads;
         const std::string file(reinterpret_cast<const char *>(path), path_len);
-        struct stat info;
-        if (stat(file.c_str(), &info) != 0) return static_cast<int32_t>(VW_E_UNSUPPORTED);
         std::string name;
-        const int gpu = best_gpu(static_cast<size_t>(info.st_size) + WORKSPACE, name);
+        int gpu = -1;
+        if (!choose(file, gpu, name)) return static_cast<int32_t>(VW_E_UNSUPPORTED);
         if (gpu >= 0 && load(*m, file, gpu)) m->device = name;
         if (!m->ctx && !load(*m, file, -1)) return static_cast<int32_t>(VW_E_MODEL);
         *out = reinterpret_cast<uintptr_t>(m.release());

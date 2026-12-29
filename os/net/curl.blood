@@ -1,4 +1,4 @@
-/// Asynchronous Linux system curl and libarchive adapters.
+/// Asynchronous Linux system curl and libarchive adapters. The bridge finds `curl` in PATH.
 namespace vox.net
 
 extern service VxArchive {
@@ -8,6 +8,7 @@ extern service VxArchive {
     fn response(handle: u64, mut data: [u8]) -> u64 = "vx_response"
     fn cancel(handle: u64) = "vx_cancel"
     fn release(handle: u64) = "vx_release"
+    fn test_setenv(name: [u8], value: [u8]) -> i32 = "vx_test_setenv"
 }
 
 priv fn clear(mut handle: u64) needs { VxArchive } {
@@ -39,7 +40,7 @@ pub layer CurlNet: vox.contracts.Net needs { VxArchive } {
     fn download(url: str, part: str, bytes: u64) fails { vox.contracts.HostError } {
         asset.with { mut handle =>
             if handle != 0 { fail vox.contracts.HostError.Failed { code: -5 } }
-            handle = VxArchive.curl("/usr/bin/curl", url, part, "", bytes, 0)
+            handle = VxArchive.curl("curl", url, part, "", bytes, 0)
             if handle == 0 { fail vox.contracts.HostError.PermissionDenied }
         }
     }
@@ -58,7 +59,7 @@ pub layer CurlNet: vox.contracts.Net needs { VxArchive } {
     fn post(url: str, key: str, body: str, timeout_ms: u64) fails { vox.contracts.HostError } {
         request.with { mut handle =>
             if handle != 0 { fail vox.contracts.HostError.Failed { code: -5 } }
-            handle = VxArchive.curl("/usr/bin/curl", url, body, key, timeout_ms, 1)
+            handle = VxArchive.curl("curl", url, body, key, timeout_ms, 1)
             if handle == 0 { fail vox.contracts.HostError.PermissionDenied }
         }
     }

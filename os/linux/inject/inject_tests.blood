@@ -16,15 +16,14 @@ fn busy() -> bool needs { vox.contracts.Injector } {
     }
 }
 
-fn restoring() -> Options { Options { wlroots: true, restore_after_ns: .Some(300_000_000) } }
+fn restoring() -> Options { Options { restore_after_ns: .Some(300_000_000) } }
 
 const PASTE: str = "ydotool key 29:1 47:1 47:0 29:0"
 const PASTE_SHIFT: str = "ydotool key 29:1 42:1 47:1 47:0 42:0 29:0"
 const INSERT: str = "ydotool key 42:1 110:1 110:0 42:0"
 
-test "wlroots types the text from stdin and leaves the clipboard alone" {
+test "a compositor that lets wtype type gets the text from stdin and leaves the clipboard alone" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        InjectorOptions.configure(Options { wlroots: true })
         vox.contracts.Injector.start(1, "hello Zürich 😀")?
         assert Desk.log().is_empty()
         assert poll()? is .Some(.Typed)
@@ -37,7 +36,6 @@ test "wlroots types the text from stdin and leaves the clipboard alone" {
 
 test "each missing helper falls back to the next: typing, paste, clipboard, failure" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        InjectorOptions.configure(Options { wlroots: true })
         Desk.lacks("wtype")
         vox.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.Pasted)
@@ -55,33 +53,80 @@ test "each missing helper falls back to the next: typing, paste, clipboard, fail
     }
 }
 
-test "GNOME and KDE paste at once, without wtype and without touching the old clipboard" {
+const NO_PROTOCOL: str = "Compositor does not support the virtual keyboard protocol\n"
+
+test "GNOME and KDE refuse wtype once, then paste at once, and never touch the old clipboard" {
+    for refusal in [NO_PROTOCOL, "Wayland connection failed\n", "No seat found\n"] {
+        provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+            InjectorOptions.configure(Options { restore_after_ns: .Some(1) })
+            Desk.breaks("wtype", refusal)
+            for (id, text) in [(1u64, "hello"), (2, "hello two"), (3, "hello three")] {
+                vox.contracts.Injector.start(id, text)?
+                assert poll()? is .Some(.Pasted)
+                assert Desk.clipboard() == text
+                // New settings are no reason to try again.
+                InjectorOptions.configure(Options { restore_after_ns: .Some(1) })
+            }
+            assert Desk.log() == ["wtype", "wl-copy", PASTE, "wl-copy", PASTE, "wl-copy", PASTE]
+            assert Desk.delivered() == ["pasted:hello", "pasted:hello two", "pasted:hello three"]
+        }
+    }
+}
+
+test "a failed probe is not repeated, but wtype that has worked before is" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        InjectorOptions.configure(Options { restore_after_ns: .Some(1) })
+        Desk.breaks("wtype", "Segmentation fault\n")
         vox.contracts.Injector.start(1, "hello")?
+        // Part of it may have been typed, so this text is not pasted on top.
+        assert poll()? is .Some(.ClipboardOnly)
+        vox.contracts.Injector.start(2, "hello two")?
         assert poll()? is .Some(.Pasted)
-        assert Desk.log() == ["wl-copy", PASTE]
-        assert Desk.clipboard() == "hello"
+        assert Desk.log() == ["wtype", "wl-copy", "wl-copy", PASTE]
+        assert Desk.delivered() == ["pasted:hello two"]
+    }
+    provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+        vox.contracts.Injector.start(1, "hello")?
+        assert poll()? is .Some(.Typed)
+        Desk.holds("wtype")
+        vox.contracts.Injector.start(2, "hello two")?
+        assert poll()? is .None
+        advance(2_000 + 20 * 9)
+        assert poll()? is .Some(.ClipboardOnly)
+        Desk.resume("wtype")
+        vox.contracts.Injector.start(3, "hello three")?
+        assert poll()? is .Some(.Typed)
+        assert Desk.log() == ["wtype", "wtype", "wl-copy", "wtype"]
+        assert Desk.delivered() == ["typed:hello", "typed:hello three"]
     }
 }
 
 test "wtype without the protocol pastes, but a broken-off wtype never sends text twice" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        InjectorOptions.configure(Options { wlroots: true })
-        Desk.breaks("wtype", "Compositor does not support the virtual keyboard protocol\n")
+        Desk.breaks("wtype", NO_PROTOCOL)
         vox.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.Pasted)
-        Desk.breaks("wtype", "Broken pipe\n")
-        vox.contracts.Injector.start(2, "hello two")?
-        assert poll()? is .Some(.ClipboardOnly)
-        assert Desk.clipboard() == "hello two"
-        assert Desk.log() == ["wtype", "wl-copy", PASTE, "wtype", "wl-copy"]
+        assert Desk.log() == ["wtype", "wl-copy", PASTE]
         assert Desk.delivered() == ["pasted:hello"]
+    }
+    for worked_before in [false, true] {
+        provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+            if worked_before {
+                vox.contracts.Injector.start(1, "hello")?
+                assert poll()? is .Some(.Typed)
+            }
+            let before = (Desk.log().len(), Desk.delivered().len())
+            Desk.breaks("wtype", "Broken pipe\n")
+            vox.contracts.Injector.start(2, "hello two")?
+            assert poll()? is .Some(.ClipboardOnly)
+            assert Desk.clipboard() == "hello two"
+            assert Desk.log()[before.0..Desk.log().len()] == ["wtype", "wl-copy"] && Desk.delivered().len() == before.1
+        }
     }
 }
 
 test "a failed or stuck paste leaves the text on the clipboard and sends no second chord" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+        Desk.lacks("wtype")
         Desk.breaks(PASTE, "failed to connect socket")
         vox.contracts.Injector.start(1, "hello")?
         assert poll()? is .Some(.ClipboardOnly)
@@ -108,6 +153,7 @@ test "terminals get Ctrl+Shift+V and an explicit chord always wins" {
     ]
     for (focused, paste, want) in table {
         provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+            Desk.lacks("wtype")
             InjectorOptions.configure(Options { focused: focused.clone(), paste })
             vox.contracts.Injector.start(1, "hello")?
             assert poll()? is .Some(.Pasted)
@@ -115,12 +161,11 @@ test "terminals get Ctrl+Shift+V and an explicit chord always wins" {
             assert Desk.delivered() == ["pasted:hello"]
         }
     }
-    assert is_wlroots("sway:wlroots") && is_wlroots("Hyprland")
-    assert !is_wlroots("ubuntu:GNOME") && !is_wlroots("KDE") && !is_wlroots("")
 }
 
 test "Shift+Insert never pastes a stale primary selection" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+        Desk.lacks("wtype")
         InjectorOptions.configure(Options { paste: .ShiftInsert })
         Desk.breaks("wl-copy --primary", "")
         vox.contracts.Injector.start(1, "hello")?
@@ -182,6 +227,7 @@ test "passwords, images and an empty clipboard are not saved or restored" {
 
 test "cancel before anything ran or while copying delivers nothing" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
+        Desk.lacks("wtype")
         assert !vox.contracts.Injector.cancel(1)
         vox.contracts.Injector.start(1, "hello")?
         assert !vox.contracts.Injector.cancel(2)
@@ -202,14 +248,13 @@ test "cancel before anything ran or while copying delivers nothing" {
 
 test "cancel after the first key or paste is refused and the result survives" {
     provide { FakeProcess, std.sys.Clock.Test, DesktopInjector } {
-        InjectorOptions.configure(Options { wlroots: true })
         Desk.holds("wtype")
         vox.contracts.Injector.start(1, "hello")?
         assert poll()? is .None
         assert !vox.contracts.Injector.cancel(1)
         Desk.resume("wtype")
         assert poll()? is .Some(.Typed)
-        InjectorOptions.configure(Options {})
+        Desk.lacks("wtype")
         Desk.holds(PASTE)
         vox.contracts.Injector.start(2, "hello")?
         assert poll()? is .None

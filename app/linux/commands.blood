@@ -115,12 +115,14 @@ priv fn refuse_settings(next: vox.contracts.Settings, old: vox.contracts.Setting
     -> Option<vox.contracts.ReplyError> {
     if !v02 && (next.mode is .Lock || next.polish || next.unload_ms != .Some(UNLOAD_MS)) { return later() }
     if next.polish_endpoint != "" && !vox.polish.valid_endpoint(next.polish_endpoint) {
-        return refusal(.Invalid, "The endpoint has to be a full https:// address.")
+        return refusal(.Invalid, "The endpoint has to be an https:// address, or http://localhost for a local model.")
     }
     if next.polish && (next.polish_endpoint == "" || next.polish_model.trim().is_empty()) {
         return refusal(.Invalid, "Polish needs an endpoint and a model first.")
     }
-    if next.polish && !old.polish && !keyed { return refusal(.Invalid, "Polish needs an API key first.") }
+    // A key that went missing does not block other changes. Each new address still needs one, unless it is local.
+    let fresh = !old.polish || next.polish_endpoint != old.polish_endpoint
+    if next.polish && fresh && !keyed && !vox.polish.local_endpoint(next.polish_endpoint) { return refusal(.Invalid, "Polish needs an API key first.") }
     let known = next.device_id == "" || next.device_id == old.device_id || devices.any({ d => d.id == next.device_id })
     if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
 }
@@ -143,8 +145,8 @@ fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
         if to is .None { return refusal(.Invalid, "That key cannot be a shortcut. Try F8 or Ctrl+Alt+D.") }
         if to == app.listener {
             if rebind(next.chord) is .Some(e) { return .Some(e) }
-        } else if to is .Some(.Evdev) && !may_read_keys(vox.linux.evdev.INPUT_DIR) {
-            return refusal(.Denied, "vox may not read the keyboard, which that key needs. See /usr/share/vox/70-vox-evdev.rules.")
+        } else if to is .Some(.Evdev) && !may_grab_keys(Devices {}) {
+            return refusal(.Denied, "That key needs access to the keyboard and /dev/uinput. See 70-vox-evdev.rules and 71-vox-uinput.rules in /usr/share/vox.")
         }
     }
     let saved: Option<vox.contracts.HostError> = try { shelf.with_mutex { mut l => l.save(next)? }; .None } catch { e => .Some(e) }
@@ -155,6 +157,7 @@ fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
         }
     }
     if next.chord != old.chord {
+        app.rearm = Rearm {}
         if to == app.listener { app.keys = .Waiting } else { app.relisten = true }
         app.listener = to
     }
@@ -179,8 +182,11 @@ fn App.ask_again(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, 
     if !(kind is .InputMonitoring) || !(app.listener is .Some(.Portal) | .Some(.Evdev)) {
         return refusal(.Unavailable, "Linux needs no permission for that.")
     }
-    app.keys = .Waiting
-    rebind(shelf.with_mutex { mut l => l.settings.chord.clone() })
+    app.rearm = Rearm {}
+    let refused = rebind(shelf.with_mutex { mut l => l.settings.chord.clone() })
+    // The window says why. A notification on top would say it twice.
+    app.keys = if refused is .Some(_) && app.listener is .Some(.Evdev) { .Unavailable } else { .Waiting }
+    refused
 }
 
 fn App.list_history(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, before: Option<vox.contracts.Cursor>, limit: u32) -> Option<vox.contracts.ReplyError>
@@ -230,10 +236,11 @@ fn App.cancel_download(app: App, id: str) -> Option<vox.contracts.ReplyError> {
 }
 
 fn App.delete_model(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str) -> Option<vox.contracts.ReplyError>
-    needs { Machine } {
+    needs { Machine, Gpu } {
     if app.work is .Some(_) { return refusal(.Busy, "Another download or deletion is still running.") }
     let (root, inventory) = shelf.with_mutex { mut l => (l.root.clone(), l.inventory.clone()) }
     if !inventory.can_delete(id) { return refusal(.Denied, "That model is in use. Choose another one first.") }
+    if !Gpu.removed(id) { return refusal(.Busy, "That model is still being prepared. Try again.") }
     if app.begin(Work.erase(id, root, inventory)) { .None } else { refusal(.Failed, "Could not start the deletion.") }
 }
 
@@ -262,7 +269,11 @@ fn App.finish_work(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>
         if ok { shelf.with_mutex { mut l => l.inventory.forget(id) ?? () } }
         app.ui.reply(app.erasing, if ok { .None } else { refusal(.Failed, "Could not delete the model.") })
         app.dirty = true
-    } else if ok { app.adopt(shelf, id, now) }
+    } else if ok {
+        let dir = shelf.with_mutex { mut l => l.on_gpu(id) }
+        if dir is .Some(d) { Gpu.installed(id, d) }
+        app.adopt(shelf, id, now)
+    }
 }
 
 /// The first model that arrives is the one to use.
@@ -270,7 +281,7 @@ fn App.adopt(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: 
     let next = shelf.with_mutex { mut l => l.settings.clone() }
     if next.active_model is .Some(_) { return }
     next.active_model = .Some(id.clone())
-    if app.set_settings(shelf, next, now) is .None { say("Ready. Use ${next.chord} to dictate.") }
+    if app.set_settings(shelf, next, now) is .None { say("Ready. Use ${chord_label(next.chord)} to dictate.") }
 }
 
 /// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.

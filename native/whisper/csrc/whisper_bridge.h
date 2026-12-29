@@ -17,6 +17,8 @@ extern "C" {
 #endif
 uint32_t vw_abi_version(void);
 
+/* 1 if vw_open would try a GPU for this file, 0 if not, or VW_E_. Loads nothing. */
+int32_t vw_gpu(const uint8_t *path, size_t path_len);
 /* Uses the discrete GPU, else the integrated one, else the CPU. */
 int32_t vw_open(const uint8_t *path, size_t path_len, int32_t threads, uint64_t *out);
 int64_t vw_device(uint64_t model, uint8_t *out, size_t cap);

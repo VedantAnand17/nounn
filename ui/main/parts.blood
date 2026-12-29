@@ -8,6 +8,8 @@ const TRAVEL: f32 = 4.0
 const CONTROL_H: f32 = 32.0
 const ACTION_W: f32 = 88.0
 const SWITCH_W: f32 = 38.0
+/// A window narrower than this has no room for words beside wide controls, so the controls go under them.
+const SIDE_BY_SIDE_W: f32 = 720.0
 
 /// A key seen from the front: its side below, its top above. `down` leaves a sliver of the side.
 fn paint_key<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, top: u32, side: u32, down: bool) {
@@ -44,20 +46,32 @@ fn keycap<Msg>(mut v: ui.View<Msg>, key: str, name: str, h: f32) {
     }
 }
 
-/// What is printed on the key an X11 name stands for.
+/// Keys by every name `os/linux` takes for them, without spaces and underscores.
+const KEY_LABELS: [(str, str); 22] = [
+    ("altr", "Right Alt"), ("rightalt", "Right Alt"), ("isolevel3shift", "Right Alt"), ("altl", "Left Alt"), ("leftalt", "Left Alt")
+    ("controlr", "Right Ctrl"), ("rightctrl", "Right Ctrl"), ("controll", "Left Ctrl"), ("leftctrl", "Left Ctrl")
+    ("shiftr", "Right Shift"), ("rightshift", "Right Shift"), ("shiftl", "Left Shift"), ("leftshift", "Left Shift")
+    ("superr", "Right Super"), ("rightsuper", "Right Super"), ("superl", "Left Super"), ("leftsuper", "Left Super")
+    ("control", "Ctrl"), ("capslock", "Caps Lock"), ("scrolllock", "Scroll Lock"), ("pageup", "Page Up"), ("pagedown", "Page Down")
+]
+
+/// What is printed on the keys of a chord, however its X11 names are spelled.
 fn chord_label(raw: str) -> str {
-    match raw.trim() {
-        "" => "Unset"
-        "Alt_R" => "Right Alt"
-        "Alt_L" => "Left Alt"
-        "Control_R" => "Right Ctrl"
-        "Control_L" => "Left Ctrl"
-        "Shift_R" => "Right Shift"
-        "Shift_L" => "Left Shift"
-        "Super_L" => "Left Super"
-        "Super_R" => "Right Super"
-        other => other.clone()
+    if raw.trim() == "" { return "Unset" }
+    let label = ""
+    for part in raw.split("+") {
+        if label != "" { label.push("+") }
+        label.push(key_label(part.trim().replace("_", " ")))
     }
+    label
+}
+
+fn key_label(name: str) -> str {
+    let plain = name.replace(" ", "")
+    for (known, label) in KEY_LABELS { if std.text.eq_fold(plain, known) { return label.clone() } }
+    let first = name.floor_char_boundary(1)
+    let start = name[0..first].clone()
+    "${std.text.ascii_upper_str(start)}${name[first..name.len()]}"
 }
 
 /// A group of settings under one name.
@@ -74,17 +88,21 @@ fn rule<Msg>(mut v: ui.View<Msg>, key: str) {
     v.col(key, ui.Box { h: .Fixed(1.0), style: st }) { mut v => v.decorative() }
 }
 
+fn is_narrow(mut v: ui.View<TabMsg>) -> bool { v.width() < SIDE_BY_SIDE_W }
+
 /// One setting: its name and what it does on the left, its controls on the right.
 fn line(mut v: ui.View<TabMsg>, key: str, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
+    v.row(key, ui.Box { gap: 20.0, align: .Center, min_h: 36.0 }) { mut v => line_parts(mut v, title, detail, controls) }
+}
+
+fn line_parts(mut v: ui.View<TabMsg>, title: str, detail: str, controls: |mut ui.View<TabMsg>| -> ()) {
     let title_st = v.style(text_style(INK, 14.0, FACE_TEXT))
     let detail_st = v.style(text_style(INK_3, 13.0, FACE_TEXT))
-    v.row(key, ui.Box { gap: 20.0, align: .Center, min_h: 36.0 }) { mut v =>
-        v.col("about", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("title", title, title_st)
-            if detail != "" { v.text("detail", detail, detail_st) }
-        }
-        v.row("controls", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => controls(mut v) }
+    v.col("about", ui.Box { gap: 2.0 }) { mut v =>
+        v.text("title", title, title_st)
+        if detail != "" { v.text("detail", detail, detail_st) }
     }
+    v.row("controls", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => controls(mut v) }
 }
 
 /// A word about how something is doing.
@@ -275,9 +293,14 @@ fn megabytes(bytes: u64) -> str {
     "${bytes / 1_000_000} MB"
 }
 
-/// The first `max` bytes of `text`, cut between characters.
+/// The first `max` characters of `text`, whatever they take in UTF-8.
 fn clip(text: str, max: u64) -> str {
-    if text.len() <= max { return text.clone() }
-    let end = text.floor_char_boundary(max)
-    "${text[0..end]}…"
+    let seen: u64 = 0
+    for i in 0..text.len() {
+        // The later bytes of a character all start with the bits 10.
+        if text.byte(i) & 0xc0 == 0x80 { continue }
+        if seen == max { return "${text[0..i]}…" }
+        seen += 1
+    }
+    text.clone()
 }

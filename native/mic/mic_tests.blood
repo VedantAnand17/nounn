@@ -114,3 +114,46 @@ test "null capture delivers about 4000 mono frames in 250 ms and rejects injecti
         assert m.dropped() == 0
     }
 }
+
+test "a rerouted stream keeps recording while a stopped or interrupted one is lost" {
+    provide { VxMic } {
+        // miniaudio's order: started, stopped, rerouted, interruption began, interruption ended, unlocked.
+        for (kind, lost) in [(0i32, false), (1, true), (2, false), (3, true), (4, false), (5, false)] {
+            let m = NativeMic.open("test")?
+            defer NativeMic.close(move m)
+            assert VxMic.test_push(m.handle, [0.5]) == 1
+            assert VxMic.test_notify(m.handle, kind) == 0
+            let out: Vec<f32> = [0.0]
+            let read = try { m.read(mut out)? == 1 } catch { vox.contracts.HostError.DeviceLost => false, _ => ? }
+            assert read == !lost
+        }
+        assert VxMic.test_notify(0, 1) == -4
+    }
+}
+
+fn listed(name: [u8]) -> str needs { VxMic } fails { std.Malformed } {
+    let out: Vec<u8> = Vec.filled(64, 0)
+    let n = VxMic.test_name(name, mut out)
+    std.text.from_utf8_slice(out.view_of()[0..n.to_u64()])?
+}
+
+test "every device name becomes valid text inside a JSON string" {
+    provide { VxMic } {
+        let bad = "\u{FFFD}"
+        let rows: Vec<(Vec<u8>, str)> = [
+            ([], ""),
+            ([0x4D, 0x69, 0x63], "Mic"),
+            ([0xC3, 0xA9, 0xE7, 0x8C, 0xAB, 0xF0, 0x9F, 0x98, 0x80], "\u{E9}\u{732B}\u{1F600}"),
+            ([0x61, 0x09, 0x0A, 0x1B, 0x7F, 0x62], "a    b"),
+            ([0x22, 0x5C], "\\\"\\\\"),
+            // Latin-1, a cut character, overlong forms, a surrogate and a value past the last one.
+            ([0x61, 0xE9, 0x62], "a${bad}b"),
+            ([0x61, 0xE7, 0x8C], "a${bad}${bad}"),
+            ([0xC0, 0x80], "${bad}${bad}"),
+            ([0xE0, 0x80, 0x80], "${bad}${bad}${bad}"),
+            ([0xED, 0xA0, 0x80], "${bad}${bad}${bad}"),
+            ([0xF4, 0x90, 0x80, 0x80], "${bad}${bad}${bad}${bad}")
+        ]
+        for (raw, want) in rows { assert listed(raw)? == want }
+    }
+}

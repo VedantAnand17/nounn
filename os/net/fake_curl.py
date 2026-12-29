@@ -7,13 +7,28 @@ import sys
 import time
 from pathlib import Path
 
+PASSED = {
+    "https_proxy",
+    "HTTPS_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+    "no_proxy",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+}
+
 
 def main() -> int:
     args = sys.argv[1:]
     assert args[0] == "-q"
     assert "--globoff" in args and "--fail" in args
-    assert args[args.index("--proto") + 1] == "=https"
+    local = args[-1].startswith("http://")
+    assert args[args.index("--proto") + 1] == ("=http" if local else "=https")
     assert args[-2] == "--url"
+    assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["LC_ALL"] == "C"
+    assert set(os.environ) - (set() if local else PASSED) == {"PATH", "LC_ALL"}
     scenario = args[-1].rsplit("/", 1)[1]
     if "--output" in args:
         assert "--location" in args and "--silent" in args
@@ -54,10 +69,16 @@ def main() -> int:
     assert args[args.index("--write-out") + 1] == "%{http_code}"
     assert args[args.index("--header") + 1] == "Content-Type: application/json"
     assert not any("private" in arg for arg in args)
-    assert sys.stdin.read() == 'header = "Authorization: Bearer private\\"a\\\\b"\n'
+    assert not any("authorization" in arg.lower() for arg in args)
+    auth = 'header = "Authorization: Bearer private\\"a\\\\b"\n'
+    assert sys.stdin.read() == ("" if scenario == "keyless" else auth)
     body = Path(args[args.index("--data-binary") + 1].removeprefix("@"))
     assert stat.S_IMODE(body.stat().st_mode) == 0o600 and body.stat().st_nlink == 0
     assert body.read_bytes() == b'{"private":"body"}'
+    if scenario == "environment":
+        assert {k: os.environ.get(k) for k in PASSED} == {
+            k: f"value of {k}" for k in PASSED
+        }
     if scenario == "timeout":
         time.sleep(2)
     if scenario == "stderr":

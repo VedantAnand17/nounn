@@ -50,8 +50,8 @@
     };
   </script>
   <script type="module">
-    // A canvas does not wait for fonts, so load them before the first frame.
-    await Promise.all([400, 600, 700].map(weight => document.fonts.load(`${weight} 16px Familjen`)));
+    // A canvas does not wait for fonts, so load them before the first frame. A blocked one falls back to the system sans.
+    await Promise.allSettled([400, 600, 700].map(weight => document.fonts.load(`${weight} 16px Familjen`)));
     await import('./host.js');
   </script>
 </body>

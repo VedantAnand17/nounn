@@ -21,31 +21,36 @@ int64_t milliseconds(void) {
 /* The parent never owns a device description. Do not block here on logging,
  * desktop IPC or the daemon. Expiry kills exactly the process behind pidfd. */
 int supervise(pid_t owner, int pulse) {
+    bool panic = false;
+    eventfd_t beat;
     int pidfd = pidfd_open(owner, 0);
     if (pidfd < 0) {
         kill(owner, SIGKILL);
     } else {
         struct pollfd p[] = {{pidfd, POLLIN, 0}, {pulse, POLLIN, 0}};
-        int64_t deadline = milliseconds() + 5000; /* setup, before the first grab */
+        int64_t deadline = milliseconds() + SETUP_MS;
         for (;;) {
             int64_t left = deadline - milliseconds();
             int ready = left > 0 ? poll(p, 2, left) : 0;
             if (ready < 0 && errno == EINTR) continue;
             if (ready > 0 && p[0].revents) break;
-            eventfd_t beat;
             if (ready <= 0 || milliseconds() >= deadline || eventfd_read(pulse, &beat)) {
                 pidfd_send_signal(pidfd, SIGKILL, NULL, 0);
                 fprintf(stderr, "vox-keys: watchdog stopped unresponsive filter\n");
                 break;
             }
-            deadline = milliseconds() + LEASE_MS;
+            panic |= beat >= PANIC_BEAT;
+            bool setup = beat < PANIC_BEAT && !(beat % SETUP_BEAT);
+            deadline = milliseconds() + (setup ? SETUP_MS : LEASE_MS);
         }
         close(pidfd);
     }
     int status;
     while (waitpid(owner, &status, 0) < 0)
-        if (errno != EINTR) return 1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        if (errno != EINTR) return EXIT_OFF;
+    /* A filter that hung while letting go still ended by the chord. */
+    if (panic || (!eventfd_read(pulse, &beat) && beat >= PANIC_BEAT)) return EXIT_PANIC;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_LOST;
 }
 
 static int run(int pulse, unsigned code) {
@@ -53,20 +58,24 @@ static int run(int pulse, unsigned code) {
     f.channel = STDIN_FILENO;
     f.code = code;
     int stop = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (stop < 0 || !discover(&f) || !start_guard(&f, stop)) return 1;
+    int failed = stop < 0 ? EXIT_LOST : await_session(&f, pulse);
+    if (!failed) failed = discover(&f);
+    if (!failed && !start_guard(&f, stop)) failed = EXIT_LOST;
+    if (failed) return failed;
     for (unsigned i = 0; i < f.count; i++)
         fprintf(stderr, "vox-keys: desktop opened %s for %s\n", f.boards[i].output,
                 f.boards[i].path);
-    if (eventfd_write(pulse, 1) || !acquire(&f)) {
-        release_all(&f);
-        fprintf(stderr, "vox-keys: keyboard busy or keys held, exclusive shortcut disabled\n");
-        return 1;
+    failed = acquire(&f, pulse, stop);
+    if (!failed && !pump(&f, pulse, stop)) failed = EXIT_LOST;
+    if (failed && (f.panic || panicking(&f))) {
+        failed = EXIT_PANIC;
+        (void)eventfd_write(pulse, PANIC_BEAT);
     }
-    bool normal = pump(&f, pulse, stop);
     release_all(&f);
-    if (!normal)
-        fprintf(stderr, "vox-keys: released all keyboards (panic, seat change or input failure)\n");
-    return !normal;
+    if (failed)
+        fprintf(stderr, "vox-keys: released all keyboards (%s)\n",
+                failed == EXIT_PANIC ? "panic chord" : "busy, seat change or input failure");
+    return failed;
 }
 
 static bool allowed(unsigned code) {
@@ -95,17 +104,17 @@ int vx_keys_supervise(void) {
     unsigned char code;
     if (getsockopt(0, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != getuid() ||
         peer.pid != getppid() || recv(0, &code, 1, MSG_DONTWAIT) != 1 || !allowed(code))
-        return 2;
+        return EXIT_REFUSED;
     sigset_t empty;
     sigemptyset(&empty);
     sigprocmask(SIG_SETMASK, &empty, NULL);
     int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (pulse < 0) return 1;
+    if (pulse < 0) return EXIT_LOST;
     pid_t parent = getpid();
     pid_t child = fork();
-    if (child < 0) return 1;
+    if (child < 0) return EXIT_LOST;
     if (!child) {
-        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(1);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(EXIT_LOST);
         prctl(PR_SET_NAME, "vox-filter");
         _exit(run(pulse, code));
     }

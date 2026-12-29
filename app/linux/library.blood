@@ -1,7 +1,7 @@
 /// Settings, history, rules and the model inventory: what `vox.session` calls its store.
 namespace vox.app.linux
 
-/// Portable F-keys pass GNOME's portal, X11 and evdev alike.
+/// Portable F-keys pass GNOME's portal, X11 and evdev alike. See `default_chord` for a better one.
 const FIRST_CHORD: str = "F8"
 const UNLOAD_MS: u64 = 60_000
 const PAGE: u32 = 50
@@ -21,23 +21,54 @@ struct Library {
     before: Option<vox.contracts.Cursor> = .None
     limit: u32 = PAGE
     revision: u64 = 0
+    /// The saved settings could not be read whole. The owner tells.
+    salvaged: bool = false
 }
 
-fn first_settings() -> vox.contracts.Settings {
-    vox.contracts.Settings { chord: FIRST_CHORD, mode: .Hold, device_id: "", unload_ms: .Some(UNLOAD_MS)
+fn first_settings(first: str = FIRST_CHORD) -> vox.contracts.Settings {
+    vox.contracts.Settings { chord: first.clone(), mode: .Hold, device_id: "", unload_ms: .Some(UNLOAD_MS)
         polish: false, paste: .CtrlV, active_model: .None }
 }
 
-/// Settings that no longer decode are replaced, not fatal. So is a model that has gone missing.
-fn Library.open(move inventory: vox.models.Inventory, root: str, move records: Records) -> Library
+/// What this version can use of settings that another one wrote: each field by itself, and the first
+/// ones for the rest.
+fn salvage(text: str, first: str) -> vox.contracts.Settings {
+    let best = first_settings(first)
+    let bytes = std.bytes.of_str(text)
+    let saved = std.json.Cursor.new(bytes)
+    while (saved.next_field() ?? Option.None) is .Some(field) {
+        best = with_field(best, field) ?? continue
+    }
+    best
+}
+
+/// Unchanged if there is no such field. Fails if its value makes no sense here.
+priv fn with_field(s: vox.contracts.Settings, field: std.json.Field) -> vox.contracts.Settings fails { std.json.Bad, std.Malformed } {
+    let whole = std.bytes.of_str(std.json.encode(s))
+    let members: Vec<str> = []
+    let old = std.json.Cursor.new(whole)
+    while old.next_field()? is .Some(f) {
+        let value = if f.key_str()? == field.key_str()? { field.value.raw()? } else { f.value.raw()? }
+        members.push("\"${f.key_str()?}\":${std.text.from_utf8_slice(value)?}")
+    }
+    std.json.decode<vox.contracts.Settings>("{${std.text.join(members, ",")}}")?
+}
+
+/// Settings that no longer decode are salvaged, not fatal. A model that has gone missing is forgotten.
+/// `first` is the shortcut of someone who has never chosen one.
+fn Library.open(move inventory: vox.models.Inventory, root: str, move records: Records, first: str = FIRST_CHORD) -> Library
     needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {
     records.prepare()?
-    let settings = first_settings()
+    let settings = first_settings(first)
+    let salvaged = false
     if records.settings()? is .Some(text) {
-        settings = std.json.decode<vox.contracts.Settings>(text) ?? first_settings()
+        settings = std.json.decode<vox.contracts.Settings>(text) ?? {
+            salvaged = true
+            salvage(text, first)
+        }
     }
     inventory.select(settings.active_model) ?? { settings.active_model = .None }
-    Library { inventory: move inventory, root: root.clone(), records: move records, settings }
+    Library { inventory: move inventory, root: root.clone(), records: move records, settings, salvaged }
 }
 
 /// Selects the model first, so that an uninstalled one changes nothing.
@@ -51,6 +82,11 @@ fn Library.save(mut l: Library, next: vox.contracts.Settings) needs { std.sys.Fs
         }
     }
     l.settings = next.clone()
+}
+
+/// The folder of a model whose worker compiles shaders. The other workers use the CPU.
+fn Library.on_gpu(l: Library, id: str) -> Option<str> {
+    if l.inventory.rows().any({ m => m.id == id && m.backend is .Whisper }) { .Some("${l.root}/$id") } else { .None }
 }
 
 fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock } fails { vox.contracts.HostError } {

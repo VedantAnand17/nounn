@@ -15,7 +15,7 @@ pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
     let shown = ""
     for i in newest_first(rows) {
         let r = rows[i]
-        let day = day_utc(r)
+        let day = day_name(r, s.utc_offset_min)
         if day != shown {
             let st = v.style(text_style(INK_2, 13.0, FACE_STRONG))
             let air: f32 = if shown == "" { 0.0 } else { 12.0 }
@@ -23,7 +23,7 @@ pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
             shown = day
         }
         rule(mut v, "rule-${r.id}")
-        v.row_ix(r.id.to_u64(), ui.Box {}) { mut v => draw_history_row(r, mut v) }
+        v.row_ix(r.id.to_u64(), ui.Box {}) { mut v => draw_history_row(r, s.utc_offset_min, mut v) }
     }
     if older || s.snapshot.next is .Some(_) { rule(mut v, "rule-pages") }
     v.row("pages", ui.Box { gap: 6.0 }) { mut v =>
@@ -41,14 +41,14 @@ fn how_to_fill(now: vox.contracts.Settings) -> str {
     "$how this key anywhere and talk. What you say stays on this computer."
 }
 
-fn draw_history_row(r: vox.contracts.HistoryRow, mut v: ui.View<TabMsg>) {
+fn draw_history_row(r: vox.contracts.HistoryRow, offset_min: i64, mut v: ui.View<TabMsg>) {
     let words = v.style(text_style(INK, 15.0, FACE_TEXT))
     let text = if r.final == "" { r.raw } else { r.final }
     v.col("row", ui.Box {}) { mut v =>
         v.row("text", ui.Box { gap: 20.0, align: .Start }) { mut v =>
             v.col("about", ui.Box { gap: 4.0 }) { mut v =>
                 v.text("title", clip(text, PREVIEW), words)
-                note(mut v, "facts", facts(r), INK_3)
+                note(mut v, "facts", facts(r, offset_min), INK_3)
             }
             v.row("controls", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
                 button(mut v, "delete", "Delete", .Danger, .DeleteHistory { id: r.id })
@@ -76,20 +76,19 @@ fn newest_first(rows: Vec<vox.contracts.HistoryRow>) -> Vec<u64> {
     order
 }
 
-fn timestamp_utc(r: vox.contracts.HistoryRow) -> str {
-    let at = std.time.utc(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) })
-    "${std.time.format_civil(at, "%Y-%m-%d %H:%M")} UTC"
+fn said_at(r: vox.contracts.HistoryRow, offset_min: i64) -> std.time.DateTime {
+    std.time.at_offset(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) }, offset_min * 60)
 }
 
 /// "Tuesday, 29 December 2026", the heading over the rows of one day.
-fn day_utc(r: vox.contracts.HistoryRow) -> str {
-    let at = std.time.utc(std.time.Timestamp { ns: std.i64.saturating_mul(r.at_ms, 1_000_000) })
+fn day_name(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+    let at = said_at(r, offset_min)
     "${std.time.format_civil(at, "%A")}, ${std.time.format_civil(at, "%e %B %Y").trim()}"
 }
 
 /// `about` without the date, which the heading above already gives.
-fn facts(r: vox.contracts.HistoryRow) -> str {
-    let all = about(r)
+fn facts(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+    let all = about(r, offset_min)
     let date = all.find(" ") ?? 0
     all[date..all.len()].trim().clone()
 }
@@ -98,8 +97,9 @@ fn duration_str(r: vox.contracts.HistoryRow) -> str {
     "${r.ms / 1_000}.${r.ms / 100 % 10} s"
 }
 
-/// "2026-12-29 14:05 UTC, Firefox, 3.2 s". A view has no time zone service.
-fn about(r: vox.contracts.HistoryRow) -> str {
+/// "2026-12-29 14:05 UTC, Firefox, 3.2 s". Local time needs no zone after it.
+fn about(r: vox.contracts.HistoryRow, offset_min: i64 = 0) -> str {
+    let zone = if offset_min == 0 { " UTC" } else { "" }
     let app = if r.app == "" { "" } else { ", ${r.app}" }
-    "${timestamp_utc(r)}$app, ${duration_str(r)}"
+    "${std.time.format_civil(said_at(r, offset_min), "%Y-%m-%d %H:%M")}$zone$app, ${duration_str(r)}"
 }

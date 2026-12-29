@@ -51,10 +51,15 @@ fn Recognizer.decode(r: Recognizer, pcm: [f32], rate: i32) -> str needs { VxAsr 
 
 linear struct Detector { handle: u64 }
 
+/// `vox` starts this worker in the folder of the detector it verified, so the working folder comes first.
 fn Detector.open() -> Detector needs { VxAsr } fails { NativeError } {
     let handle: u64 = 0
-    let code = VxAsr.vad_open("/usr/share/vox/silero_vad.onnx", mut handle)
-    if code == -2 { code = VxAsr.vad_open("fixtures/silero_vad.onnx", mut handle) }
+    let code: i32 = -2
+    for dir in [".", "/usr/share/vox", "fixtures"] {
+        code = VxAsr.vad_open("$dir/silero_vad.onnx", mut handle)
+        // -2 means there is no such file.
+        if code != -2 { break }
+    }
     if code != 0 { fail NativeError { code } }
     Detector { handle }
 }

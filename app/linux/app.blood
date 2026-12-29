@@ -9,6 +9,11 @@ const BUSY_MS: u64 = 25
 const PROGRESS_MS: u64 = 250
 /// Time for clipboard cleanup after SIGTERM.
 const LEAVE_MS: u64 = 1_000
+/// Wait before the first new try after a loss that passes. It doubles with every further one.
+const REARM_MS: u64 = 500
+const REARMS: u64 = 5
+/// A shortcut that held this long gets all its tries back.
+const STEADY_MS: u64 = 60_000
 
 bundle Machine = {
     std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio,
@@ -16,7 +21,7 @@ bundle Machine = {
 }
 bundle Services = {
     vox.session.Effects, vox.contracts.Archive, vox.asr_client.Reaper, vox.linux.inject.Process,
-    vox.linux.tray.TrayStatus, vox.mic.VxMic, Desk
+    vox.linux.tray.TrayStatus, vox.mic.VxMic, Desk, Gpu
 }
 
 /// `Listen` asks for another hotkey backend. Everything else in `App` carries on.
@@ -26,6 +31,10 @@ enum Outcome { Quit, Listen }
 /// A command whose answer has to wait for the clipboard helper.
 @derive(Copy)
 struct Copying { command_id: u64, job: u64, until: u64 }
+
+/// Brings the exclusive shortcut back after a loss that passes.
+@derive(Copy)
+struct Rearm { at: Option<u64> = .None, tries: u64 = 0, ready_at: u64 = 0 }
 
 /// What only one `vox` per user may hold. `main` opens it before any other service.
 struct Doors { control: Control, signals: std.sys.SignalWatcher }
@@ -44,6 +53,7 @@ struct App {
     listener: Option<Listener>
     relisten: bool = false
     keys: KeyState = .Waiting
+    rearm: Rearm = Rearm {}
     work: Option<Work> = .None
     /// The deletion to answer once `work` is done.
     erasing: u64 = 0
@@ -99,7 +109,7 @@ fn App.bind(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>) needs
     app.relisten = false
     vox.contracts.Hotkeys.bind(settings.chord) ?? {
         app.keys = .Unavailable
-        say("The shortcut ${settings.chord} cannot be used. Choose another one in Settings.")
+        say("The shortcut ${chord_label(settings.chord)} cannot be used. Choose another one in Settings.")
     }
     app.dirty = true
 }
@@ -130,11 +140,16 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     app.finish_work(shelf, now)
     app.finish_copy(now)
     let session = drive(mut app.session, mut app.ui, now, .None)
+    Gpu.turn(app.session.phase() is .Idle, now)
     // Only then is there no worker left that could still use the files of a model.
     if session is .None { shelf.with_mutex { mut l => l.inventory.unload() } }
     // An idle X11 clipboard still has readers. A session polls for itself.
     if !(app.session.phase() is .Injecting) { let _ = vox.contracts.Injector.poll() ?? Option.None }
     app.watch_keys(now)
+    if app.rearm.at is .Some(at) && now >= at && !app.relisten {
+        app.rearm.at = .None
+        app.bind(shelf)
+    }
     app.watch_display(now)
     app.show(shelf, now)
     session
@@ -162,6 +177,7 @@ fn App.obey(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
             .Toggle => { let _ = drive(mut app.session, mut app.ui, now, .Some(.Toggle)) }
             .Cancel => app.session.control(.Cancel, now)
             .Open => app.open(shelf, .Settings, now)
+            .Quit => app.leave(now)
         }
     }
 }
@@ -206,23 +222,37 @@ fn microphones() -> Option<Vec<vox.contracts.Device>> needs { vox.mic.VxMic } {
 fn App.watch_keys(mut app: App, now: u64) needs { Services, std.sys.Stdio } {
     let keys = Desk.keys()
     if app.keys == keys || app.keys is .Unavailable && keys is .Ready && !(app.listener is .Some(.Portal)) { return }
+    let before = std.mem.replace(mut app.keys, keys)
+    app.dirty = true
     if app.listener is .Some(.Evdev) {
-        if keys is .Denied {
-            if app.keys is .Ready { app.session.shortcut_lost(now) }
-            say("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
-        }
-        if keys is .Ready { std.sys.Stdio.eprintln("vox: exclusive shortcut active with vox-keys watchdog") }
-        app.keys = keys
-        app.dirty = true
+        app.watch_exclusive(before, now)
         return
     }
-    app.keys = keys
-    app.dirty = true
     match keys {
         .Denied => say("The desktop did not allow the shortcut. Open Settings, Advanced to ask again.")
         .Unavailable => say("This desktop offers no shortcuts to apps. Bind a key to `vox --toggle` in its own settings.")
-        .Waiting | .Ready => {}
+        .Waiting | .Ready | .Lost => {}
     }
+}
+
+/// `before` is `.Unavailable` after a failure that the user has already heard of.
+fn App.watch_exclusive(mut app: App, before: KeyState, now: u64) needs { Services, std.sys.Stdio } {
+    if app.keys is .Ready {
+        app.rearm.ready_at = now
+        std.sys.Stdio.eprintln("vox: exclusive shortcut active with vox-keys watchdog")
+    }
+    if !(app.keys is .Denied | .Lost) { return }
+    if before is .Ready {
+        app.session.shortcut_lost(now)
+        if now >= app.rearm.ready_at + STEADY_MS { app.rearm.tries = 0 }
+    }
+    if app.keys is .Lost && app.rearm.tries < REARMS {
+        app.rearm.at = .Some(now + (REARM_MS << app.rearm.tries))
+        app.rearm.tries += 1
+        return
+    }
+    if before is .Unavailable { return }
+    say("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
 }
 
 fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: u64) needs { Machine, Services } {
@@ -258,7 +288,12 @@ fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: 
 /// Exclusive access is granted only after the helper has armed every selected keyboard.
 fn App.permissions(app: App) -> Vec<vox.contracts.PermissionRow> {
     let keys: vox.contracts.PermissionState = if app.listener is .Some(.Portal) | .Some(.Evdev) {
-        match app.keys { .Waiting => .Unknown, .Ready => .Granted, .Denied => .Denied, .Unavailable => .Unknown }
+        match app.keys {
+            .Ready => .Granted
+            .Waiting | .Unavailable => .Unknown
+            .Lost => if app.rearm.at is .Some(_) { .Unknown } else { .Denied }
+            .Denied => .Denied
+        }
     } else { .NotNeeded }
     [vox.contracts.PermissionRow { kind: .Microphone, state: .NotNeeded }
         vox.contracts.PermissionRow { kind: .InputMonitoring, state: keys }
@@ -275,11 +310,12 @@ fn fds(doors: Doors) -> Vec<i32> needs { Machine, Services } {
 }
 
 /// `.None` sleeps until a descriptor fires.
-fn App.timeout(app: App, clients: bool, session: Option<u64>, now: u64) -> Option<u64> {
+fn App.timeout(app: App, clients: bool, session: Option<u64>, now: u64) -> Option<u64> needs { Gpu } {
     let ms = session ?? std.u64.MAX
-    if app.ui.alive() || app.work is .Some(_) || app.copying is .Some(_) || clients {
+    if app.ui.alive() || app.work is .Some(_) || Gpu.busy() || app.copying is .Some(_) || clients {
         ms = std.num.min(ms, BUSY_MS)
     }
+    if app.rearm.at is .Some(at) { ms = std.num.min(ms, std.u64.saturating_sub(at, now)) }
     if app.leave_at is .Some(at) { ms = std.num.min(ms, std.u64.saturating_sub(at, now)) }
     if ms == std.u64.MAX { .None } else { .Some(std.u64.saturating_mul(ms, 1_000_000)) }
 }

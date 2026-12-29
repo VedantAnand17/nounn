@@ -1,0 +1,40 @@
+/// Starting the microphone and forwarding what it hears.
+namespace vox.session
+
+/// A microphone that opened but has delivered nothing by then never will.
+const ARMING_MS: u64 = 5_000
+
+/// An unplugged choice falls back to the default microphone. The setting stays, for when it returns.
+fn Session.start_mic(mut s: Session) needs { Effects } fails { vox.contracts.HostError } {
+    try { vox.contracts.Mic.start(s.settings.device_id)? } catch {
+        vox.contracts.HostError.DeviceLost => {
+            if s.settings.device_id == "" { fail vox.contracts.HostError.DeviceLost }
+            vox.contracts.Mic.start("")?
+            if !s.mic_told { alert("The chosen microphone is not connected. Vox is using the default one.") }
+            s.mic_told = true
+            return
+        }
+        _ => ?
+    }
+    s.mic_told = false
+}
+
+fn Session.arming_end(s: Session) -> u64 { s.started + ARMING_MS }
+
+fn Session.listen(mut s: Session, now: u64) needs { Effects } {
+    if !(s.phase() is .Arming | .Recording) { return }
+    let session_id = s.id()
+    if s.capture.read(session_id) is .Some(stage) {
+        s.dispatch(.Failed { session_id, stage }, now)
+    } else if s.capture.heard() {
+        s.dispatch(.MicReady { session_id }, now)
+    } else if now >= s.arming_end() {
+        s.dispatch(.Failed { session_id, stage: .Mic }, now)
+    }
+}
+
+/// `StopMic` discards what the microphone still holds, so read the last words first.
+fn Session.release(mut s: Session, now: u64) needs { Effects } {
+    s.listen(now)
+    s.dispatch(.KeyUp, now)
+}

@@ -295,10 +295,12 @@ int32_t vx_evdev_test_remove(uint64_t rig, uint32_t device, bool hangup, bool no
     return !node || unlink(path) == 0 ? OK : E_ARG;
 }
 
-bool vx_evdev_test_ready(int32_t fd) {
+bool vx_evdev_test_wait(int32_t fd, int32_t ms) {
     struct pollfd p = {.fd = fd, .events = POLLIN};
-    return poll(&p, 1, 0) == 1;
+    return poll(&p, 1, ms) == 1;
 }
+
+bool vx_evdev_test_ready(int32_t fd) { return vx_evdev_test_wait(fd, 0); }
 
 int64_t vx_evdev_test_fixture(const uint8_t *name, size_t n, uint8_t *out, size_t cap) {
     char path[128];
@@ -310,12 +312,26 @@ int64_t vx_evdev_test_fixture(const uint8_t *name, size_t n, uint8_t *out, size_
     return (int64_t)got;
 }
 
+/* A shell script in place of vox-keys. It has the socket on its standard input. */
+int32_t vx_evdev_test_helper(uint64_t rig, const uint8_t *script, size_t n) {
+    const Rig *r = (const Rig *)(uintptr_t)rig;
+    char path[48];
+    snprintf(path, sizeof path, "%s/helper", r->dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
+    bool ok = fd >= 0 && write(fd, script, n) == (ssize_t)n;
+    if (fd >= 0) close(fd);
+    return ok ? OK : E_ARG;
+}
+
 void vx_evdev_test_close(uint64_t rig) {
     Rig *r = (Rig *)(uintptr_t)rig;
     if (!r) return;
     for (uint32_t i = 0; i < sizeof r->pipes / sizeof *r->pipes; i++) {
         (void)vx_evdev_test_remove(rig, i, true, true);
     }
+    char path[48];
+    snprintf(path, sizeof path, "%s/helper", r->dir);
+    unlink(path);
     rmdir(r->dir);
     free(r);
 }

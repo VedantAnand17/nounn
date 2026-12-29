@@ -45,7 +45,7 @@ pub fn first_snapshot() -> vox.contracts.Snapshot {
     vox.contracts.Snapshot {
         revision: 1
         settings: vox.contracts.Settings {
-            chord: "Right Ctrl", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV
+            chord: "Alt_R", mode: .Hold, device_id: "", unload_ms: .Some(60_000), polish: false, paste: .CtrlV
             active_model: .Some(PARAKEET)
         }
         devices: []

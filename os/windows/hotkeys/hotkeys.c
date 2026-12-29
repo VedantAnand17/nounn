@@ -1,92 +1,77 @@
 #include "hotkeys.h"
 #include <stdlib.h>
 
+_Static_assert(VX_VK_PAUSE == VK_PAUSE && VX_VK_INSERT == VK_INSERT, "virtual key mismatch");
+_Static_assert(VX_VK_LWIN == VK_LWIN && VX_VK_RWIN == VK_RWIN, "virtual key mismatch");
+_Static_assert(VX_VK_F1 == VK_F1 && VX_VK_F24 == VK_F24, "virtual key mismatch");
+_Static_assert(VX_VK_LSHIFT == VK_LSHIFT && VX_VK_LCONTROL == VK_LCONTROL &&
+                   VX_VK_RMENU == VK_RMENU,
+               "virtual key mismatch");
+
 struct VxHook {
-    VxEdges edges;
+    VxState state;
     HANDLE thread, ready, wake;
     DWORD tid;
     HHOOK hook;
-    UINT vk;
-    HKL us;
-    bool held, owned, announced, refused;
+    HWINEVENTHOOK desktop;
 };
+/* Both callbacks run on the hook thread and take no context pointer. */
 static _Thread_local VxHook *current;
 
-/* A Ctrl prefix can already be in the foreground window by the time Right Alt
- * arrives. Only admit a foreground layout verified as the stock US layout. */
-static bool permitted(VxHook *h) {
-    if (h->vk != VK_RMENU) return true;
-    HWND focus = GetForegroundWindow();
-    DWORD tid = focus ? GetWindowThreadProcessId(focus, NULL) : 0;
-    return tid && h->us && GetKeyboardLayout(tid) == h->us;
-}
-
-static bool transition(VxHook *h, bool down, bool allowed) {
-    if (!allowed && !h->refused) {
-        h->refused = true;
-        h->announced = false;
-        vx_cancel(&h->edges);
-        SetEvent(h->wake);
-    }
-    if (down == h->held) return h->owned;
-    h->held = down;
-    if (down) {
-        h->owned = !h->refused;
-        if (h->owned) {
-            h->announced = vx_push(&h->edges, VX_DOWN);
-            SetEvent(h->wake);
-        }
-        return h->owned;
-    }
-    bool consume = h->owned;
-    if (h->announced) {
-        vx_push(&h->edges, VX_UP);
-        SetEvent(h->wake);
-    }
-    h->owned = h->announced = false;
-    return consume;
-}
-
 static LRESULT CALLBACK keyboard(int code, WPARAM msg, LPARAM data) {
-    if (code != HC_ACTION ||
-        (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN && msg != WM_KEYUP && msg != WM_SYSKEYUP))
-        return CallNextHookEx(NULL, code, msg, data);
+    if (code != HC_ACTION) return CallNextHookEx(NULL, code, msg, data);
     const KBDLLHOOKSTRUCT *e = (const KBDLLHOOKSTRUCT *)data;
-    VxHook *h = current;
-    if (!(e->flags & LLKHF_INJECTED) && e->vkCode == h->vk &&
-        (h->vk != VK_RMENU || (e->flags & LLKHF_EXTENDED)) &&
-        transition(h, !(e->flags & LLKHF_UP), permitted(h)))
-        return 1;
-    return CallNextHookEx(NULL, code, msg, data);
+    VxKey key = {.vk = e->vkCode,
+                 .scan = e->scanCode,
+                 .time = e->time,
+                 .extra = e->dwExtraInfo,
+                 .up = (e->flags & LLKHF_UP) != 0,
+                 .extended = (e->flags & LLKHF_EXTENDED) != 0};
+    int result = vx_state_key(&current->state, &key);
+    if (result & VX_WAKE) SetEvent(current->wake);
+    return result & VX_CONSUME ? 1 : CallNextHookEx(NULL, code, msg, data);
+}
+
+static void CALLBACK desktop_switch(HWINEVENTHOOK hook, DWORD event, HWND window, LONG object,
+                                    LONG child, DWORD thread, DWORD time) {
+    (void)hook, (void)event, (void)window, (void)object, (void)child, (void)thread;
+    if (vx_state_desktop_switch(&current->state, time) & VX_WAKE) SetEvent(current->wake);
 }
 
 static DWORD WINAPI hook_thread(void *context) {
     VxHook *h = current = context;
     MSG msg;
     PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE);
-    WCHAR name[KL_NAMELENGTH];
-    if (GetKeyboardLayoutNameW(name) && !lstrcmpW(name, L"00000409")) h->us = GetKeyboardLayout(0);
-    if (permitted(h)) {
-        h->held = (GetAsyncKeyState(h->vk) & 0x8000) != 0;
+    /* A press that began before the hook stays with its application. */
+    h->state.held = (GetAsyncKeyState((int)h->state.vk) & 0x8000) != 0;
+    /* Without the desktop event a lock or UAC prompt could leave the key held,
+     * so both hooks are required. */
+    h->desktop = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, NULL,
+                                 desktop_switch, 0, 0, WINEVENT_OUTOFCONTEXT);
+    if (h->desktop)
         h->hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard, GetModuleHandleW(NULL), 0);
-    }
+    bool installed = h->hook != NULL;
     SetEvent(h->ready);
-    if (!h->hook) return 1;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    if (installed) {
+        while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        UnhookWindowsHookEx(h->hook);
+        vx_cancel(&h->state.edges);
+        SetEvent(h->wake);
     }
-    UnhookWindowsHookEx(h->hook);
-    vx_cancel(&h->edges);
-    SetEvent(h->wake);
+    if (h->desktop) UnhookWinEvent(h->desktop);
     return 0;
 }
 
-VxHook *vx_hook_open(UINT vk) {
-    if (vk != VK_RMENU && vk != VK_F8) return NULL;
+VxHook *vx_hook_open(UINT vk, bool take_altgr) {
     VxHook *h = calloc(1, sizeof *h);
     if (!h) return NULL;
-    h->vk = vk;
+    if (!vx_state_init(&h->state, vk, take_altgr)) {
+        free(h);
+        return NULL;
+    }
     h->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     h->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (h->ready && h->wake) h->thread = CreateThread(NULL, 0, hook_thread, h, 0, &h->tid);
@@ -99,7 +84,10 @@ HANDLE vx_hook_wake(VxHook *h) {
     return h->wake;
 }
 int vx_hook_next(VxHook *h) {
-    return vx_pop(&h->edges);
+    return vx_pop(&h->state.edges);
+}
+bool vx_hook_last_was_altgr(VxHook *h) {
+    return vx_state_was_altgr(&h->state);
 }
 
 void vx_hook_close(VxHook *h) {

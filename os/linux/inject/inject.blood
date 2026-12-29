@@ -1,11 +1,14 @@
 /// Wayland text delivery through installed helpers.
-/// wlroots types with `wtype`. Everywhere else, and when typing is refused, the text goes on the
-/// clipboard and `ydotool` presses the paste keys. If that fails, the text stays on the clipboard.
+/// `wtype` types it if the compositor lets it, which only trying can tell. Otherwise the text goes on
+/// the clipboard and `ydotool` presses the paste keys. If that fails, the text stays on the clipboard.
 namespace vox.linux.inject
 
 const HELPER_NS: u64 = 2_000_000_000
 /// `wtype` waits for the compositor after every key.
 const TYPING_NS_PER_BYTE: u64 = 20_000_000
+
+/// Reasons that `wtype` gives before its first key.
+const UNTYPED: [str; 3] = ["does not support the virtual keyboard", "Wayland connection failed", "No seat found"]
 
 /// `Failed` codes. History still has the text in both cases.
 pub const E_BUSY: i32 = -5
@@ -14,8 +17,6 @@ pub const E_CLIPBOARD: i32 = -20
 /// Read once by each `start`.
 @derive(Eq, Show)
 pub struct Options {
-    /// From `is_wlroots`. Allows direct typing and clipboard restore.
-    pub wlroots: bool = false
     pub paste: vox.contracts.PasteChord = .CtrlV
     /// App ID of the focused window, if the desktop tells. Turns Ctrl+V into Ctrl+Shift+V in terminals.
     pub focused: Option<str> = .None
@@ -27,16 +28,6 @@ pub struct Options {
 /// Settings that the frozen `Injector` contract has no room for.
 pub service InjectorOptions {
     fn configure(move options: Options)
-}
-
-/// True if `XDG_CURRENT_DESKTOP` names a compositor with virtual-keyboard and data-control.
-pub fn is_wlroots(current_desktop: str) -> bool {
-    for name in current_desktop.split(":") {
-        for known in ["hyprland", "sway", "wlroots"] {
-            if std.text.eq_fold(name, known) { return true }
-        }
-    }
-    false
 }
 
 pub fn is_terminal(app_id: str) -> bool {
@@ -68,6 +59,13 @@ fn keys(chord: vox.contracts.PasteChord) -> Vec<str> {
 /// `Offers` and `Saving` read the old clipboard. `Claiming` proves that ours is in place.
 @derive(Copy)
 enum Step { Queued, Typing, Offers, Saving, Claiming, Copying, Primary, Pasting, Settling, Restoring }
+
+/// What this session knows about `wtype`. The first text is the probe: if it fails, whatever the
+/// reason, `wtype` is not tried again. Once it has worked, a single failure is an accident.
+/// `Refused` also stands for a compositor such as GNOME's, where nobody may read the old clipboard
+/// in the background. A `Missing` program says nothing about that.
+@derive(Copy)
+enum Typing { Untried, Works, Missing, Refused }
 
 /// `Again` when the next step can start at once.
 @derive(Copy)
@@ -156,25 +154,32 @@ fn Operation.finish(mut op: Operation, delivery: vox.contracts.Delivery) -> Prog
     .Done { delivery: if op.cancelled { .None } else { .Some(delivery) } }
 }
 
-fn Operation.advance(mut op: Operation) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
+fn Operation.advance(mut op: Operation, mut typing: Typing) -> Progress needs { Process, std.sys.Clock } fails { vox.contracts.HostError } {
     match op.step {
         .Queued => {
-            if !op.options.wlroots { return op.copy_plain()? }
+            if typing is .Missing { return op.save_first()? }
+            if typing is .Refused { return op.copy_plain()? }
             let typed = Helper { program: "wtype", args: ["-"], input: op.text.clone(), capture: .Errors }
-            if !op.try_run(.Typing, move typed) { return op.save_first()? }
+            if !op.try_run(.Typing, move typed) {
+                if typing is .Untried { typing = .Missing }
+                return op.save_first()?
+            }
             op.dispatched = true
             op.deadline += op.text.len() * TYPING_NS_PER_BYTE
             .Again
         }
         .Typing => {
             let .Ended { end } = op.job_state() else { return .Wait }
-            if end.ok { return op.finish(.Typed) }
-            // `wtype` says this before its first key. After any other failure, part of the text may
-            // be in the app, so pasting would repeat it.
+            if end.ok {
+                typing = .Works
+                return op.finish(.Typed)
+            }
+            if typing is .Untried { typing = .Refused }
+            // After any other failure, part of the text may be in the app, so pasting would repeat it.
             let errors = end.output ?? ""
-            if errors.contains("does not support the virtual keyboard") || errors.contains("Wayland connection failed") {
+            if UNTYPED.any({ said => errors.contains(said) }) {
+                typing = .Refused
                 op.dispatched = false
-                return op.save_first()?
             }
             op.copy_plain()?
         }
@@ -267,7 +272,7 @@ fn Operation.restore(mut op: Operation) -> Progress needs { Process, std.sys.Clo
     if op.try_run(.Restoring, copy(op.saved, .None)) { .Again } else { op.finish(.Pasted) }
 }
 
-struct State { options: Options = Options {}, op: Option<Operation> = .None }
+struct State { options: Options = Options {}, typing: Typing = .Untried, op: Option<Operation> = .None }
 
 /// Call `configure` before the first `start` and after every settings or focus change.
 pub layer DesktopInjector: vox.contracts.Injector, InjectorOptions needs { Process, std.sys.Clock } {
@@ -289,7 +294,7 @@ pub layer DesktopInjector: vox.contracts.Injector, InjectorOptions needs { Proce
         state.with { mut st =>
             let .Some(op) = st.op.take() else { return .None }
             while true {
-                let progress = try { op.advance()? } catch {
+                let progress = try { op.advance(mut st.typing)? } catch {
                     e => {
                         op.stop_job()
                         if op.owner.take() is .Some(owner) { Process.kill(owner) }

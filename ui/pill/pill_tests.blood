@@ -131,3 +131,13 @@ test "the cancel button and Escape send Cancel, except after an error" {
     press(mut s, mut l, .Key { key: .Escape })
     assert l.sent.len() == 2
 }
+
+test "the timer holds ten minutes between the pen and the cancel button" {
+    let s = stage()
+    show(mut s, at(.Listening))
+    let (.Some(pen), .Some(timer), .Some(cancel)) = (part(s, "pen"), part(s, "timer"), part(s, "cancel")) else { assert false; return }
+    assert timer.w >= 34.0 && pen.x + pen.w <= timer.x && timer.x + timer.w <= cancel.x && pen.x >= 8.0 && cancel.x + cancel.w <= W - 8.0
+    // Both have faded in fully once the key is as wide as it gets.
+    let p = heard(0.5, 1_500)
+    assert inside(p, timer.x + timer.w - W / 2.0) == 1.0 && inside(p, cancel.x + cancel.w - W / 2.0) == 1.0
+}

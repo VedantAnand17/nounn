@@ -135,34 +135,52 @@ test "bytes that are not a frame end the stream" {
     assert try { s.receive([1, 0, 0, 0, 99, 0])?; false } catch { std.Malformed { .. } => true }
 }
 
+/// Pipes that can be polled, which need no thread.
+fn polled() -> Pipes needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = Pipes { poller: std.sys.Poll.open()?, reader: .None, writer: .None }
+    assert watch(mut p.poller, STDIN, .Readable) && watch(mut p.poller, STDOUT, .Writable)
+    p
+}
+
+/// What poll says once, on the next look.
+fn ready(mut p: Pipes, end: u64, flag: std.sys.Ready) fails { std.sys.IoError } {
+    std.sys.test_poll_ready(mut p.poller, end.to_i32(), std.sys.ReadySet.of(flag))?
+}
+
 test "end of input stops the pump at once" {
     provide { std.sys.Poll.Test, std.sys.Stdio.Capture } {
-        let p = Pipes.open()?
-        p.always = [true, true]
+        let p = polled()?
+        defer Pipes.stop(move p)
         let s = Shell.new()
+        ready(mut p, STDIN, .Readable)?
         assert p.pump(mut s) == .Some(PipeEnd.Eof)
     }
 }
 
 test "the pump decodes input, answers on stdout and stops on garbage" {
     provide { std.sys.Poll.Test, std.sys.Stdio.Capture } {
-        let p = Pipes.open()?
+        let p = polled()?
+        defer Pipes.stop(move p)
         let s = Shell.new()
         assert p.pump(mut s) is .None
         let out = std.bytes.Bytes.new()
         vox.contracts.put_ui_message(mut out, pill(2, .Listening, 0.5))?
         std.sys.Stdio.Capture.feed(out.view_of())
-        p.always = [true, false]
-        assert p.pump(mut s) == .Some(PipeEnd.Eof)
+        assert p.pump(mut s) is .None && s.session == 0
+        ready(mut p, STDIN, .Readable)?
+        assert p.pump(mut s) is .None
         assert s.session == 2 && s.pill.face is .Listening
+        ready(mut p, STDIN, .Readable)?
+        assert p.pump(mut s) == .Some(PipeEnd.Eof)
         s.cancel()
-        p.always = [false, true]
+        assert p.pump(mut s) is .None && std.sys.Stdio.Capture.stdout_bytes().is_empty()
+        ready(mut p, STDOUT, .Writable)?
         assert p.pump(mut s) is .None
         let buf = std.sys.Stdio.Capture.stdout_bytes()
         let .Some(f) = vox.contracts.take_frame(mut buf)? else { assert false; return }
         assert vox.contracts.read_ui_request(f)? == .Cancel { session_id: 2 }
         std.sys.Stdio.Capture.feed([1, 0, 0, 0, 99, 0])
-        p.always = [true, false]
+        ready(mut p, STDIN, .Readable)?
         assert p.pump(mut s) == .Some(PipeEnd.Garbage)
     }
 }
@@ -172,6 +190,9 @@ test "the scripted session draws a full pill" {
     assert s.pill.levels[0] == 1.0 / 12.0 && s.pill.levels[1] == 8.0 / 12.0
     let .Some(line) = describe_pill(s) else { assert false; return }
     assert line == "pill 220x40 pen 118x32"
+    // One second of levels has moved the clock and left ink behind the pen.
+    assert s.pill.motion.now == vox.ui.pill.BARS * LEVEL_MS && s.pill.motion.ink.len() > 0
+    assert s.pill.motion.width == vox.ui.pill.W && s.pill.motion.energy > 0.5
     assert describe_pill(Shell.new()) is .None
 }
 
@@ -203,4 +224,56 @@ test "Done needs a new history row, so silence and Cancel leave quietly" {
     assert ending([8, 7])? == .Some(vox.ui.pill.End.Done)
     assert ending([7])? == .Some(vox.ui.pill.End.Quiet)
     assert ending([])? == .Some(vox.ui.pill.End.Quiet)
+}
+
+test "a refused pill ends the process unless the window is open" {
+    let s = Shell.new()
+    assert !s.unseen(true)
+    feed(mut s, pill(1, .Listening, 0.5))?
+    assert s.unseen(true) && !s.unseen(false)
+    feed(mut s, .OpenMain(vox.contracts.OpenMain { tab: .History }))?
+    assert !s.unseen(true)
+    s.main_open = false
+    assert s.unseen(true)
+}
+
+test "fonts ship beside the program on every system" {
+    let win = font_dirs(.Windows, .None, "C:\\Apps\\Vox\\vox-ui.exe")
+    assert win[0] == "C:\\Apps\\Vox\\fonts"
+    let mac = font_dirs(.Posix, .None, "/Applications/Vox.app/Contents/MacOS/vox-ui")
+    assert mac[1] == "/Applications/Vox.app/Contents/Resources/fonts"
+    let linux = font_dirs(.Posix, .Some("/data"), "/tmp/.mount_vox/usr/bin/vox-ui")
+    assert linux[0] == "/data/fonts" && linux[3] == "/tmp/.mount_vox/usr/share/vox/fonts"
+    assert font_dirs(.Posix, .None, "") == ["/usr/local/share/vox/fonts", "/usr/share/vox/fonts", "./fonts", "ui/fonts"]
+}
+
+test "fonts come from the first folder that has all three" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("ui/app")?, "vox-ui")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let mine = "${tmp.path()}/fonts"
+            std.sys.Fs.make_dir_all(mine)?
+            std.sim.EnvCtrl.set("VOX_DATA_DIR", tmp.path())
+            for font in FONTS {
+                assert !has_fonts(mine) && font_dir() != .Some(mine.clone())
+                std.sys.write_text("$mine/${font.1}", "")?
+            }
+            assert font_dir() == .Some(mine.clone())
+            std.sim.EnvCtrl.set("VOX_DATA_DIR", "")
+            assert font_dir() != .Some(mine.clone())
+        }
+    }
+}
+
+layer Kolkata: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 19_800 }
+    fn sleep(d: std.time.Duration) {}
+}
+
+test "the window learns its time zone from the clock" {
+    provide { Kolkata } { assert utc_offset_min() == 330 }
+    provide { std.sys.Clock.Test } { assert utc_offset_min() == 0 }
 }

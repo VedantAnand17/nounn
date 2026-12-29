@@ -1,0 +1,397 @@
+/// Who has the GPU: a dictation, or the hidden decodes after an install. A script stands in for `vox-whisper`.
+namespace vox.app.linux
+
+/// Writes its process and its model, then works until somebody ends it.
+const BUSY_TOOL: str = "#!/bin/sh\necho \"$$$$ $$2\" >> \"$$0.log\"\nexec sleep 30\n"
+/// Writes its model and is done.
+const QUICK_TOOL: str = "#!/bin/sh\necho \"$$2\" >> \"$$0.log\"\n"
+
+fn log_of(tool: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$tool.log") ?? "" }
+
+/// The process of the newest warmup.
+fn newest(tool: str) -> str needs { std.sys.Fs } {
+    let lines = std.text.split(log_of(tool).trim(), "\n")
+    std.text.split(lines[lines.len() - 1], " ")[0].clone()
+}
+
+/// True until it is reaped as well.
+fn alive(pid: str) -> bool needs { std.sys.Fs } { pid != "" && (std.sys.Fs.exists("/proc/$pid") ?? true) }
+
+/// Turns the GPU until the log holds this many warmups and, if `through`, the last one has ended.
+fn warmed(tool: str, count: u64, through: bool, now: u64 = 0) needs { Gpu, std.sys.Fs, std.sys.Clock } {
+    for _ in 0..1_000 {
+        Gpu.turn(true, now)
+        let lines = log_of(tool).trim().clone()
+        if lines != "" && std.text.split(lines, "\n").len() == count && !(through && Gpu.busy()) { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    assert false
+}
+
+/// Below `SoleAsr`: notes whether a warmup is there at the very moment a worker would start to load.
+layer Witness(tool: str): vox.contracts.AsrLink needs { vox.contracts.AsrLink, std.sys.Fs } {
+    fn warm(session_id: u64, model: vox.contracts.ModelRef) fails { vox.contracts.HostError } {
+        let before = std.sys.Fs.read_text("$tool.seen") ?? ""
+        std.sys.write_text("$tool.seen", "$before${alive(newest(tool))}\n") ?? fail .DeviceLost
+        vox.contracts.AsrLink.warm(session_id, model)?
+    }
+    ..
+}
+
+/// Dictates one word, which leaves the worker loaded.
+fn App.dictate(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: u64)
+    needs { Machine, Services, vox.fakes.MicCtl, vox.fakes.AsrLinkCtl } {
+    app.session.control(.Start, now)
+    vox.fakes.MicCtl.push([0.5])
+    let _ = app.turn(mut doors, shelf, now + 10)
+    vox.fakes.AsrLinkCtl.reply(.Ready { session_id: app.session.id() })
+    let _ = app.turn(mut doors, shelf, now + 20)
+    app.session.control(.Stop, now + 500)
+    vox.fakes.AsrLinkCtl.reply(.Text { session_id: app.session.id(), text: "word" })
+    for i in 0..5 { let _ = app.turn(mut doors, shelf, now + 510 + i) }
+    assert app.session.phase() is .Idle
+}
+
+test "only the models of the GPU worker are warmed up" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let inventory = vox.models.inventory(std.sys.Fs.read_text("core/models/models.json")?
+            std.sys.Fs.read_text("core/models/archive-policy.json")?, true)?
+        let library = Library.open(move inventory, "/models", Records { path: "${tmp.path()}/vox.db" })?
+        let warmed: u64 = 0
+        for m in library.inventory.rows() {
+            let dir = library.on_gpu(m.id)
+            assert dir == (if m.backend is .Whisper { .Some("/models/${m.id}") } else { Option.None })
+            if dir is .Some(_) { warmed += 1 }
+        }
+        assert warmed > 0 && warmed < library.inventory.rows().len() && library.on_gpu("nothing") is .None
+    }
+}
+
+test "an installed model is warmed up once, unseen, and a failure changes nothing" {
+    for code in [0u8, 1] {
+        provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let tool = "${tmp.path()}/vox-whisper"
+            put_tool(tool, "#!/bin/sh\necho \"$$@\" >> \"$$0.log\"\nexit $code\n")?
+            let shelf = open_in(tmp.path())?
+            defer std.sync.Shared.release_mutex(move shelf)
+            let doors = doors_in(tmp.path())?
+            defer Doors.close(move doors)
+            provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(tool), SoleAsr, Mirror } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                app.bind(shelf)
+                assert ask(mut app, shelf, .Download { id: TINY }) == ok()
+                app.settle(mut doors, shelf)
+                warmed(tool, 1, true, 2_000)
+                // Choosing the model again is no install.
+                assert ask(mut app, shelf, .Activate { id: TINY }) == ok()
+                for now in 4_000..4_010 { let _ = app.turn(mut doors, shelf, now) }
+                assert log_of(tool) == "--warmup ${tmp.path()}/models/$TINY\n"
+                assert app.timeout(false, .None, 0) is .None
+                let shot = vox.session.Store.snapshot()?
+                assert shot.models[0].state is .Installed && shot.settings.active_model == .Some(TINY)
+                assert shot.history.is_empty() && vox.fakes.InjectorCtl.sent().is_empty()
+                assert !vox.fakes.AsrLinkCtl.calls().contains("warm") && said() == ["Ready. Use F8 to dictate."]
+            }
+        }
+    }
+}
+
+test "the warmup is gone before a dictation loads its model" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, BUSY_TOOL)?
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(tool), Witness(tool), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.bind(shelf)
+            // The socket and the shortcut take different ways to the same worker.
+            for from_key in [false, true] {
+                let at: u64 = if from_key { 10_000 } else { 0 }
+                Gpu.installed("x", "/models/x")
+                warmed(tool, if from_key { 2 } else { 1 }, false, at)
+                let pid = newest(tool)
+                assert alive(pid) && app.timeout(false, .None, 0) == .Some(BUSY_MS * 1_000_000)
+                if from_key {
+                    vox.fakes.HotkeysCtl.push(.Down)
+                    let _ = app.turn(mut doors, shelf, at + 10)
+                } else {
+                    let start = send("${tmp.path()}/vox.sock", "start\n")?
+                    let _ = app.turn(mut doors, shelf, at + 10)
+                    assert heard(move start)? == "ok\n"
+                }
+                assert app.session.phase() is .Arming && !alive(pid) && !Gpu.busy()
+                app.session.control(.Cancel, at + 20)
+                // It had its try.
+                for now in at + 30..at + 35 { let _ = app.turn(mut doors, shelf, now) }
+                assert app.session.phase() is .Idle && !Gpu.busy()
+            }
+            assert std.sys.Fs.read_text("$tool.seen")? == "false\nfalse\n"
+        }
+    }
+}
+
+/// A driver that keeps a killed process.
+layer StuckGpu: Gpu {
+    fn installed(_id: str, _dir: str) {}
+    fn removed(_id: str) -> bool { false }
+    fn take() -> bool { false }
+    fn give() {}
+    fn turn(_idle: bool, _now: u64) {}
+    fn busy() -> bool { true }
+}
+
+test "a warmup that cannot be ended stops the dictation and the deletion, not the app" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes, vox.asr_client.BackgroundReaper, StuckGpu } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        put_model("${tmp.path()}/models")?
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            assert ask(mut app, shelf, .DeleteModel { id: TINY }) == no(.Busy) && app.work is .None
+            assert std.sys.Fs.exists("${tmp.path()}/models/$TINY/one.bin")?
+            assert ask(mut app, shelf, .Activate { id: TINY }) == ok()
+            app.session.control(.Start, 0)
+            assert app.session.phase() is .Idle && !vox.fakes.AsrLinkCtl.calls().contains("warm")
+        }
+    }
+}
+
+test "a loaded worker keeps the GPU after its dictation, until it unloads or its model is dropped" {
+    for unload_ms in [Option.Some(UNLOAD_MS), .None] {
+        provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let tool = "${tmp.path()}/vox-whisper"
+            put_tool(tool, QUICK_TOOL)?
+            let shelf = stocked(tmp.path())?
+            defer std.sync.Shared.release_mutex(move shelf)
+            let doors = doors_in(tmp.path())?
+            defer Doors.close(move doors)
+            provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(tool), SoleAsr } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                let next = shelf.with_mutex { mut l => l.settings.clone() }
+                next.unload_ms = unload_ms
+                assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+                app.dictate(mut doors, shelf, 1_000)
+                Gpu.installed("x", "/models/x")
+                let last = if unload_ms is .Some(ms) { ms } else { 100 * UNLOAD_MS }
+                for now in [2_000u64, 30_000, last] {
+                    let session = app.turn(mut doors, shelf, now)
+                    // The loop sleeps until the unload instead of asking for it.
+                    assert !Gpu.busy() && app.timeout(false, session, now) != .Some(BUSY_MS * 1_000_000)
+                }
+                assert log_of(tool) == "" && !vox.fakes.AsrLinkCtl.calls().contains("kill")
+                if unload_ms is .None {
+                    next.active_model = .None
+                    assert ask(mut app, shelf, .SetSettings { settings: next.clone() }, last) == ok()
+                }
+                let _ = app.turn(mut doors, shelf, last + 2_000)
+                assert vox.fakes.AsrLinkCtl.calls().contains("kill") && Gpu.busy()
+                warmed(tool, 1, true, last + 2_000)
+                assert log_of(tool) == "/models/x\n"
+            }
+        }
+    }
+}
+
+test "an unloaded worker has left before the warmup starts" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, "#!/bin/sh\n[ -d /proc/$$2 ] && echo overlap >> \"$$0.log\" || echo alone >> \"$$0.log\"\n")?
+        provide { SharedGpu(tool) } {
+            assert Gpu.take()
+            // It ignores the closed pipe, so the reaper waits a second for it.
+            let cmd = std.sys.command("sleep")
+            cmd.args = ["30"]
+            let worker = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+            let pid = "${worker.pid()}"
+            Gpu.installed("x", pid)
+            assert !Gpu.busy()
+            vox.asr_client.Reaper.retire(move worker, true)
+            assert Gpu.busy()
+            Gpu.give()
+            Gpu.turn(true, 0)
+            assert alive(pid) && Gpu.busy()
+            warmed(tool, 1, true)
+            assert log_of(tool) == "alone\n" && !alive(pid)
+        }
+    }
+}
+
+test "models that arrive while the GPU is taken wait in line, each once" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, QUICK_TOOL)?
+        provide { SharedGpu(tool) } {
+            assert Gpu.take()
+            for id in ["a", "b", "a", "c", "b"] { Gpu.installed(id, "/models/$id") }
+            Gpu.turn(true, 0)
+            Gpu.give()
+            Gpu.turn(false, 0)
+            assert log_of(tool) == ""
+            Gpu.removed("nothing")
+            warmed(tool, 3, true)
+            assert log_of(tool) == "/models/a\n/models/b\n/models/c\n"
+        }
+    }
+}
+
+test "a deleted model leaves the line, and ends the warmup that reads it" {
+    for running in [false, true] {
+        provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let tool = "${tmp.path()}/vox-whisper"
+            put_tool(tool, BUSY_TOOL)?
+            let shelf = open_in(tmp.path())?
+            defer std.sync.Shared.release_mutex(move shelf)
+            let doors = doors_in(tmp.path())?
+            defer Doors.close(move doors)
+            provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(tool), SoleAsr, Mirror } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                if !running { assert Gpu.take() }
+                assert ask(mut app, shelf, .Download { id: TINY }) == ok()
+                app.settle(mut doors, shelf)
+                if running { warmed(tool, 1, false) }
+                // A refusal leaves the warmup alone.
+                assert ask(mut app, shelf, .DeleteModel { id: TINY }) == no(.Denied)
+                let pid = if running { newest(tool) } else { "" }
+                assert alive(pid) == running
+                let next = shelf.with_mutex { mut l => l.settings.clone() }
+                next.active_model = .None
+                assert ask(mut app, shelf, .SetSettings { settings: next }) == ok()
+                assert ask(mut app, shelf, .DeleteModel { id: TINY }) is .None
+                assert !alive(pid)
+                Gpu.give()
+                app.settle(mut doors, shelf)
+                assert app.heard() == ok() && !std.sys.Fs.exists("${tmp.path()}/models/$TINY")?
+                for now in 3_000..3_010 { let _ = app.turn(mut doors, shelf, now) }
+                assert !Gpu.busy() && (log_of(tool) == "") == !running
+            }
+        }
+    }
+}
+
+test "another model's deletion leaves the warmup alone" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, BUSY_TOOL)?
+        provide { SharedGpu(tool) } {
+            Gpu.installed("a", "/models/a")
+            warmed(tool, 1, false)
+            assert Gpu.removed("b") && alive(newest(tool)) && Gpu.busy()
+        }
+    }
+}
+
+test "a warmup that hangs is gone before the next one starts" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, "#!/bin/sh\n[ -s \"$$0.pid\" ] && [ -d \"/proc/$$(cat \"$$0.pid\")\" ] && echo overlap >> \"$$0.log\"\necho $$$$ > \"$$0.pid\"\necho \"$$2\" >> \"$$0.log\"\nexec sleep 30\n")?
+        provide { SharedGpu(tool) } {
+            for id in ["a", "b"] { Gpu.installed(id, id) }
+            warmed(tool, 1, false)
+            Gpu.turn(true, WARMUP_MS - 1)
+            assert alive(std.sys.Fs.read_text("$tool.pid")?.trim()) && log_of(tool) == "a\n"
+            warmed(tool, 2, false, WARMUP_MS)
+            assert log_of(tool) == "a\nb\n"
+        }
+    }
+}
+
+/// Kills nobody.
+layer Harmless: std.sys.Process needs { std.sys.Process } {
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    ..
+}
+
+test "a process that outlives its kill stays on the books" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("sleep")
+        cmd.args = ["30"]
+        let gpu = open_gpu("")
+        defer close_gpu(move gpu)
+        gpu.with { mut w => w.keep(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?) }
+        provide { Harmless } { assert !gpu.with({ mut w => w.end(1_000_000) }) && gpu.with({ mut w => w.child is .Some(_) }) }
+        assert gpu.with({ mut w => w.end(KILL_NS) }) && gpu.with({ mut w => w.child is .None })
+    }
+}
+
+/// Every signal, and every look at a process, fails with this code.
+layer Refusing(code: i32): std.sys.Process needs { std.sys.Process } {
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code } }
+    ..
+}
+
+test "only a process that no longer exists makes room for a warmup" {
+    provide { std.sys.Host } {
+        for code in [std.os.EPERM, std.os.EINVAL, std.os.ESRCH] {
+            let gpu = open_gpu("true")
+            defer close_gpu(move gpu)
+            provide { Refusing(code) } {
+                gpu.with { mut w => w.leaving = [4_242]; w.queue = [Fresh { id: "a", dir: "a" }]; w.turn(true, 0) }
+            }
+            let kept: u64 = if code == std.os.ESRCH { 0 } else { 1 }
+            assert gpu.with({ mut w => w.leaving.len() }) == kept && gpu.with({ mut w => w.queue.len() }) == kept
+        }
+    }
+}
+
+test "a warmup whose wait fails stays on the books and keeps the GPU" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("sleep")
+        cmd.args = ["30"]
+        // Spent at once, so every wait for the running process fails with `TimedOut`.
+        cmd.timeout_ns = 1
+        let gpu = open_gpu("")
+        defer close_gpu(move gpu)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let pid = "${child.pid()}"
+        gpu.with { mut w => w.keep(move child); w.queue = [Fresh { id: "a", dir: "a" }] }
+        provide { Harmless } {
+            assert !gpu.with({ mut w => w.end(KILL_NS) }) && gpu.with({ mut w => w.child is .Some(_) }) && alive(pid)
+            // It hangs as well, and the next one still has to wait.
+            gpu.with { mut w => w.turn(true, WARMUP_MS) }
+            assert gpu.with({ mut w => w.child is .Some(_) && w.queue.len() == 1 }) && alive(pid)
+        }
+    }
+}
+
+test "no warmup outlives vox" {
+    provide { std.sys.Host, std.sys.Threads.Live, vox.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tool = "${tmp.path()}/vox-whisper"
+        put_tool(tool, BUSY_TOOL)?
+        provide { SharedGpu(tool) } {
+            Gpu.installed("a", "/models/a")
+            warmed(tool, 1, false)
+            assert alive(newest(tool))
+        }
+        assert !alive(newest(tool))
+    }
+}

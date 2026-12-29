@@ -6,8 +6,8 @@ struct Stage { w: ui.Scene<UiMsg>, sh: ui.Window, text: ui.OutlineText }
 struct Peer { s: UiState, sent: Vec<vox.contracts.CommandAction> = [] }
 
 /// `h` past the window's own height keeps a long page on screen, where controls answer.
-fn stage(scale: f32, h: f32 = H) -> Stage {
-    let w = ui.Scene.open<UiMsg>(512, W, h)
+fn stage(scale: f32, h: f32 = H, width: f32 = W) -> Stage {
+    let w = ui.Scene.open<UiMsg>(512, width, h)
     w.prefer(.Instant)
     Stage { w, sh: ui.Window.headless(.Dark), text: ui.OutlineText { advance: 7.0 * scale, line: 16.0 * scale, ascent: 12.0 * scale, cap: 9.0 * scale } }
 }

@@ -1,7 +1,7 @@
 Package {
     name: "vox.ui.app"
     entry: "vox.ui.app.main"
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     deps: [
         Dep { name: "vox.contracts" }
         Dep { name: "vox.ui.pill", allow_ffi: true }

@@ -220,6 +220,35 @@ test "load deadline terminates a stalled worker" {
     }
 }
 
+test "decode deadline grows with the audio and terminates a wedged worker" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peers()) } {
+        // One second gets the floor and twenty seconds get four times their length.
+        for (id, samples, limit) in [(1u64, 16_000u64, 45_000i64), (2, 320_000, 80_000)] {
+            vox.contracts.AsrLink.warm(id, model("decode"))?
+            let pcm: Vec<f32> = Vec.filled(samples, 0.5)
+            vox.contracts.AsrLink.feed(id, pcm)?
+            // A long recording before the release does not count.
+            provide { std.sys.Clock.Live } { assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: id } }
+            std.sys.Clock.Test.advance(std.time.millis(300_000))
+            assert vox.contracts.AsrLink.poll()? is .None
+            vox.contracts.AsrLink.finish(id)?
+            provide { std.sys.Clock.Live } { assert next_event()? is .Speech { active: true, .. } }
+            std.sys.Clock.Test.advance(std.time.millis(limit - 1))
+            assert vox.contracts.AsrLink.poll()? is .None
+            std.sys.Clock.Test.advance(std.time.millis(1))
+            assert vox.contracts.AsrLink.poll()? == .Some(.Failed { session_id: id, code: -7 })
+            assert vox.contracts.AsrLink.poll()? is .None
+        }
+        // The next session gets a worker that answers.
+        vox.contracts.AsrLink.warm(3, model("normal"))?
+        vox.contracts.AsrLink.finish(3)?
+        provide { std.sys.Clock.Live } {
+            assert next_event()? == vox.contracts.AsrEvent.Ready { session_id: 3 }
+            assert next_event()? == vox.contracts.AsrEvent.Text { session_id: 3, text: "1/" }
+        }
+    }
+}
+
 test "reuse until the sixty second idle deadline then start a clean worker" {
     provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peers()) } {
         for id in 1u64..=3 {

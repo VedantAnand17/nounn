@@ -41,7 +41,12 @@ test "polish needs a whole address, a model and a key, and stays on when only so
     let next = old.clone()
     for endpoint in ["http://host/v1", "host", "https://", "https://u@host/v1"] {
         next.polish_endpoint = endpoint.clone()
-        assert refuse_settings(next, old, [], true, true) is .Some(_)
+        let .Some(refused) = refuse_settings(next, old, [], true, true) else { assert false; return }
+        assert refused.message.contains("https://") && refused.message.contains("http://localhost")
+    }
+    for local in ["localhost", "127.0.0.1", "[::1]"] {
+        next.polish_endpoint = "http://$local:11434/v1/chat/completions"
+        assert refuse_settings(next, old, [], true, true) is .None
     }
     next.polish_endpoint = "https://host/v1/chat/completions"
     assert refuse_settings(next, old, [], false, true) is .None
@@ -54,13 +59,30 @@ test "polish needs a whole address, a model and a key, and stays on when only so
     assert refuse_settings(next, next, [], true, true) is .Some(_)
 }
 
+test "a model on this computer needs no key, and leaving it for a remote one does" {
+    let old = first_settings()
+    let next = old.clone()
+    next.polish = true
+    next.polish_model = "small"
+    for local in ["localhost", "127.0.0.1", "[::1]"] {
+        next.polish_endpoint = "http://$local:11434/v1/chat/completions"
+        assert refuse_settings(next, old, [], false, true) is .None
+    }
+    let remote = next.clone()
+    remote.polish_endpoint = "https://host/v1/chat/completions"
+    for before in [old, next] {
+        let .Some(refused) = refuse_settings(remote, before, [], false, true) else { assert false; return }
+        assert refused.message.contains("API key") && refuse_settings(remote, before, [], true, true) is .None
+    }
+}
+
 test "the polish key goes to the keyring, and the window only hears that there is one" {
     provide { std.sys.Host, std.sys.Threads.Live, vox.mic.VxMic, Fakes } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let shelf = stocked(tmp.path())?
         defer std.sync.Shared.release_mutex(move shelf)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.X11)?
             defer App.close(move app)
             let next = shelf.with_mutex { mut l => l.settings.clone() }
@@ -94,7 +116,7 @@ test "a changed dictionary reaches the snapshot and the hint for Whisper" {
         let shelf = stocked(tmp.path())?
         defer std.sync.Shared.release_mutex(move shelf)
         let hint = "${tmp.path()}/$PROMPT_FILE"
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.X11)?
             defer App.close(move app)
             let rule = vox.contracts.Rule { id: 0, from_text: "cube ctl", to_text: "kubectl", enabled: true }
@@ -119,7 +141,7 @@ test "a new shortcut is bound before it is saved, and a refused change leaves th
         defer std.r#test.TempDir.close_quiet(move tmp)
         let shelf = stocked(tmp.path())?
         defer std.sync.Shared.release_mutex(move shelf)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.X11)?
             defer App.close(move app)
             app.bind(shelf)
@@ -153,7 +175,7 @@ test "a chord for another Wayland backend asks for that backend instead of bindi
             next.chord = "Alt_R"
             l.save(next)?
         }
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             let app = new_app(.Wayland, "KDE")?
             defer App.close(move app)
             assert app.listener == .Some(.Evdev)
@@ -176,7 +198,7 @@ test "history is paged, deleted and copied" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let shelf = stocked(tmp.path())?
         defer std.sync.Shared.release_mutex(move shelf)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
             for text in ["one", "two", "three"] { vox.session.Store.record(text, "$text!", MODEL, 7)? }
             let app = new_app(.X11)?
             defer App.close(move app)
@@ -219,7 +241,7 @@ test "the first model to arrive is put to use, and only an unused one can be del
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
         defer Doors.close(move doors)
-        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, Mirror } {
+        provide { AppStore(shelf), vox.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr, Mirror } {
             let app = new_app(.X11)?
             defer App.close(move app)
             app.bind(shelf)
