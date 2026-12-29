@@ -176,6 +176,31 @@ test "the scripted session draws a full pill" {
 }
 
 test "the pill sits bottom center whichever way the screen counts" {
-    assert bottom_center([0.0, 30.0, 1_920.0, 1_050.0], true) == (850.0, 992.0)
-    assert bottom_center([100.0, 70.0, 1_000.0, 800.0], false) == (490.0, 118.0)
+    let frame = ui.Rect.new(-1_920.0, 0.0, 1_920.0, 1_080.0)
+    assert bottom_center(frame, ui.Rect.new(-1_853.0, 30.0, 1_853.0, 1_000.0), true) == (-1_070.0, 942.0)
+    assert bottom_center(ui.Rect.new(0.0, 0.0, 1_920.0, 1_080.0), ui.Rect.new(0.0, 30.0, 1_920.0, 1_050.0), true) == (850.0, 992.0)
+    assert bottom_center(ui.Rect.new(100.0, 0.0, 1_000.0, 870.0), ui.Rect.new(100.0, 70.0, 1_000.0, 800.0), false) == (490.0, 118.0)
+}
+
+fn with_rows(revision: u64, ids: [i64]) -> vox.contracts.UiMessage {
+    let next = vox.ui.main.new_state().snapshot
+    next.revision = revision
+    for id in ids { next.history.push(vox.contracts.HistoryRow { id, at_ms: id, raw: "a", final: "a", app: "", model: "", ms: 1 }) }
+    .Snapshot(next)
+}
+
+fn ending(ids: [i64]) -> Option<vox.ui.pill.End> fails { std.Malformed } {
+    let s = Shell.new()
+    feed(mut s, with_rows(1, [7]))?
+    feed(mut s, pill(1, .Working, 0.0))?
+    vox.ui.pill.tick(mut s.pill, 1_000)
+    feed(mut s, with_rows(2, ids))?
+    feed(mut s, pill(1, .Hidden, 0.0))?
+    s.pill.motion.leaving
+}
+
+test "Done needs a new history row, so silence and Cancel leave quietly" {
+    assert ending([8, 7])? == .Some(vox.ui.pill.End.Done)
+    assert ending([7])? == .Some(vox.ui.pill.End.Quiet)
+    assert ending([])? == .Some(vox.ui.pill.End.Quiet)
 }

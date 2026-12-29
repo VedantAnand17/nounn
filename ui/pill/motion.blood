@@ -1,0 +1,136 @@
+/// What moves in the pill. `tick` takes the time, so every frame can be tested.
+namespace vox.ui.pill
+
+/// Half the waveform. The other half mirrors it.
+pub const RINGS: u64 = 12
+/// How long the farewell stays before `visible` turns false.
+pub const DONE_MS: u64 = 840
+pub const QUIET_MS: u64 = 180
+const FADE_MS: u64 = 220
+const STEP_MS: u64 = 4
+
+/// How a session leaves the screen. `Done` needs proof that text was saved.
+@derive(Copy, Eq, Show) pub enum End { Done, Quiet }
+
+pub struct Motion {
+    /// 0 until the first `tick`: the pill then draws its resting shape.
+    pub now: u64 = 0
+    /// When the session appeared, and when the current face did.
+    pub shown_at: u64 = 0
+    pub face_at: u64 = 0
+    face: Face = .Hidden
+    pub leaving: Option<End> = .None
+    pub width: f32 = 0.0
+    speed: f32 = 0.0
+    /// Center first.
+    pub wave: Vec<f32> = []
+    pub energy: f32 = 0.0
+}
+
+/// Call right after `apply` hides a pill that was on screen.
+pub fn leave(mut p: Pill, end: End) {
+    if p.motion.now == 0 { return }
+    p.motion.leaving = .Some(end)
+    p.motion.face_at = p.motion.now
+}
+
+/// True while there is something to draw, the farewell included.
+pub fn visible(p: Pill) -> bool { !(p.face is .Hidden) || p.motion.leaving is .Some(_) }
+
+/// Moves everything to `now`. Late calls catch up without a jump.
+pub fn tick(mut p: Pill, now: u64) {
+    if !visible(p) || now < p.motion.now { return }
+    let first = p.motion.now == 0
+    let dt = if first { 0 } else { std.num.min(now.saturating_sub(p.motion.now), 100) }
+    p.motion.now = now
+    if first {
+        p.motion.shown_at = now
+        p.motion.wave = Vec.filled(RINGS, 0.0)
+        p.motion.width = shell_width(p)
+    }
+    if p.motion.leaving is .Some(end) {
+        let left = if end is .Done { DONE_MS } else { QUIET_MS }
+        if now - p.motion.face_at >= left {
+            p.motion = Motion {}
+            return
+        }
+    } else if p.motion.face != p.face {
+        p.motion.face = p.face
+        p.motion.face_at = now
+    }
+
+    let target = shell_width(p)
+    let left = dt
+    while left > 0 {
+        let step = std.num.min(left, STEP_MS)
+        spring(mut p.motion, target, step.to_f32() / 1000.0)
+        left -= step
+    }
+    let sum: f32 = 0.0
+    for d in 0..RINGS {
+        let aim = if p.face is .Listening { p.levels[BARS - 1 - d] * taper(d) } else { 0.0 }
+        p.motion.wave[d] = follow(p.motion.wave[d], aim, dt)
+        sum += p.motion.wave[d]
+    }
+    p.motion.energy = std.f32.min(1.0, sum / 5.0)
+}
+
+/// 270 ms spring with one small overshoot.
+fn spring(mut m: Motion, target: f32, dt: f32) {
+    let omega: f32 = 23.0
+    let pull = omega * omega * (target - m.width) - 2.0 * 0.78 * omega * m.speed
+    m.speed += pull * dt
+    m.width += m.speed * dt
+}
+
+/// Up in about 35 ms, down in about 150 ms.
+fn follow(from: f32, to: f32, dt_ms: u64) -> f32 {
+    let tau: f32 = if to > from { 35.0 } else { 150.0 }
+    from + (to - from) * (1.0 - std.f32.exp(-dt_ms.to_f32() / tau))
+}
+
+fn taper(d: u64) -> f32 {
+    let x = d.to_f32() / RINGS.to_f32()
+    1.0 - 0.72 * x * x
+}
+
+/// 0 to 1 over `ms`, starting `delay` after the current face appeared.
+fn since(p: Pill, delay: u64, ms: u64) -> f32 {
+    if p.motion.now == 0 { return 1.0 }
+    ease(p.motion.now.saturating_sub(p.motion.face_at + delay), ms)
+}
+
+fn ease(t: u64, ms: u64) -> f32 {
+    let x = std.f32.min(1.0, t.to_f32() / ms.to_f32())
+    let y = 1.0 - x
+    1.0 - y * y * y
+}
+
+/// 1 once the capsule reaches `reach` points from its center, 0 while that is still outside.
+fn inside(p: Pill, reach: f32) -> f32 {
+    if p.motion.now == 0 { return 1.0 }
+    std.f32.clamp((p.motion.width / 2.0 - reach) / 8.0, 0.0, 1.0)
+}
+
+/// Opacity of the whole pill: in on arrival, out at the end of the farewell.
+fn presence(p: Pill) -> f32 {
+    let m = p.motion
+    if m.now == 0 { return 1.0 }
+    let entered = ease(m.now - m.shown_at, 180)
+    let .Some(end) = m.leaving else { return entered }
+    let (life, fade) = if end is .Done { (DONE_MS, FADE_MS) } else { (QUIET_MS, QUIET_MS) }
+    let gone = (m.now - m.face_at).saturating_sub(life - fade)
+    entered * (1.0 - std.f32.min(1.0, gone.to_f32() / fade.to_f32()))
+}
+
+/// 0 to 1 and back, once every `period` ms.
+fn breath(now: u64, period: u64) -> f32 {
+    let turn = (now % period).to_f32() / period.to_f32()
+    0.5 - 0.5 * std.f32.cos(turn * 6.2831855)
+}
+
+fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}

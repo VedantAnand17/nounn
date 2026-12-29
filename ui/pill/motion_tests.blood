@@ -1,0 +1,83 @@
+namespace vox.ui.pill
+
+/// Runs `ms` of 16 ms frames.
+fn run(mut p: Pill, from: u64, ms: u64) -> u64 {
+    let now = from
+    while now < from + ms {
+        now += 16
+        tick(mut p, now)
+    }
+    now
+}
+
+fn started(face: vox.contracts.Face, level: f32) -> Pill {
+    let p = Pill {}
+    reset(mut p)
+    apply(mut p, face, level)
+    tick(mut p, 1_000)
+    p
+}
+
+test "the capsule springs to each face, overshoots a little and settles" {
+    let p = started(.Listening, 0.0)
+    assert p.motion.width == 148.0
+    apply(mut p, .Listening, 0.5)
+    let (now, widest): (u64, f32) = (1_000, 0.0)
+    for _ in 0..60u64 {
+        now = run(mut p, now, 16)
+        widest = std.f32.max(widest, p.motion.width)
+    }
+    assert widest > 220.0 && widest < 224.0 && (p.motion.width - 220.0).abs() < 0.1
+    apply(mut p, .Working, 0.0)
+    now = run(mut p, now, 900)
+    assert (p.motion.width - 184.0).abs() < 0.1
+}
+
+test "bars rise fast, fall slowly and lead from the middle" {
+    let p = started(.Listening, 0.0)
+    apply(mut p, .Listening, 1.0)
+    let now = run(mut p, 1_000, 80)
+    let high = p.motion.wave[0]
+    assert high > 0.85 && p.motion.wave[1] < 0.01
+    apply(mut p, .Working, 0.0)
+    let _ = run(mut p, now, 80)
+    assert p.motion.wave[0] > 0.4 * high && p.motion.wave[0] < 0.7 * high
+}
+
+test "a saved session says Done, fades and disappears" {
+    let p = started(.Working, 0.0)
+    apply(mut p, .Hidden, 0.0)
+    leave(mut p, .Done)
+    assert p.face is .Hidden && visible(p)
+    let now = run(mut p, 1_000, DONE_MS - FADE_MS - 32)
+    assert presence(p) == 1.0
+    now = run(mut p, now, 150)
+    assert presence(p) > 0.0 && presence(p) < 1.0
+    let _ = run(mut p, now, FADE_MS)
+    assert !visible(p)
+}
+
+test "a new session cuts the farewell short, and an unseen pill leaves at once" {
+    let p = started(.Working, 0.0)
+    apply(mut p, .Hidden, 0.0)
+    leave(mut p, .Quiet)
+    reset(mut p)
+    apply(mut p, .Listening, 0.0)
+    assert p.motion.leaving is .None && p.face is .Arming
+    let unseen = Pill {}
+    leave(mut unseen, .Done)
+    assert !visible(unseen)
+}
+
+test "a late or backward clock never throws the pill about" {
+    let p = started(.Listening, 0.0)
+    apply(mut p, .Listening, 1.0)
+    tick(mut p, 900_000)
+    assert p.motion.width > 100.0 && p.motion.width < 240.0 && p.motion.wave[0] <= 1.0
+    tick(mut p, 5)
+    assert p.motion.width.is_finite() && p.motion.now == 900_000 && presence(p) == 1.0
+}
+
+test "elapsed time reads as minutes and seconds" {
+    assert clock(0) == "0:00" && clock(4_999) == "0:04" && clock(61_000) == "1:01" && clock(600_000) == "10:00"
+}

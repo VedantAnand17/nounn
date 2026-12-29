@@ -4,25 +4,36 @@ namespace vox.app.linux
 @derive(Copy, Eq, Show)
 enum Display { X11, Wayland }
 
-struct Desktop { display: Display, name: str, bus: str }
+struct Desktop { display: Display, name: str, bus: str, has_x11: bool = false }
 
 /// `.None` without a graphical session.
 fn desktop() -> Option<Desktop> needs { std.sys.Env } {
     let wayland = std.sys.Env.var("XDG_SESSION_TYPE") == .Some("wayland") ||
         std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_)
-    if !wayland && std.sys.Env.var_non_empty("DISPLAY") is .None { return .None }
+    let has_x11 = std.sys.Env.var_non_empty("DISPLAY") is .Some(_)
+    if !wayland && !has_x11 { return .None }
     let bus = std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ??
         "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
     .Some(Desktop {
         display: if wayland { .Wayland } else { .X11 }
         name: std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
-        bus
+        bus, has_x11
     })
 }
 
-/// GNOME Wayland has no layer-shell, so `vox-ui` could only refuse the pill after costing 130 MiB.
-fn Desktop.floats_pills(d: Desktop) -> bool {
-    d.display is .X11 || !d.name.split(":").any({ part => std.text.eq_fold(part, "gnome") })
+/// GNOME lacks layer-shell. Only the UI child should use its XWayland display.
+fn Desktop.gnome_wayland(d: Desktop) -> bool {
+    d.display is .Wayland && d.name.split(":").any({ part => std.text.eq_fold(part, "gnome") })
+}
+
+fn Desktop.floats_pills(d: Desktop) -> bool { !d.gnome_wayland() || d.has_x11 }
+
+@derive(Copy, Eq)
+enum PillBackend { Native, XWayland, Disabled }
+
+fn Desktop.pill_backend(d: Desktop) -> PillBackend {
+    if !d.floats_pills() { return .Disabled }
+    if d.gnome_wayland() { .XWayland } else { .Native }
 }
 
 struct Places {

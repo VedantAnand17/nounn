@@ -11,7 +11,7 @@ const PROGRESS_MS: u64 = 250
 const LEAVE_MS: u64 = 1_000
 
 bundle Machine = {
-    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio,
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio,
     std.sys.Threads, std.sys.Unix
 }
 bundle Services = {
@@ -38,7 +38,6 @@ fn Doors.close(move d: Doors) needs { Machine } {
 
 struct App {
     display: Display
-    pills: bool
     session: vox.session.Session
     ui: Ui
     /// Who listens now. `.None` if the chord suits nobody.
@@ -65,7 +64,7 @@ struct App {
 fn App.new(desk: Desktop, ui: str) -> Option<App> needs { vox.session.Store } {
     let .Some(first) = snapshot() else { return .None }
     .Some(App {
-        display: desk.display, pills: desk.floats_pills(), ui: Ui.new(ui)
+        display: desk.display, ui: Ui.new(ui, desk.pill_backend())
         listener: listener(desk.display, first.settings.chord), session: vox.session.Session.new(first, V02)
     })
 }
@@ -130,7 +129,7 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     for request in app.ui.turn(now) { app.answer(shelf, request, now) }
     app.finish_work(shelf, now)
     app.finish_copy(now)
-    let session = app.session.tick(now)
+    let session = drive(mut app.session, mut app.ui, now, .None)
     // Only then is there no worker left that could still use the files of a model.
     if session is .None { shelf.with_mutex { mut l => l.inventory.unload() } }
     // An idle X11 clipboard still has readers. A session polls for itself.
@@ -141,6 +140,16 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     session
 }
 
+/// Give each input source the same path to the UI before capture starts.
+fn drive(mut session: vox.session.Session, mut child: Ui, now: u64, command: Option<vox.session.Control>) -> Option<u64>
+    needs { Machine, Services } {
+    if command is .Some(c) {
+        session.control_with_start(c, now, { id => child.starting(id, now) })
+        return .None
+    }
+    session.tick_with_start(now, { id => child.starting(id, now) })
+}
+
 /// Signals and the command line.
 fn App.obey(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: u64) needs { Machine, Services } {
     while (std.sys.Signals.try_recv(doors.signals) ?? Option.None) is .Some(_) {
@@ -148,9 +157,9 @@ fn App.obey(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     }
     for request in doors.control.receive(now) {
         match request {
-            .Start => app.session.control(.Start, now)
+            .Start => { let _ = drive(mut app.session, mut app.ui, now, .Some(.Start)) }
             .Stop => app.session.control(.Stop, now)
-            .Toggle => app.session.control(.Toggle, now)
+            .Toggle => { let _ = drive(mut app.session, mut app.ui, now, .Some(.Toggle)) }
             .Cancel => app.session.control(.Cancel, now)
             .Open => app.open(shelf, .Settings, now)
         }
@@ -208,7 +217,7 @@ fn App.watch_keys(mut app: App) needs { Services, std.sys.Stdio } {
 fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: u64) needs { Machine, Services } {
     if app.session.open.take() is .Some(open) { app.open(shelf, open.tab, now) }
     if app.session.pill.take() is .Some(pill) {
-        let seen = app.pills && app.ui.show_pill(pill, now)
+        let seen = app.ui.show_pill(pill, now)
         if !seen && pill.face is .Listening && app.announced != pill.session_id && !vox.linux.tray.TrayStatus.visible() {
             app.announced = pill.session_id
             say("Listening")

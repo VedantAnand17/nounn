@@ -17,7 +17,6 @@ pub struct Demo {
 pub enum Msg {
     Play
     Stop
-    Tick { session: u64 }
     Pill { msg: vox.ui.pill.Msg }
     Main { msg: vox.ui.main.UiMsg }
 }
@@ -35,16 +34,10 @@ pub fn on(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.session += 1
             s.step = 0
             s.playing = true
-            cmds.send(.Tick { session: s.session })
+            vox.ui.pill.reset(mut s.pill)
         }
         .Stop => stop(mut s)
         .Pill { msg: child } => match child { .Cancel => stop(mut s) }
-        .Tick { session } => {
-            // A tick still queued from a stopped session must not drive the next one.
-            if s.playing && session == s.session && tick(mut s) {
-                cmds.after(std.time.millis(FRAME_MS.to_i64()), .Tick { session })
-            }
-        }
         .Main { msg: child } => {
             if vox.ui.main.on(mut s.main, move child) is .Some(action) { answer(mut s, action) }
         }
@@ -57,21 +50,33 @@ fn stop(mut s: Demo) {
     vox.ui.pill.reset(mut s.pill)
 }
 
-/// Shows one script frame. False once the text has landed.
-fn tick(mut s: Demo) -> bool {
-    if frame(s.session, s.step) is .Some(f) {
-        vox.ui.pill.apply(mut s.pill, f.face, f.level)
-        s.step += 1
-        return true
+/// Script levels arrive every 40 ms. Animation uses the browser's own frame clock.
+fn Demo.advance(mut s: Demo, now: u64) {
+    if !s.playing { return }
+    if s.pill.motion.leaving is .None {
+        let elapsed = if s.step == 0 { 0 } else { now.saturating_sub(s.pill.motion.shown_at) }
+        while s.step <= elapsed / FRAME_MS {
+            let .Some(f) = frame(s.session, s.step) else {
+                finish(mut s)
+                break
+            }
+            vox.ui.pill.apply(mut s.pill, f.face, f.level)
+            s.step += 1
+        }
     }
-    stop(mut s)
+    vox.ui.pill.tick(mut s.pill, now)
+    s.playing = vox.ui.pill.visible(s.pill)
+}
+
+fn finish(mut s: Demo) {
+    vox.ui.pill.apply(mut s.pill, .Hidden, 0.0)
+    vox.ui.pill.leave(mut s.pill, .Done)
     let text = line(s.session)
     if s.note.len() == NOTE_LINES { let _ = s.note.remove(0) ?? "" }
     s.note.push(text.clone())
     let next = s.main.snapshot.clone()
     next.history.push(row(s.session.to_i64(), text, recorded_ms(s.session).to_i64()))
     publish(mut s, move next)
-    false
 }
 
 fn publish(mut s: Demo, move next: vox.contracts.Snapshot) {

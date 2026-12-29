@@ -14,6 +14,9 @@ pub struct Shell {
     pub session: u64 = 0
     session_over: bool = true
     cancelled: u64 = 0
+    /// Highest history row seen, and whether this session added one.
+    newest: Option<i64> = .None
+    saved: bool = false
     /// Settings `vox` last confirmed, restored when it refuses a change.
     confirmed: vox.contracts.Settings
     inbox: Vec<u8> = []
@@ -47,6 +50,7 @@ pub fn Shell.receive(mut s: Shell, bytes: [u8]) fails { std.Malformed } {
             .Snapshot(next) => {
                 if next.revision >= s.main.snapshot.revision {
                     s.confirmed = next.settings.clone()
+                    s.note_history(next.history)
                     vox.ui.main.take_snapshot(mut s.main, next.clone())
                 }
             }
@@ -63,9 +67,20 @@ fn Shell.show_pill(mut s: Shell, p: vox.contracts.Pill) {
         if hidden { return }
         vox.ui.pill.reset(mut s.pill)
         s.session = p.session_id
+        s.saved = false
     }
     s.session_over = hidden
+    let done = s.saved && s.pill.face is .Working
     vox.ui.pill.apply(mut s.pill, p.face, p.level)
+    if hidden { vox.ui.pill.leave(mut s.pill, if done { .Done } else { .Quiet }) }
+}
+
+/// A row that arrives while the pill says Transcribing is this session's text, safely stored.
+fn Shell.note_history(mut s: Shell, rows: [vox.contracts.HistoryRow]) {
+    let top: i64 = s.newest ?? 0
+    for row in rows { top = std.num.max(top, row.id) }
+    if s.newest is .Some(before) && top > before && s.pill.face is .Working { s.saved = true }
+    s.newest = .Some(top)
 }
 
 fn Shell.settle(mut s: Shell, reply: vox.contracts.Reply) {
@@ -135,7 +150,7 @@ pub fn Shell.wrote(mut s: Shell, n: u64) {
 
 /// True once nothing has been on screen for `GRACE_MS`. Call it on every tick.
 pub fn Shell.expired(mut s: Shell, now_ms: u64) -> bool {
-    if s.main_open || !(s.pill.face is .Hidden) {
+    if s.main_open || vox.ui.pill.visible(s.pill) {
         s.exit_at = .None
         return false
     }

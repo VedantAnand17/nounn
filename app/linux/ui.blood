@@ -17,6 +17,7 @@ struct Window {
 
 struct Ui {
     program: str
+    backend: PillBackend
     window: Option<Window> = .None
     /// The frame being written. Nothing may be spliced into it.
     frame: Vec<u8> = []
@@ -39,16 +40,26 @@ struct Ui {
     refused: bool = false
 }
 
-fn Ui.new(program: str) -> Ui { Ui { program: program.clone(), replies: std.VecDeque.new() } }
+fn Ui.new(program: str, backend: PillBackend = .Native) -> Ui {
+    Ui { program: program.clone(), backend, replies: std.VecDeque.new() }
+}
 
 fn Ui.alive(u: Ui) -> bool { u.window is .Some(_) }
 
 /// False if it cannot start.
-fn Ui.start(mut u: Ui, now: u64) -> bool needs { std.sys.Process, vox.asr_client.Reaper } {
+fn Ui.start(mut u: Ui, now: u64) -> bool needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
     if u.alive() { return true }
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Inherit
-    let io = std.sys.spawn_io(std.sys.command(u.program), options) ?? return false
+    let cmd = std.sys.command(u.program)
+    if u.backend is .XWayland {
+        let env: Vec<str> = ["WAYLAND_DISPLAY="]
+        for (key, value) in std.sys.Env.vars() {
+            if key != "WAYLAND_DISPLAY" { env.push("$key=$value") }
+        }
+        cmd.env = .Some(env)
+    }
+    let io = std.sys.spawn_io(cmd, options) ?? return false
     if std.mem.replace(mut u.window, .Some(Window { io: move io, since: now })) is .Some(old) { retire(move old, false) }
     u.fresh = true
     true
@@ -65,13 +76,14 @@ fn Ui.close(move u: Ui) needs { vox.asr_client.Reaper } {
     if move window is .Some(w) { retire(move w, true) }
 }
 
-fn Ui.show_window(mut u: Ui, tab: vox.contracts.Tab, now: u64) needs { std.sys.Process, vox.asr_client.Reaper } {
+fn Ui.show_window(mut u: Ui, tab: vox.contracts.Tab, now: u64) needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
     if u.start(now) { u.open = .Some(vox.contracts.OpenMain { tab }) } else { u.refused = true }
 }
 
 /// False if this session has to do without a pill. Only its first visible frame starts a child, so
 /// one that crashes is not started again with every change of the level.
-fn Ui.show_pill(mut u: Ui, pill: vox.contracts.Pill, now: u64) -> bool needs { std.sys.Process, vox.asr_client.Reaper } {
+fn Ui.show_pill(mut u: Ui, pill: vox.contracts.Pill, now: u64) -> bool needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
+    if u.backend is .Disabled { return false }
     u.face = if pill.face is .Hidden { .None } else { .Some(pill) }
     if u.face is .Some(_) && !u.alive() && u.tried != pill.session_id {
         u.tried = pill.session_id
@@ -108,11 +120,18 @@ fn put(mut out: std.bytes.Bytes, m: vox.contracts.UiMessage) {
     vox.contracts.put_ui_message(mut out, m) ?? ()
 }
 
+/// Flush before Mic.start and AsrLink.warm. Leave incoming commands for the main loop.
+fn Ui.starting(mut u: Ui, session_id: u64, now: u64) needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
+    if u.show_pill(vox.contracts.Pill { session_id, face: .Listening, level: 0.0 }, now) {
+        let _ = u.turn(now, false)
+    }
+}
+
 /// Moves what the pipes take now, and returns what the user asked for.
-fn Ui.turn(mut u: Ui, now: u64) -> Vec<vox.contracts.UiRequest> needs { std.sys.Process, vox.asr_client.Reaper } {
+fn Ui.turn(mut u: Ui, now: u64, receive: bool = true) -> Vec<vox.contracts.UiRequest> needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
     let .Some(w) = u.window.take() else { return [] }
     let got: Vec<vox.contracts.UiRequest> = []
-    let ok = u.replies.len() <= vox.contracts.CONTROL_QUEUE && u.send(mut w, now) && w.receive(mut got)
+    let ok = u.replies.len() <= vox.contracts.CONTROL_QUEUE && u.send(mut w, now) && (!receive || w.receive(mut got))
     if ok {
         if std.mem.replace(mut u.window, .Some(move w)) is .Some(old) { retire(move old, false) }
         return got
@@ -158,7 +177,7 @@ fn Window.receive(mut w: Window, mut got: Vec<vox.contracts.UiRequest>) -> bool 
 }
 
 /// A child that leaves after its grace period may take a message with it. Then the next one shows it.
-fn Ui.lost(mut u: Ui, age: u64, now: u64) needs { std.sys.Process, vox.asr_client.Reaper } {
+fn Ui.lost(mut u: Ui, age: u64, now: u64) needs { std.sys.Env, std.sys.Process, vox.asr_client.Reaper } {
     u.frame = []
     u.written = 0
     u.snapshot = .None

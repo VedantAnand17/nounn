@@ -5,6 +5,8 @@ namespace vox.app.linux
 const PEER: str = r#"#!/usr/bin/env python3
 import os, select, sys
 me = sys.argv[0]
+with open(me + ".display", "w") as display:
+    display.write(os.getenv("WAYLAND_DISPLAY", "unset") + "|" + os.getenv("DISPLAY", "unset"))
 got = open(me + ".got", "ab", buffering=0)
 while not os.path.exists(me + ".die"):
     if select.select([0], [], [], .005)[0]:
@@ -50,7 +52,7 @@ fn kinds(program: str) -> Vec<str> needs { std.sys.Fs } { got(program).map({ m =
 
 /// Turns the link at a standing clock until `done`, or for two seconds.
 fn Ui.until(mut u: Ui, now: u64, done: (Ui, [vox.contracts.UiRequest]) -> bool)
-    -> Vec<vox.contracts.UiRequest> needs { std.sys.Process, std.sys.Clock, vox.asr_client.Reaper } fails { std.Malformed } {
+    -> Vec<vox.contracts.UiRequest> needs { std.sys.Env, std.sys.Process, std.sys.Clock, vox.asr_client.Reaper } fails { std.Malformed } {
     let asked: Vec<vox.contracts.UiRequest> = []
     for _ in 0..400 {
         asked.append_move(u.turn(now))
@@ -141,5 +143,22 @@ test "a pill tries to start vox-ui once per session, and a babbling child is dro
             u.show_window(.Settings, 6)
             assert u.alive()
         }
+    }
+}
+
+test "Starting reaches the XWayland child before a regular UI turn" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let program = put_peer(tmp.path())?
+        let env = std.sys.EnvPatch.new().set("WAYLAND_DISPLAY", "wayland-1")?.set("DISPLAY", ":7")?
+        provide { std.sys.Env.Overlay(move env), vox.asr_client.BackgroundReaper } {
+            let u = Ui.new(program, .XWayland)
+            u.starting(7, 10)
+            Ui.close(move u)
+            assert std.sys.Env.var("WAYLAND_DISPLAY") == .Some("wayland-1")
+        }
+        assert got(program) == [.Pill(vox.contracts.Pill { session_id: 7, face: .Listening, level: 0.0 })]
+        assert std.sys.Fs.read_text("$program.display")? == "|:7"
     }
 }

@@ -3,6 +3,7 @@
 namespace vox.ui.app
 
 const TICK_MS: i64 = 25
+const FRAME_NS: u64 = 16_666_667
 
 const USAGE: str = "usage: vox-ui [--version | --headless-pill | --headless-render FILE.png [--frames N]]"
 
@@ -63,9 +64,10 @@ fn serve() -> u8 needs { std.sys.Clock, std.sys.Poll, std.sys.Stdio, ui.WindowHo
                 .Failed => complain("vox-ui: the pipe to vox failed", 1)
             }
         }
-        if s.expired(std.sys.Clock.now() / 1_000_000) { return 0 }
-
-        let wanted = !(s.pill.face is .Hidden)
+        let now = std.sys.Clock.now() / 1_000_000
+        vox.ui.pill.tick(mut s.pill, now)
+        if s.expired(now) { return 0 }
+        let wanted = vox.ui.pill.visible(s.pill)
         if !wanted {
             close_all(mut huds)
             hud_refused = false
@@ -75,9 +77,11 @@ fn serve() -> u8 needs { std.sys.Clock, std.sys.Poll, std.sys.Stdio, ui.WindowHo
         }
         if s.take_changed() {
             r.invalidate_all()
-            for i in 0..huds.len() { huds[i].refresh() }
         }
-        for i in 0..huds.len() { huds[i].turn(mut s) }
+        for i in 0..huds.len() {
+            huds[i].refresh()
+            huds[i].turn(mut s)
+        }
         if !r.next(mut s, declare, |_id, s, mut v| { draw_main(s, mut v) }, |mut s, move msg, mut _cmds| { update(mut s, move msg) }) { return 0 }
         if s.main_open && r.has_open_error(ui.app.MAIN) { return complain("vox-ui: cannot open a window", 1) }
     }
@@ -91,7 +95,7 @@ fn close_all(mut huds: Vec<Hud>) needs { ui.WindowHost } {
 enum Msg { Tick, CloseMain, Main { msg: vox.ui.main.UiMsg } }
 
 fn declare(s: Shell, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.every("tick", std.time.millis(TICK_MS), .Tick)
+    sh.every("tick", if vox.ui.pill.visible(s.pill) { std.time.nanos(FRAME_NS) } else { std.time.millis(TICK_MS) }, .Tick)
     if s.main_open {
         sh.window_with(ui.app.MAIN, "vox", ui.app.WindowSpec {
             kind: .Standard { initial_size: ui.app.Size { w: vox.ui.main.W, h: vox.ui.main.H }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }

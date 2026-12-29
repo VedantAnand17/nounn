@@ -123,9 +123,12 @@ test "folders follow the XDG variables, and relative ones are ignored" {
             std.sim.EnvCtrl.set("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
             std.sim.EnvCtrl.set("DBUS_SESSION_BUS_ADDRESS", "unix:path=/x")
             let .Some(w) = desktop() else { assert false; return }
-            assert w.display is .Wayland && w.bus == "unix:path=/x" && !w.floats_pills()
-            assert Desktop { display: .X11, name: "GNOME", bus: "" }.floats_pills()
-            assert Desktop { display: .Wayland, name: "KDE", bus: "" }.floats_pills()
+            assert w.display is .Wayland && w.bus == "unix:path=/x" && w.floats_pills() && w.pill_backend() is .XWayland
+            std.sim.EnvCtrl.set("DISPLAY", "")
+            let .Some(native) = desktop() else { assert false; return }
+            assert native.display is .Wayland && !native.floats_pills() && native.pill_backend() is .Disabled
+            assert Desktop { display: .X11, name: "GNOME", bus: "" }.pill_backend() is .Native
+            assert Desktop { display: .Wayland, name: "KDE", bus: "", has_x11: true }.pill_backend() is .Native
         }
     }
 }

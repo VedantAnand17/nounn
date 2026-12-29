@@ -86,12 +86,14 @@ pub fn Session.refresh(mut s: Session, now: u64) needs { Effects } fails { vox.c
 
 /// Commands from the tray, the command line and the pill. Compare a pill's session with `id` first.
 /// The short tap inside a gesture is no `Cancel` here: a second tap may still latch.
-pub fn Session.control(mut s: Session, command: Control, now: u64) needs { Effects } {
+pub fn Session.control(mut s: Session, command: Control, now: u64) needs { Effects } { s.control_with_start(command, now, { _ => () }) }
+
+pub fn Session.control_with_start(mut s: Session, command: Control, now: u64, starting: u64 -> ()) needs { Effects } {
     let capturing = s.phase() is .Arming | .Recording
     match command {
         .Start | .Toggle if s.phase() is .Idle && !s.quitting => {
             s.gesture.reset()
-            s.dispatch(.KeyDown, now)
+            s.dispatch_with_start(.KeyDown, now, starting)
         }
         .Stop | .Toggle if capturing => {
             s.gesture.reset()
@@ -108,9 +110,11 @@ pub fn Session.control(mut s: Session, command: Control, now: u64) needs { Effec
 }
 
 /// Never blocks. Returns how many milliseconds the loop may sleep, `.None` only at deep idle.
-pub fn Session.tick(mut s: Session, now: u64) -> Option<u64> needs { Effects } {
+pub fn Session.tick(mut s: Session, now: u64) -> Option<u64> needs { Effects } { s.tick_with_start(now, { _ => () }) }
+
+pub fn Session.tick_with_start(mut s: Session, now: u64, starting: u64 -> ()) -> Option<u64> needs { Effects } {
     s.listen(now)
-    s.inputs(now)
+    s.inputs(now, starting)
     s.transcribe(now)
     s.clean(now)
     s.deliver(now)
@@ -167,10 +171,13 @@ priv fn Session.save(mut s: Session, now: u64) needs { Effects } {
     s.refresh(now) ?? alert("Could not reload History.")
 }
 
-fn Session.dispatch(mut s: Session, move event: vox.engine.Event, now: u64) needs { Effects } {
+fn Session.dispatch(mut s: Session, move event: vox.engine.Event, now: u64) needs { Effects } { s.dispatch_with_start(move event, now, { _ => () }) }
+
+fn Session.dispatch_with_start(mut s: Session, move event: vox.engine.Event, now: u64, starting: u64 -> ()) needs { Effects } {
     let next = Option.Some(move event)
     while next.take() is .Some(ev) {
         for action in s.engine.step(move ev, now) {
+            if action is .StartMic { session_id } { starting(session_id) }
             next = s.perform(action, now)
             // A failure replaces what is left, so a dead microphone never warms the worker.
             if next is .Some(_) { break }
@@ -257,12 +264,12 @@ priv fn Session.release(mut s: Session, now: u64) needs { Effects } {
     s.dispatch(.KeyUp, now)
 }
 
-fn Session.inputs(mut s: Session, now: u64) needs { Effects } {
+fn Session.inputs(mut s: Session, now: u64, starting: u64 -> ()) needs { Effects } {
     for _ in 0..vox.contracts.CONTROL_QUEUE {
         if s.quitting { return }
         let .Some(command) = vox.contracts.Tray.poll() else { break }
         match command {
-            .Toggle => s.control(.Toggle, now)
+            .Toggle => s.control_with_start(.Toggle, now, starting)
             .OpenSettings => s.open = .Some(vox.contracts.OpenMain { tab: .Settings })
             .Quit => {
                 s.quitting = true
@@ -272,17 +279,17 @@ fn Session.inputs(mut s: Session, now: u64) needs { Effects } {
     }
     for _ in 0..vox.contracts.CONTROL_QUEUE {
         let .Some(edge) = vox.contracts.Hotkeys.poll() else { break }
-        s.key(edge, now)
+        s.key(edge, now, starting)
     }
 }
 
-priv fn Session.key(mut s: Session, edge: vox.contracts.HotkeyEdge, now: u64) needs { Effects } {
+priv fn Session.key(mut s: Session, edge: vox.contracts.HotkeyEdge, now: u64, starting: u64 -> ()) needs { Effects } {
     let down = edge is .Down
     if down && s.key_down { return }
     s.key_down = down
     if down && s.phase() is .Transcribing | .PostProcessing | .Injecting { return }
     let .Some(event) = s.gesture.step(edge, now) else { return }
-    if event is .KeyUp { s.release(now) } else { s.dispatch(move event, now) }
+    if event is .KeyUp { s.release(now) } else { s.dispatch_with_start(move event, now, starting) }
 }
 
 /// An idle worker is left alone: `kill` and `warm` are all it needs.

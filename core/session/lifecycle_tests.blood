@@ -260,7 +260,7 @@ test "quit waits for a dispatched paste and starts nothing new" {
         answer(mut s, "words", 2_100)
         vox.fakes.TrayCtl.push(.OpenSettings)
         vox.fakes.TrayCtl.push(.Quit)
-        s.inputs(2_110)
+        s.inputs(2_110, { _ => assert false })
         assert s.phase() is .Injecting && !s.done()
         assert s.open.take() == .Some(vox.contracts.OpenMain { tab: .Settings })
         let _ = s.tick(2_125)
@@ -275,4 +275,19 @@ test "the meter spans quiet to loud speech" {
     assert meter(0.0) == 0.0 && meter(std.f32.NAN) == 0.0 && meter(0.001) == 0.0 && meter(1.0) == 1.0
     let speech = meter(0.05)
     assert speech > 0.5 && speech < 0.7
+}
+
+test "the accepted keydown announces its session before the microphone or model starts" {
+    provide { Desk } {
+        let s = session(false)?
+        let starts: Vec<u64> = []
+        vox.fakes.HotkeysCtl.push(.Down)
+        vox.fakes.HotkeysCtl.push(.Down)
+        let _ = s.tick_with_start(100, { id =>
+            assert vox.fakes.MicCtl.calls().is_empty() && vox.fakes.AsrLinkCtl.calls().is_empty()
+            starts.push(id)
+        })
+        assert starts == [1] && s.phase() is .Arming
+        assert vox.fakes.MicCtl.calls().contains("start") && vox.fakes.AsrLinkCtl.calls().contains("warm")
+    }
 }

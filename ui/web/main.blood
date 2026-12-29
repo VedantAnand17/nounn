@@ -13,12 +13,23 @@ fn open_page(width: f32, height: f32, reduced: bool) -> Page {
     p
 }
 
+fn Page.step(mut p: Page, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
+    if p.demo.playing {
+        // Motion reserves zero for a static drawing.
+        p.demo.advance(1 + now_ns / 1_000_000)
+        p.surface.win.invalidate()
+    }
+    let h = p.surface.step_with(mut p.demo, now_ns, kind, mods, a, b, draw, on)
+    if p.demo.playing { h.wakeup = .Now }
+    h
+}
+
 /// Plays one session on a fake clock. Exits 0 once its text has landed.
 pub fn main() -> u8 {
     let p = open_page(760.0, 812.0, true)
     let now: u64 = 0
     while p.demo.playing && now < 60_000 {
-        let _ = p.surface.step_with(mut p.demo, now * 1_000_000, 0, 0, 0, 0, draw, on)
+        let _ = p.step(now * 1_000_000, 0, 0, 0, 0)
         now += FRAME_MS
     }
     if p.demo.note == [line(1)] { 0 } else { 1 }
@@ -34,7 +45,7 @@ pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    let h = p.surface.step_with(mut p.demo, now_ns, kind, mods, a, b, draw, on)
+    let h = p.step(now_ns, kind, mods, a, b)
     ui.web.write_header(h, mut header)
 }
 
