@@ -64,6 +64,8 @@ jobs:
           blood --version | tee "$RUNNER_TEMP/blood-version"
           grep -Eq '^blood 0\.0\.25( |$)' "$RUNNER_TEMP/blood-version"
           blood pkg fetch
+          # Git refuses a checkout owned by the runner's user while this container runs as root.
+          chown -R root:root "$HOME" "$GITHUB_WORKSPACE"
           trusted=$(mktemp -d)
           if [[ "$BASE_SHA" == 391b3b57400924faaa0343745892fb0829be4134 && "$GITHUB_EVENT_NAME" == push ]]; then
             # The reviewed F1 tree predates the checker. Bootstrap only on main.
@@ -72,7 +74,8 @@ jobs:
             for file in gate owns.py boundaries.py cards.json; do
               git show "$BASE_SHA:tools/$file" > "$trusted/$file"
             done
-            python3 - "$trusted/gate" <<'PY'
+            # Permission tests need file modes to apply, and root normally skips them.
+            setpriv --bounding-set=-dac_override,-dac_read_search python3 - "$trusted/gate" <<'PY'
           import json, os, sys
           assignment = json.loads(os.environ["ASSIGNMENTS"])[os.environ["ASSIGNMENT"]]
           os.environ["VOX_CARD"] = assignment["card"]
