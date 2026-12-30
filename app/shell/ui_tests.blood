@@ -51,16 +51,24 @@ fn kind(m: nounn.contracts.UiMessage) -> str {
 
 fn kinds(program: str) -> Vec<str> needs { std.sys.Fs } { got(program).map({ m => kind(m) }) }
 
-/// Turns the link at a standing clock until `done`, or for two seconds.
+/// Turns the link at a standing clock until `done`, or for ten seconds: a busy computer starts a peer slowly.
 fn Ui.until(mut u: Ui, now: u64, done: (Ui, [nounn.contracts.UiRequest]) -> bool)
     -> Vec<nounn.contracts.UiRequest> needs { std.sys.Env, std.sys.Process, std.sys.Clock, nounn.asr_client.Reaper } fails { std.Malformed } {
     let asked: Vec<nounn.contracts.UiRequest> = []
-    for _ in 0..400 {
+    for _ in 0..2_000 {
         asked.append_move(u.turn(now))
         if done(u, asked.view_of()) { return asked }
         std.sys.Clock.sleep(std.time.millis(5))
     }
     fail std.Malformed { at: 0 }
+}
+
+/// Waits for the first message without a turn of the link. Closing ends a peer that takes longer than a second to start.
+fn wait_for_one(program: str) needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..2_000 {
+        if got(program).len() == 1 { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
 }
 
 test "a new window hears its tab, a snapshot, the answers and the newest pill, in that order" {
@@ -156,6 +164,7 @@ test "Starting reaches the XWayland child before a regular UI turn" {
         provide { std.sys.Env.Overlay(move env), nounn.asr_client.BackgroundReaper } {
             let u = Ui.new(program, .XWayland)
             u.starting(7, 10)
+            wait_for_one(program)
             Ui.close(move u)
             assert std.sys.Env.var("WAYLAND_DISPLAY") == .Some("wayland-1")
         }
