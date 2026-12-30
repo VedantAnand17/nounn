@@ -1,11 +1,17 @@
 name: Windows
 on:
   push:
-    branches: [main, ci/windows-port]
+    branches: [main, ci/all-platforms]
+  pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   PYTHONUTF8: "1"
@@ -20,7 +26,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Install Blood and activate MSVC x64
@@ -49,6 +55,9 @@ jobs:
           blood lint
       - name: Verify pinned native inputs
         run: python tools/fetch-native
+      - name: Test the tools
+        if: matrix.suite == 'shared'
+        run: python -m unittest discover -s tools
       - name: Test shared code
         if: matrix.suite == 'shared'
         run: |
@@ -77,7 +86,7 @@ jobs:
           New-Item -ItemType Directory bin
           blood build nounn.app.windows.main --release -o bin/nounn.exe
           editbin /NOLOGO /SUBSYSTEM:WINDOWS bin/nounn.exe
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.suite == 'net'
         with:
           name: windows-entry
@@ -118,13 +127,13 @@ jobs:
         run: |
           packaging/windows/hide-vulkan.ps1
           blood test --skip-tag model native/whisper
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.suite == 'workers'
         with:
           name: windows-workers
           path: bin/*.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.suite == 'workers'
         with:
           name: windows-assets
@@ -138,17 +147,18 @@ jobs:
   package:
     needs: build
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: 'windows-{entry,workers}'
           path: bin
           merge-multiple: true
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-assets
       - name: Activate MSVC x64
@@ -159,7 +169,7 @@ jobs:
         run: packaging/windows/hide-vulkan.ps1
       - name: Audit the packaged programs and run them like a user
         run: python packaging/windows/smoke.py (Get-Item dist/*.zip)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nounn-windows-x64
           path: |

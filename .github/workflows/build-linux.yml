@@ -1,0 +1,120 @@
+name: Linux packages
+on:
+  push:
+    branches: [main, ci/all-platforms]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-packages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-toolchain
+      - name: Install the packaging tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends desktop-file-utils dpkg-dev patchelf shellcheck squashfs-tools
+      - name: Test the packagers
+        run: python3 -m unittest discover -s packaging/linux
+      - name: Build the release programs
+        run: |
+          mkdir -p dist/linux-x64
+          while read -r program entry; do
+            blood build "$entry" --release -o "dist/linux-x64/$program"
+          done <<'PROGRAMS'
+          nounn nounn.app.linux.main
+          nounn-keys nounn.linux.keys.main
+          nounn-ui nounn.ui.app.main
+          nounn-asr nounn.asr.main
+          nounn-whisper nounn.whisper.main
+          nounn-qwen-asr nounn.qwen_asr.main
+          PROGRAMS
+      - name: Build the .deb and the AppImage
+        run: |
+          version=$(python3 tools/version)
+          packaging/linux/build-deb.sh "$version" dist/linux-x64 dist/package
+          packaging/linux/build-appimage.sh "$version" dist/linux-x64 dist/package
+      # The archive keeps file modes, which an artifact drops.
+      - name: Collect what the .rpm needs
+        run: |
+          tar -cf rpm-inputs.tar dist/linux-x64 fixtures/silero_vad.onnx vendor/native/blood \
+            vendor/native/ThirdPartyNotices.txt vendor/native/wgpu-linux-x86_64-release.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-rpm-inputs
+          path: rpm-inputs.tar
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nounn-linux-x64-deb-appimage
+          path: |
+            dist/package/*.deb
+            dist/package/*.AppImage
+          if-no-files-found: error
+
+  # Only Fedora's rpmbuild knows its library names and release tag.
+  rpm:
+    needs: build
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 15
+    steps:
+      - name: Install the packaging tools
+        run: dnf install -y --setopt=install_weak_deps=False binutils git patchelf python3 rpm-build
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-rpm-inputs
+      - name: Build the .rpm
+        run: |
+          tar -xf rpm-inputs.tar
+          packaging/linux/build-rpm.sh "$(python3 tools/version)" dist/linux-x64 dist/package
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nounn-linux-x64-rpm
+          path: dist/package/*.rpm
+          if-no-files-found: error
+
+  verify:
+    needs: [build, rpm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [deb, rpm, AppImage]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: nounn-linux-x64-*
+          path: dist/package
+          merge-multiple: true
+      - name: Install, check and remove the package in a fresh container
+        run: |
+          chmod 755 dist/package/*
+          sh packaging/linux/verify.sh dist/package/nounn*.${{ matrix.package }} "$(python3 tools/version)"

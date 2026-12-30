@@ -1,8 +1,9 @@
 name: Ubuntu
 on:
   push:
-    branches: [main]
+    branches: [main, ci/all-platforms]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -16,57 +17,31 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install host dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates git curl python3 build-essential clang lld libclang-rt-21-dev \
-            libwayland-dev libxkbcommon-dev libharfbuzz-dev libxcb-randr0-dev \
-            libdbus-1-dev libsystemd-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
-            libfreetype-dev libfontconfig1-dev fonts-dejavu-core pkg-config \
-            xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1 \
-            cmake glslc libvulkan-dev
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify downloads and check offline reuse
-        run: |
-          python3 -m unittest discover -s tools
-          python3 tools/fetch-native --ci-assets
-          https_proxy=http://127.0.0.1:1 no_proxy='' tools/fetch-native
-      - name: Install verified Blood and wgpu-native
-        working-directory: vendor/native
-        run: |
-          sh install.sh --version 0.0.25 \
-            --archive "$PWD/blood-0.0.25-linux-x86_64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          mkdir -p blood
-          for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
-            cp "$HOME/.blood/toolchains/v0.0.25/$file" blood/
-          done
-          install -d /usr/local/include/webgpu
-          install -m644 webgpu.h wgpu.h /usr/local/include/webgpu/
-          install -m755 libwgpu_native.so /usr/local/lib/
-          ldconfig
-      - name: Build whisper.cpp from its pinned source
-        run: python3 native/whisper/build-native
-      - name: Check toolchain and run the full gate
+      - uses: ./.github/actions/linux-toolchain
+      - name: Test the tools
+        run: python3 -m unittest discover -s tools
+      - name: Run the full gate
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           # Maintainer-controlled JSON keyed by PR number or push SHA.
-          # A push to main without an entry runs under the Main card.
+          # Anything but a pull request runs under the Main card without an entry.
           ASSIGNMENTS: ${{ vars.NOUNN_ASSIGNMENTS }}
           ASSIGNMENT: ${{ github.event.pull_request.number || github.sha }}
         run: |
-          blood --version | tee "$RUNNER_TEMP/blood-version"
-          grep -Eq '^blood 0\.0\.25( |$)' "$RUNNER_TEMP/blood-version"
-          blood pkg fetch
           # Git refuses a checkout owned by the runner's user while this container runs as root.
           chown -R root:root "$HOME" "$GITHUB_WORKSPACE"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" != refs/heads/main ]]; then
+            # A new branch or a tag has no previous commit to trust, so compare with main.
+            BASE_SHA=$(git merge-base origin/main HEAD)
+            export BASE_SHA
+          fi
           trusted=$(mktemp -d)
           if [[ "$BASE_SHA" == 391b3b57400924faaa0343745892fb0829be4134 && "$GITHUB_EVENT_NAME" == push ]]; then
             # The reviewed F1 tree predates the checker. Bootstrap only on main.
@@ -83,7 +58,7 @@ jobs:
           import json, os, sys
           assignment = json.loads(os.environ["ASSIGNMENTS"] or "{}").get(os.environ["ASSIGNMENT"])
           if assignment is None:
-              if os.environ["GITHUB_EVENT_NAME"] != "push":
+              if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
                   sys.exit("Add this pull request's number and card to the NOUNN_ASSIGNMENTS variable.")
               assignment = {"card": "Main"}
           os.environ["NOUNN_CARD"] = assignment["card"]

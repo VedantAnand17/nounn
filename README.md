@@ -8,7 +8,7 @@ No account is required.
 Speech recognition runs 100% locally.
 Optional text polish is off by default and sends raw transcript text to your configured provider only if you enable it.
 
-[Build from source](#build-from-source) · [Windows and macOS](#windows-and-macos) · [Benchmarks](#benchmarks) · [Site](site/index.html) · [Browser demo](ui/web/README.md) · [How it is built](PLAN.md) · [Brand](docs/brand/BRAND.md) · [Contributing](TASK_CARDS.md)
+[Install](#install) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks) · [Site](site/index.html) · [Browser demo](ui/web/README.md) · [How it is built](PLAN.md) · [Brand](docs/brand/BRAND.md) · [Contributing](TASK_CARDS.md)
 
 ![The General page of the Nounn window](site/window-general.webp)
 
@@ -41,30 +41,40 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
 # Open http://127.0.0.1:8000
 ```
 
-## Windows and macOS
+## Install
 
-Neither app is finished yet.
-CI builds, tests and packages the macOS app on Apple Silicon, but nobody has dictated with it on a Mac yet.
-Windows has only its key adapter.
+[**Download Nounn 0.2.0**](https://github.com/VedantAnand17/nounn/releases/latest) for your system.
 
-To try the macOS app on macOS 15 (Apple Silicon):
+| System | Download |
+| --- | --- |
+| Ubuntu 26.04, x86-64 | [`nounn_0.2.0_amd64.deb`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn_0.2.0_amd64.deb) |
+| Fedora 44, x86-64 | [`nounn-0.2.0-1.fc44.x86_64.rpm`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-1.fc44.x86_64.rpm) |
+| Other Linux with glibc 2.43 or newer, x86-64 | [`nounn-0.2.0-x86_64.AppImage`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-x86_64.AppImage) |
+| macOS 15 or later, Apple Silicon | [`nounn-0.2.0-macos-arm64.dmg`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-macos-arm64.dmg) or [`.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-macos-arm64.zip) |
+| Windows 10 or 11, x64 | [`nounn-0.2.0-windows-x64.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-windows-x64.zip) |
 
-1. Drag `Nounn.app` from the `.dmg` or `.zip` to Applications and open it.
-   macOS blocks it, because it is not notarized.
-2. Press Open Anyway in System Settings, Privacy & Security.
-3. Allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
+Check a download against [`SHA256SUMS.txt`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/SHA256SUMS.txt).
 
-If you build or update one, start with its guide:
+```sh
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
 
-| | Guide | Default key | Key adapter |
-| --- | --- | --- | --- |
-| **Windows** | [`app/windows/README.md`](app/windows/README.md) | Right Alt | [`os/windows/hotkeys/`](os/windows/hotkeys/) |
-| **macOS** | [`app/macos/README.md`](app/macos/README.md) | Right Option | [`os/macos/hotkeys/`](os/macos/hotkeys/) |
+**On macOS**, drag `Nounn.app` to Applications and open it.
+The app is not notarized, so macOS blocks it the first time.
+Choose Open Anyway in System Settings, Privacy & Security.
+Then allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
 
-> [!IMPORTANT]
-> **Every build shows the red key with the looping pen, never a text-only bar.**
-> Launch the shared [`nounn-ui`](ui/app), or match its pill one to one with the spec in the guide.
-> If your copy still shows labels such as "Opening microphone..." or "Sent to app", overwrite that overlay.
+**On Windows**, extract the whole ZIP and start `nounn.exe`.
+The programs are not signed, so SmartScreen may stop them the first time.
+Choose More info, then Run anyway.
+
+See [what we have verified](#platform-support) on each system.
+Nobody has dictated with the macOS or Windows app on a real computer yet.
+
+| | Guide | Default key |
+| --- | --- | --- |
+| **macOS** | [`app/macos/README.md`](app/macos/README.md) | Right Option |
+| **Windows** | [`app/windows/README.md`](app/windows/README.md) | Right Alt |
 
 ## Benchmarks
 
@@ -138,16 +148,17 @@ The worker exits after 60 seconds idle by default, freeing its RAM and VRAM.
 | Program | Download | Installed |
 | --- | ---: | ---: |
 | Handy 0.10.3 | 34.9 MB | 88 MiB + system WebKitGTK |
-| **Nounn 0.1.0** | **32.6 MB** (.deb) | **122.5 MiB** |
+| **Nounn 0.2.0** | **32.7 MB** (.deb) | **122.9 MiB** |
 | Superwhisper 1.5.1 | 47 MB | 200 MiB |
 | Wispr Flow 1.6.1959 | 317 MB (AppImage, 9.7×) | 612 MiB (5.0×) |
 | OpenWhispr 1.12.8 | 490 MB (.deb, 15.0×) | 1,179 MiB (9.6×) |
 
 Handy has a similar download and takes less space on disk.
 Multiples are relative to Nounn.
-The Nounn install totals 128.5 MB (122.5 MiB) and includes six native binaries.
-Three statically linked speech workers account for 108.6 MB (84.5%).
-The others are `nounn` (7.0 MB), `nounn-ui` (2.2 MB) and `nounn-keys` (0.12 MB).
+We measured the 0.2.0 package on December 30.
+The Nounn install totals 128.9 MB (122.9 MiB) and includes six native binaries.
+Three statically linked speech workers account for 108.6 MB (84.2%).
+The others are `nounn` (7.1 MB), `nounn-ui` (2.5 MB) and `nounn-keys` (0.13 MB).
 There is no Electron, Chromium or WebView.
 
 ### Checks and cost
@@ -163,11 +174,12 @@ An optional text polish provider may charge separately.
 
 ## Build from source
 
-There are no published GitHub releases yet.
-The Linux x86_64 packages measured here require **glibc 2.43** (Ubuntu 26.04, Fedora 44 or newer).
+These steps build the Linux packages.
+For the other systems follow the [macOS](app/macos/README.md#build) and [Windows](app/windows/README.md#build) guides.
+The Linux x86-64 packages require **glibc 2.43** (Ubuntu 26.04, Fedora 44 or newer).
 
 Start in the repository root.
-Install the [Ubuntu build dependencies from CI](.github/workflows/ci.yml) or their equivalents on your distribution.
+Install the [Ubuntu build dependencies from CI](.github/actions/linux-toolchain/action.yml) or their equivalents on your distribution.
 Both package formats need `patchelf` and `binutils`.
 Install `dpkg-dev` on Ubuntu or `rpm-build` on Fedora.
 The following commands use the pinned Blood 0.0.25 and wgpu-native v29.0.1.1 archives.
@@ -210,24 +222,25 @@ Run the pair of commands for your distribution.
 
 ```sh
 # Ubuntu 26.04
-packaging/linux/build-deb.sh 0.1.0 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/nounn_0.1.0_amd64.deb
+packaging/linux/build-deb.sh 0.2.0 dist/linux-x64 dist/packages
+sudo apt install ./dist/packages/nounn_0.2.0_amd64.deb
 
 # Fedora 44
-packaging/linux/build-rpm.sh 0.1.0 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/nounn-0.1.0-1.fc44.x86_64.rpm
+packaging/linux/build-rpm.sh 0.2.0 dist/linux-x64 dist/packages
+sudo dnf install ./dist/packages/nounn-0.2.0-1.fc44.x86_64.rpm
 ```
 
 ## Speech models
 
 Every model in [`core/models/models.json`](core/models/models.json) is downloaded over HTTPS with strict size bounds, verified by SHA-256 before extraction, and published atomically.
 **Silero VAD** (`644 KB`, MIT) ships bundled to filter silence locally.
+Whisper runs on the GPU through Vulkan on Linux and Windows and through Metal on macOS.
 
 | Model | Worker | Compute | Languages | Download | Installed | License |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| **Whisper Large v3 Turbo** (`q5_0`) | `nounn-whisper` | Vulkan GPU | Multilingual + Dictionary prompt | 574 MB | 574 MB | MIT |
-| **Whisper Small** (`q5_1`) | `nounn-whisper` | Vulkan GPU | English + Dictionary prompt | 190 MB | 190 MB | MIT |
-| **Whisper Base** (`q5_1`) | `nounn-whisper` | Vulkan GPU | English + Dictionary prompt | 60 MB | 60 MB | MIT |
+| **Whisper Large v3 Turbo** (`q5_0`) | `nounn-whisper` | GPU | Multilingual + Dictionary prompt | 574 MB | 574 MB | MIT |
+| **Whisper Small** (`q5_1`) | `nounn-whisper` | GPU | English + Dictionary prompt | 190 MB | 190 MB | MIT |
+| **Whisper Base** (`q5_1`) | `nounn-whisper` | GPU | English + Dictionary prompt | 60 MB | 60 MB | MIT |
 | **NVIDIA Parakeet TDT v3** (`int8`) | `nounn-asr` | Static ONNX CPU | 25 European languages | 488 MB | 672 MB | CC-BY-4.0 |
 | **NVIDIA Parakeet TDT v2** (`int8`) | `nounn-asr` | Static ONNX CPU | English | 482 MB | 661 MB | CC-BY-4.0 |
 | **Qwen3-ASR 0.6B** (`int8`) | `nounn-qwen-asr` | ONNX CPU | Multilingual | 879 MB | 987 MB | Apache-2.0 |
@@ -271,8 +284,8 @@ If the request fails or times out after four seconds, Nounn uses the raw transcr
 | GNOME Wayland | Tested live on Ubuntu 26.04.1 |
 | X11 | Automated tests under Xvfb |
 | KDE, Sway and Hyprland | No live verification yet |
-| macOS | Built, tested, packaged and started in CI on macOS 15 (Apple Silicon). Nobody has dictated with it yet. |
-| Windows | Hotkey adapter in development |
+| macOS | Built, tested, packaged and started in CI on macOS 15 (Apple Silicon), with Whisper on the GPU through Metal. Nobody has dictated with it yet. |
+| Windows | Built, tested, packaged and started in CI on Windows Server (x64). Whisper uses the GPU through Vulkan and falls back to the CPU. CI has no GPU there and transcribes no speech on Windows. Nobody has dictated with it yet. |
 
 **On Wayland, clipboard delivery replaces your clipboard with the transcript.**
 Nounn [does not restore the previous contents yet](app/linux/desk.blood#L58).
@@ -301,7 +314,7 @@ Full provenance, upstream versions, and SHA-256 digests live in [`THIRD_PARTY.md
 
 - **[Handy](https://github.com/cjpais/Handy)** (MIT) - inspiration for isolated inference workers, recording-while-loading, compact HUD, and timed model unload.
 - **[OpenWhispr](https://github.com/OpenWhispr/openwhispr)** (MIT) - inspiration for dictionary, history, permission recovery, and model registry ergonomics.
-- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** (MIT) - Vulkan-accelerated Whisper inference.
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** (MIT) - Whisper inference on Vulkan and Metal.
 - **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (Apache-2.0) - static ONNX Runtime speech recognition and int8 model conversions.
 - **[miniaudio](https://github.com/mackron/miniaudio)** (MIT-0) - zero-dependency cross-platform audio capture.
 - **[NVIDIA Parakeet TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** (CC-BY-4.0), **[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)** (Apache-2.0), **[Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny)** (MIT), and **[Silero VAD](https://github.com/snakers4/silero-vad)** (MIT).

@@ -27,18 +27,55 @@ It is a red key that is held down, with a pen that writes your voice.
 
 ## What exists today
 
+The [Windows workflow](../../.github/workflows/build-windows.yml) builds and tests the app on `windows-latest`, then packages the ZIP and starts and quits it like a user.
+**Nobody has dictated with it on a Windows PC yet.**
+CI has no microphone and no GPU, and it transcribes no speech on Windows.
+
 | Part | State |
 | --- | --- |
-| [`ui/app`](../../ui/app) (`nounn-ui`) | Runs on Linux. Not yet linked or run on Windows. |
-| [`os/windows/hotkeys`](../../os/windows/hotkeys) | The adapter is written and its state tests pass on Linux. It has no Blood binding yet. |
-| `app/windows` | No program in this repository yet |
-| `os/windows/inject`, `os/windows/tray` | Empty |
-
-Cards W0, W1a to W1c and A3 in [`TASK_CARDS.md`](../../TASK_CARDS.md) cover the missing parts.
+| [`app/windows`](.) | The `nounn` program: wiring, first key and file locations |
+| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux, macOS and Windows share. Its tests pass on all three. |
+| [`os/windows/hotkeys`](../../os/windows/hotkeys) | Low-level hook for one key, with a Blood binding. Tested without installing the hook. |
+| [`os/windows/inject`](../../os/windows/inject) | Text delivery into the focused app |
+| [`os/windows/tray`](../../os/windows/tray) | Notification area icon and menu |
+| [`ui/app`](../../ui/app) (`nounn-ui`) | Starts on Windows, lays out the pill and keeps its window open. Nobody has looked at that window. |
+| [`native/whisper`](../../native/whisper) | Vulkan for the GPU, with a CPU fallback. CI runs only the fallback, without a Vulkan loader. |
+| [`packaging/windows`](../../packaging/windows) | The portable ZIP with the Visual C++ runtime. It is not signed and there is no installer. |
 
 Blood's poller takes sockets on Windows but not pipes.
 [`ui/app/pipes.blood`](../../ui/app/pipes.blood) therefore gives stdin and stdout a thread each, so a quiet pipe does not stop the pill.
-Check that first on a real Windows machine.
+
+## Install
+
+Nounn needs a 64-bit Windows 10 or 11.
+
+1. Download the `.zip` from the [latest release](https://github.com/VedantAnand17/nounn/releases/latest) and extract all of it to a folder in your user profile.
+2. Start `nounn.exe`.
+   The programs are not signed, so SmartScreen may stop them.
+   Choose More info, then Run anyway.
+3. Pick a speech model in Models, and allow desktop microphone access in the Windows privacy settings.
+
+[`README-WINDOWS.txt`](../../packaging/windows/README-WINDOWS.txt) in the ZIP explains the tray icon and Right Alt.
+
+## Build
+
+Use an x64 MSVC developer prompt with LLVM, LLD, Ninja and CMake.
+Set `VULKAN_SDK` to build Whisper for the GPU.
+Blood 0.0.25 is still experimental on Windows.
+
+```powershell
+blood pkg fetch
+python tools/fetch-native
+python packaging/windows/build-archive.py
+python native/whisper/build-native
+blood check
+blood test os/windows app/windows app/shell --skip-tag model
+blood build nounn.app.windows.main --release -o bin/nounn.exe
+```
+
+`build-archive.py` puts libarchive in `vendor/native/archive`.
+Add that folder to `INCLUDE` and `LIB`.
+To package the app, follow the workflow.
 
 ## Preferred: launch `nounn-ui`
 
@@ -56,8 +93,6 @@ blood pkg fetch
 blood build nounn.ui.app.main --release -o dist/windows-x64/nounn-ui.exe
 ```
 
-Use an x64 developer shell with LLVM and LLD, the MSVC C++ Build Tools and the Windows SDK.
-Blood 0.0.25 is still experimental on Windows.
 Start `nounn-ui` with `CREATE_NO_WINDOW`, so no console appears.
 Blood does that only if the child inherits none of its streams.
 The release also marks `nounn.exe` and `nounn-ui.exe` as GUI programs with `editbin /SUBSYSTEM:WINDOWS`, and [`audit.py`](../../packaging/windows/audit.py) refuses a ZIP without that mark.
@@ -424,8 +459,8 @@ When Right Alt turns out to be AltGr, tell the user once and offer two choices:
 - [ ] Fail a session whose microphone delivers nothing within 5 seconds.
 - [ ] Send `level >= 0.01` from the first samples on.
       The meter is `clamp((20*log10(rms) + 50) / 40, 0, 1)` over the last 200 ms.
-- [ ] Build the Whisper worker's libraries for Windows.
-      The ones in this repository are built for Linux.
+- [ ] Dictate with Whisper on a GPU.
+      CI runs only its CPU fallback.
 
 ## Before you call it done
 

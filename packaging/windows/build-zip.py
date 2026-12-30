@@ -1,7 +1,7 @@
 """Usage: python packaging/windows/build-zip.py BIN_DIR OUT_DIR"""
 
 import hashlib
-import re
+import runpy
 import sys
 import tempfile
 import zipfile
@@ -9,11 +9,11 @@ from pathlib import Path
 
 from stage import ROOT, stage
 
+VERSION = runpy.run_path(str(ROOT / "tools/version"))["version"]()
+
 
 def build(bins, output):
-    shell = (ROOT / "app/shell/start.blood").read_text(encoding="utf-8")
-    (version,) = re.findall(r'^const VERSION: str = "([0-9.]+)"$', shell, re.MULTILINE)
-    name = f"nounn-{version}-windows-x64"
+    name = f"nounn-{VERSION}-windows-x64"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         folder = Path(tmp) / name

@@ -3,6 +3,7 @@
 import hashlib
 import runpy
 import struct
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -14,6 +15,7 @@ build = runpy.run_path(str(stage.HERE / "build-zip.py"))["build"]
 
 
 class StageTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "needs the Visual C++ runtime")
     def test_complete_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

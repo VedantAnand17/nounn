@@ -34,7 +34,7 @@ The shortcut, the microphone and pasting need permissions that only a person can
 | Part | State |
 | --- | --- |
 | [`app/macos`](.) | The `nounn` program: wiring, first key and file locations |
-| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux and macOS share. Its tests pass on both. |
+| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux, macOS and Windows share. Its tests pass on all three. |
 | [`os/macos/hotkeys`](../../os/macos/hotkeys) | Active event tap for one key. State and binding tests pass on both. |
 | [`os/macos/inject`](../../os/macos/inject) | Pasteboard, Cmd+V, then the old pasteboard comes back. Its rules are tested against a fake pasteboard, and on macOS against a private one. |
 | [`os/macos/tray`](../../os/macos/tray) | Menu bar icon, notifications and the wait of the main loop. Tested on macOS. |
@@ -47,7 +47,8 @@ The shortcut, the microphone and pasting need permissions that only a person can
 Nounn needs macOS 15 or later on Apple Silicon.
 It is signed ad hoc and not notarized, so macOS blocks the first start.
 
-1. Open the `.dmg`, or unpack the `.zip`, and drag `Nounn.app` to Applications.
+1. Download the `.dmg` or the `.zip` from the [latest release](https://github.com/VedantAnand17/nounn/releases/latest).
+   Open it and drag `Nounn.app` to Applications.
 2. Open Nounn, and close the warning with Done.
 3. In System Settings, Privacy & Security, scroll down and press Open Anyway.
 4. Open Nounn from its menu bar icon, then Settings, Advanced, and allow Accessibility for the shortcut and for pasting.

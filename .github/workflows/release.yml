@@ -1,0 +1,105 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+    # Everything but `publish`, to try a change to this file before the next tag.
+    branches: [ci/all-platforms]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Read the version and compare it with the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=$(python3 tools/version ${TAG:+"$TAG"})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  gate:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+  linux:
+    needs: version
+    uses: ./.github/workflows/build-linux.yml
+  macos:
+    needs: version
+    uses: ./.github/workflows/build-macos.yml
+  windows:
+    needs: version
+    uses: ./.github/workflows/build-windows.yml
+
+  assets:
+    needs: [version, linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: nounn-*
+          path: built
+          merge-multiple: true
+      - name: Collect exactly the expected files and sum them
+        run: |
+          files=(
+            "nounn_${VERSION}_amd64.deb"
+            "nounn-$VERSION-1.fc44.x86_64.rpm"
+            "nounn-$VERSION-x86_64.AppImage"
+            "nounn-$VERSION-macos-arm64.dmg"
+            "nounn-$VERSION-macos-arm64.zip"
+            "nounn-$VERSION-windows-x64.zip"
+          )
+          mkdir release
+          (cd built && mv -- "${files[@]}" ../release/)
+          # The Windows build sums its own ZIP. Its sum has to survive the trip.
+          (cd release && sha256sum --check ../built/SHA256SUMS.txt)
+          rm built/SHA256SUMS.txt
+          [ -z "$(ls -A built)" ] || { echo "::error::unexpected files: $(ls -A built)"; exit 1; }
+          (cd release && sha256sum -- "${files[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          sed "s/@VERSION@/$VERSION/g" .github/release-notes.md > release-notes.md
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release
+          path: |
+            release
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, gate, assets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+      - name: Publish the release once every file is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd release && sha256sum --check SHA256SUMS.txt)
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag --title "Nounn $TAG" --notes-file release-notes.md
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest

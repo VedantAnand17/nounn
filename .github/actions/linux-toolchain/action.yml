@@ -1,0 +1,47 @@
+name: Linux toolchain
+description: Install the Ubuntu build dependencies and the verified Blood toolchain, and build the native libraries.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the build dependencies
+      shell: bash
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends \
+          ca-certificates git curl python3 build-essential clang lld libclang-rt-21-dev \
+          libwayland-dev libxkbcommon-dev libharfbuzz-dev libxcb-randr0-dev \
+          libdbus-1-dev libsystemd-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
+          libfreetype-dev libfontconfig1-dev fonts-dejavu-core pkg-config \
+          xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1 \
+          cmake glslc libvulkan-dev
+    - name: Fetch pinned downloads and check offline reuse
+      shell: bash
+      run: |
+        python3 tools/fetch-native --ci-assets
+        https_proxy=http://127.0.0.1:1 no_proxy='' python3 tools/fetch-native
+    - name: Install verified Blood and wgpu-native
+      shell: bash
+      working-directory: vendor/native
+      run: |
+        sh install.sh --version 0.0.25 \
+          --archive "$PWD/blood-0.0.25-linux-x86_64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        mkdir -p blood
+        for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
+          cp "$HOME/.blood/toolchains/v0.0.25/$file" blood/
+        done
+        install -d /usr/local/include/webgpu
+        install -m644 webgpu.h wgpu.h /usr/local/include/webgpu/
+        install -m755 libwgpu_native.so /usr/local/lib/
+        ldconfig
+        "$HOME/.blood/bin/blood" --version | tee "$RUNNER_TEMP/blood-version"
+        grep -Eq '^blood 0\.0\.25( |$)' "$RUNNER_TEMP/blood-version"
+    - name: Build whisper.cpp from its pinned source
+      shell: bash
+      run: python3 native/whisper/build-native
+    - name: Fetch Blood packages
+      shell: bash
+      run: blood pkg fetch

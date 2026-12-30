@@ -158,8 +158,10 @@ def terminal(program, answer):
     Path(answer).write_text(f"{codes} {screen()}", encoding="utf-8")
 
 
-def check_command_line(nounn, tmp, env):
-    check(call(nounn, "--version").stdout == "nounn 0.1.0\n", "--version into a pipe")
+def check_command_line(nounn, version, tmp, env):
+    check(
+        call(nounn, "--version").stdout == f"nounn {version}\n", "--version into a pipe"
+    )
     check(call(nounn, "--help").stdout.startswith("usage: nounn"), "--help into a pipe")
     check(call(nounn, "--quit", env=env).returncode == 1, "--quit without a Nounn")
     answer = tmp / "screen.txt"
@@ -173,7 +175,7 @@ def check_command_line(nounn, tmp, env):
     shown = answer.read_text(encoding="utf-8") if answer.exists() else ""
     print("     " + " ".join(shown.split()), flush=True)
     check(shown.startswith("[0, 0, 1]"), "exit codes in a terminal")
-    for line in ("nounn 0.1.0", "usage: nounn", "nounn: not running"):
+    for line in (f"nounn {version}", "usage: nounn", "nounn: not running"):
         check(line in shown, f"a terminal shows {line!r}")
 
 
@@ -270,6 +272,7 @@ def main(package):
         with zipfile.ZipFile(package) as archive:
             archive.extractall(tmp)
         folder = tmp / Path(package).stem
+        version = folder.name.split("-")[1]
         audit(folder)
         local = tmp / "local"
         local.mkdir()
@@ -278,7 +281,7 @@ def main(package):
         pill = call(folder / "nounn-ui.exe", "--headless-pill")
         check(pill.stdout == "pill 220x40 pen 118x32\n", "the pill lays out")
         check_whisper(folder / "nounn-whisper.exe", tmp)
-        check_command_line(nounn, tmp, env)
+        check_command_line(nounn, version, tmp, env)
         check_resident(nounn, env)
         check_dialog(nounn, env)
     if failures:

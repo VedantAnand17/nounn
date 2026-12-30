@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nounn - The key that types what you say.</title>
-<meta name="description" content="Hold a key, talk, let go. Nounn turns speech into text on your own computer and types it where your cursor is. MIT licensed, for Linux.">
+<meta name="description" content="Hold a key, talk, let go. Nounn turns speech into text on your own computer and types it where your cursor is. MIT licensed, for Linux, macOS and Windows.">
 <meta name="theme-color" content="#d9d9d5">
 <link rel="icon" type="image/svg+xml" href="../branding/app-icon.svg">
 <link rel="preload" href="../ui/fonts/FamiljenGrotesk-Bold.ttf" as="font" type="font/ttf" crossorigin>
@@ -117,7 +117,7 @@ section { padding: clamp(72px, 9vw, 140px) var(--gap); }
 .rows > div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 6px 28px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
 .rows dt { font-weight: 600; } .rows dd { color: var(--ink-2); }
 
-#numbers .pair + .pair { margin-top: clamp(40px, 5vw, 72px); border-top: 1px solid var(--rule); padding-top: 32px; }
+#numbers .pair + .pair, #install .pair + .pair { margin-top: clamp(40px, 5vw, 72px); border-top: 1px solid var(--rule); padding-top: 32px; }
 #numbers h3 { font-size: clamp(24px, 2.4vw, 34px); font-weight: 700; line-height: 1.1; letter-spacing: -.02em; }
 #numbers h3 + p, #install p + p { margin-top: 16px; }
 #numbers p { max-width: 56ch; }
@@ -148,8 +148,10 @@ td:first-child { font-weight: 600; } td.n, th.n { text-align: right; } td:last-c
 .get { list-style: none; }
 .get li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 16px 0; border-top: 1px solid var(--rule); }
 .get li:last-child { border-bottom: 1px solid var(--rule); }
+#install .pair + .pair .get li:first-child { border-top: 0; padding-top: 0; }
 .get code { grid-column: 1 / -1; grid-row: 2; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; color: var(--sheet); padding: 4px 0; }
-.get button { --s: #000; background: #3a3735; color: #fff; padding: 9px 14px 10px; font-size: 16px; min-width: 82px; justify-content: center; }
+.get p { grid-column: 1 / -1; margin: 0; max-width: 56ch; font-size: 16px; }
+.get .key { --s: #000; background: #3a3735; color: #fff; padding: 9px 14px 10px; font-size: 16px; min-width: 82px; justify-content: center; }
 
 footer { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 36px var(--gap); font-size: 17px; background: var(--ink); color: #a8a5a0; border-top: 1px solid #ffffff26; }
 footer span { margin-right: auto; }
@@ -300,12 +302,12 @@ footer span { margin-right: auto; }
     <div>
       <h3>How much goes on disk?</h3>
       <p class="dim">Handy has a similar download and takes less space on disk. It uses the system WebKitGTK. The Nounn package includes six native binaries, with no Electron, Chromium or WebView.</p>
-      <p class="fine">Three statically linked speech workers take 108.6 MB, or 84.5% of the 128.5 MB install. The other programs are nounn (7.0 MB), nounn-ui (2.2 MB) and nounn-keys (0.12 MB).</p>
+      <p class="fine">Three statically linked speech workers take 108.6 MB, or 84.2% of the 128.9 MB install. The other programs are nounn (7.1 MB), nounn-ui (2.5 MB) and nounn-keys (0.13 MB).</p>
     </div>
     <figure>
       <figcaption>Installed size in MiB without speech models</figcaption>
       <div class="bar">Handy <span style="--v:0.074640">88</span></div>
-      <div class="bar us">Nounn <span style="--v:0.103902">122.5</span></div>
+      <div class="bar us">Nounn <span style="--v:0.104241">122.9</span></div>
       <div class="bar">Superwhisper <span style="--v:0.169635">200</span></div>
       <div class="bar">Wispr Flow <span style="--v:0.519084">612</span></div>
       <div class="bar">OpenWhispr <span style="--v:1">1,179</span></div>
@@ -313,7 +315,7 @@ footer span { margin-right: auto; }
         <thead><tr><th>Linux package</th><th class="n">Download</th><th class="n">Installed vs Nounn</th></tr></thead>
         <tbody>
           <tr><td>Handy 0.10.3</td><td class="n">34.9 MB</td><td class="n">0.72×</td></tr>
-          <tr><td>Nounn 0.1.0 (.deb)</td><td class="n">32.6 MB</td><td class="n">1.0×</td></tr>
+          <tr><td>Nounn 0.2.0 (.deb)</td><td class="n">32.7 MB</td><td class="n">1.0×</td></tr>
           <tr><td>Superwhisper 1.5.1</td><td class="n">47 MB</td><td class="n">1.6×</td></tr>
           <tr><td>Wispr Flow 1.6.1959 (AppImage)</td><td class="n">317 MB (9.7×)</td><td class="n">5.0×</td></tr>
           <tr><td>OpenWhispr 1.12.8 (.deb)</td><td class="n">490 MB (15.0×)</td><td class="n">9.6×</td></tr>
@@ -361,12 +363,16 @@ footer span { margin-right: auto; }
 
 <section id="runs">
   <div class="pair">
-    <h2>Linux today.</h2>
+    <div>
+      <h2>Linux, macOS and Windows.</h2>
+      <p class="dim">Linux is the one we have used live. The macOS and Windows apps are built, tested, started and quit in CI, but nobody has dictated with them on a real computer yet.</p>
+    </div>
     <dl class="rows">
       <div><dt>GNOME Wayland</dt><dd>Verified live on Ubuntu 26.04.1.</dd></div>
       <div><dt>X11</dt><dd>Covered by automated tests under Xvfb.</dd></div>
       <div><dt>KDE, Sway and Hyprland</dt><dd>No live verification yet.</dd></div>
-      <div><dt>macOS and Windows</dt><dd>Native hotkey adapters are in development.</dd></div>
+      <div><dt>macOS</dt><dd>A native app for macOS 15 or later on Apple Silicon. Whisper runs on the GPU through Metal, and CI transcribes a recording with it.</dd></div>
+      <div><dt>Windows</dt><dd>A native app for Windows 10 or 11, x64. Whisper runs on the GPU through Vulkan, or on the CPU without it. CI has no GPU there, so it checks only the CPU path and transcribes no speech.</dd></div>
       <div><dt>Linux checks</dt><dd>On December 29, all 382 Linux tests passed (344 default Blood tests, 7 model tests, 22 tooling tests and 9 packaging tests). We reran 126 tests under AddressSanitizer and audited the ELF link dependencies of all 6 release binaries. Boundary checks passed for all 25 packages. Lint reported zero findings.</dd></div>
       <div><dt>Three years of use</dt><dd>Nounn costs $0 under the <a href="https://github.com/VedantAnand17/nounn/blob/main/LICENSE">MIT license</a>. At the rates compared in December 2026, Wispr Flow Pro, Willow or Monologue cost $432–$540 over three years. An optional polish provider may charge separately.</dd></div>
     </dl>
@@ -376,9 +382,23 @@ footer span { margin-right: auto; }
 <section class="dark" id="install">
   <div class="pair">
     <div>
-      <h2>Build from source.</h2>
-      <p>There are no published GitHub releases yet. Follow the <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md#build-from-source">setup instructions</a> first, then build all six programs from the repository root.</p>
-      <p>The prebuilt Linux x86_64 packages require glibc 2.43 (Ubuntu 26.04, Fedora 44 or newer).</p>
+      <h2>Download Nounn 0.2.0.</h2>
+      <p>Free and MIT licensed. Every file is on <a href="https://github.com/VedantAnand17/nounn/releases/latest">GitHub Releases</a>, with <a href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/SHA256SUMS.txt">SHA-256 sums</a> to check it.</p>
+      <p>The Linux packages are for x86-64 and need glibc 2.43 or newer.</p>
+    </div>
+    <ul class="get">
+      <li><span>Ubuntu 26.04 (.deb)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn_0.2.0_amd64.deb" aria-label="Download the .deb for Ubuntu 26.04">Download</a></li>
+      <li><span>Fedora 44 (.rpm)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-1.fc44.x86_64.rpm" aria-label="Download the .rpm for Fedora 44">Download</a></li>
+      <li><span>Other Linux (.AppImage)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-x86_64.AppImage" aria-label="Download the AppImage for other Linux distributions">Download</a></li>
+      <li><span>macOS 15 or later, Apple Silicon (.dmg)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-macos-arm64.dmg" aria-label="Download the .dmg for macOS">Download</a><p>The app is not notarized, so macOS blocks the first start. Choose Open Anyway in System Settings, Privacy &amp; Security.</p></li>
+      <li><span>Windows 10 or 11, x64 (.zip)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-windows-x64.zip" aria-label="Download the .zip for Windows">Download</a><p>Extract all of it and start nounn.exe. If SmartScreen stops it, choose More info, then Run anyway.</p></li>
+    </ul>
+  </div>
+  <div class="pair">
+    <div>
+      <h2>Or build it.</h2>
+      <p>On Linux, follow the <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md#build-from-source">setup instructions</a> first, then build all six programs from the repository root.</p>
+      <p>There are guides for <a href="https://github.com/VedantAnand17/nounn/blob/main/app/macos/README.md#build">macOS</a> and <a href="https://github.com/VedantAnand17/nounn/blob/main/app/windows/README.md#build">Windows</a>.</p>
     </div>
     <ul class="get">
       <li><span>Build all six</span><code>mkdir -p dist/linux-x64
@@ -388,10 +408,10 @@ blood build nounn.asr.main --release -o dist/linux-x64/nounn-asr
 blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
 blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
 blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui</code><button class="key" type="button" aria-label="Copy build commands">Copy</button></li>
-      <li><span>Package and install on Ubuntu 26.04</span><code>packaging/linux/build-deb.sh 0.1.0 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/nounn_0.1.0_amd64.deb</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
-      <li><span>Package and install on Fedora 44</span><code>packaging/linux/build-rpm.sh 0.1.0 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/nounn-0.1.0-1.fc44.x86_64.rpm</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
+      <li><span>Package and install on Ubuntu 26.04</span><code>packaging/linux/build-deb.sh 0.2.0 dist/linux-x64 dist/packages
+sudo apt install ./dist/packages/nounn_0.2.0_amd64.deb</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
+      <li><span>Package and install on Fedora 44</span><code>packaging/linux/build-rpm.sh 0.2.0 dist/linux-x64 dist/packages
+sudo dnf install ./dist/packages/nounn-0.2.0-1.fc44.x86_64.rpm</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
     </ul>
   </div>
 </section>
