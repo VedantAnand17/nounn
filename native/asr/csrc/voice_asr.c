@@ -6,6 +6,13 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef _WIN32
+#define PATH_MAX 4096
+#define stat _stat64
+#define strdup _strdup
+#define S_ISREG(mode) (((mode) & _S_IFMT) == _S_IFREG)
+#endif
+
 typedef struct {
     const SherpaOnnxOfflineRecognizer *recognizer;
     char *text;
@@ -19,7 +26,7 @@ static int model_path(char *path, const uint8_t *base, size_t n, const char *suf
     if (!base || !n || n >= PATH_MAX || memchr(base, 0, n) || strlen(suffix) >= PATH_MAX - n)
         return VX_E_ARG;
     memcpy(path, base, n);
-    strcpy(path + n, suffix);
+    memcpy(path + n, suffix, strlen(suffix) + 1);
     struct stat info;
     return stat(path, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0
                ? VX_OK : VX_E_UNSUPPORTED;

@@ -1,0 +1,128 @@
+namespace nounn.windows.hotkeys
+
+extern service VxWinHook {
+    fn open(code: u32, take_altgr: bool) -> u64 = "vx_win_hook_open"
+    fn wake(hook: u64) -> u64 = "vx_win_hook_wake"
+    fn next(hook: u64) -> i32 = "vx_win_hook_next"
+    fn last_was_altgr(hook: u64) -> bool = "vx_win_hook_last_was_altgr"
+    fn close(hook: u64) = "vx_win_hook_close"
+}
+
+/// Values from hotkey_queue.h. Cancellation takes priority over stale edges.
+const CANCEL: i32 = -1
+const DOWN: i32 = 1
+const UP: i32 = 2
+
+pub service Hook {
+    fn open(code: u32, take_altgr: bool) -> u64
+    fn wake(hook: u64) -> u64
+    fn next(hook: u64) -> i32
+    fn last_was_altgr(hook: u64) -> bool
+    fn close(hook: u64)
+}
+
+pub layer SystemHook: Hook needs { VxWinHook } {
+    fn open(code: u32, take_altgr: bool) -> u64 { VxWinHook.open(code, take_altgr) }
+    fn wake(hook: u64) -> u64 { VxWinHook.wake(hook) }
+    fn next(hook: u64) -> i32 { VxWinHook.next(hook) }
+    fn last_was_altgr(hook: u64) -> bool { VxWinHook.last_was_altgr(hook) }
+    fn close(hook: u64) { VxWinHook.close(hook) }
+}
+
+/// Both stored names and the labels shown in Settings refer to a single virtual key.
+pub fn key_code(chord: str) -> Option<u32> {
+    let name = chord.trim()
+    let keys: [(str, str, u32); 8] = [
+        ("Alt_R", "Right Alt", 0xa5), ("Alt_L", "Left Alt", 0xa4)
+        ("Control_R", "Right Ctrl", 0xa3), ("Control_L", "Left Ctrl", 0xa2)
+        ("Shift_R", "Right Shift", 0xa1), ("Shift_L", "Left Shift", 0xa0)
+        ("Super_R", "Right Win", 0x5c), ("Super_L", "Left Win", 0x5b)
+    ]
+    for (stored, label, code) in keys {
+        if std.text.eq_fold(name, stored) || std.text.eq_fold(name, label) { return .Some(code) }
+    }
+    if std.text.eq_fold(name, "Pause") { return .Some(0x13) }
+    if std.text.eq_fold(name, "Insert") { return .Some(0x2d) }
+    for n in 1..=24 {
+        if std.text.eq_fold(name, "F$n") { return .Some(0x70 + n.to_u32() - 1) }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum HookState { Waiting, Ready, Lost }
+
+pub service HookStatus {
+    fn status() -> HookState
+    /// Acknowledge a cancelled recording before polling the next press.
+    fn cancelled() -> bool
+    /// Borrowed until rebind or shutdown. Zero when unbound.
+    fn wake_handle() -> u64
+    /// The latest Right Alt press was AltGr, including wakes with an empty queue. Rebinding the same key keeps the answer.
+    fn altgr_seen() -> bool
+}
+
+@derive(Copy)
+struct Keys {
+    handle: u64 = 0
+    code: u32 = 0
+    /// What the hook before this one saw. The next press that is taken proves it wrong.
+    altgr: bool = false
+    status: HookState = .Waiting
+    down: bool = false
+    release: bool = false
+    cancelled: bool = false
+}
+
+priv fn seen_altgr(k: Keys) -> bool needs { Hook } { k.altgr || k.handle != 0 && Hook.last_was_altgr(k.handle) }
+
+priv fn close_keys(move state: Mutex<Keys>) needs { Hook } {
+    let k = Mutex.into_inner(move state)
+    if k.handle != 0 { Hook.close(k.handle) }
+}
+
+pub layer HookHotkeys(take_altgr: bool): nounn.contracts.Hotkeys, HookStatus needs { Hook } {
+    let state: Mutex<Keys> = Mutex.new(Keys {})
+    defer close_keys(move state)
+
+    fn bind(chord: str) fails { nounn.contracts.HostError } {
+        let .Some(code) = key_code(chord) else { fail .Unsupported }
+        state.with { mut k =>
+            // A rebind while held owes one release unless the desktop switch cancelled it.
+            if k.down {
+                if Hook.next(k.handle) == CANCEL { k.cancelled = true }
+                else { k.release = true }
+                k.down = false
+            }
+            k.altgr = k.code == code && seen_altgr(k)
+            k.code = code
+            if k.handle != 0 { Hook.close(k.handle) }
+            k.handle = Hook.open(code, take_altgr)
+            if k.handle == 0 {
+                k.status = .Lost
+                fail nounn.contracts.HostError.DeviceLost
+            }
+            k.status = .Ready
+        }
+    }
+
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
+        state.with { mut k =>
+            if k.cancelled { return .None }
+            if std.mem.replace(mut k.release, false) { return .Some(.Up) }
+            if k.handle == 0 { return .None }
+            match Hook.next(k.handle) {
+                DOWN => { k.down = true; k.altgr = false; .Some(.Down) }
+                UP => { k.down = false; .Some(.Up) }
+                CANCEL => { k.cancelled = true; k.down = false; .None }
+                _ => .None
+            }
+        }
+    }
+
+    fn wake_fd() -> Option<i32> { .None }
+    fn status() -> HookState { state.with { mut k => k.status } }
+    fn cancelled() -> bool { state.with { mut k => std.mem.replace(mut k.cancelled, false) } }
+    fn wake_handle() -> u64 { state.with { mut k => if k.handle == 0 { 0 } else { Hook.wake(k.handle) } } }
+    fn altgr_seen() -> bool { state.with { mut k => seen_altgr(k) } }
+}

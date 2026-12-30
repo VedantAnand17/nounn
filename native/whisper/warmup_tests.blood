@@ -15,13 +15,21 @@ test "a warmup without a model fails quietly instead of serving" {
 /// A model of zeros that no GPU has room for, so the outcome is that of a computer without one.
 /// Loading it fails at once, which tells a warmup that tried from one that did not.
 test "without a GPU for the model a warmup neither loads nor decodes it" {
-    provide { VxWhisper, std.sys.SystemFs } {
+    provide { VxWhisper, std.sys.SystemFs, std.sys.SystemProcess } {
         let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("native/whisper")?, "nounn-warmup")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let file = "${tmp.path()}/huge.bin"
-        let fd = std.sys.Fs.open(file, .Truncate)?
+        // NTFS reserves the whole extension unless the file is marked sparse first.
+        if std.os.target() is .Windows {
+            std.sys.write_text(file, "")?
+            let sparse = std.sys.command("fsutil.exe")
+            sparse.args = ["sparse", "setflag", file.clone()]
+            let _ = std.sys.Process.run(sparse)?
+        }
+        let fd = std.sys.Fs.open(file, .ReadWriteCreate)?
         defer std.sys.Fs.close(move fd) ?? ()
         std.sys.Fs.truncate(fd, 1u64 << 40)?
+        assert std.sys.Fs.size(fd)? == 1u64 << 40
         assert VxWhisper.gpu(file) == 0
         warm_up(tmp.path())?
         let warm = nounn.contracts.Warm { session_id: 1, backend: .Whisper, dir: tmp.path().clone(), threads: 4 }

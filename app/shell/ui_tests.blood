@@ -20,7 +20,8 @@ while not os.path.exists(me + ".die"):
 "#
 
 fn put_peer(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = "$dir/nounn-ui"
+    let path = test_program("$dir/nounn-ui")
+    if std.os.target() is .Windows { windows_peer(path, "ui")?; return path }
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o700)?
     std.sys.Fs.close_quiet(move fd)
     std.sys.write_text(path, PEER)?
@@ -124,7 +125,7 @@ test "a pill tries to start nounn-ui once per session, and a babbling child is d
         provide { nounn.asr_client.BackgroundReaper } {
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
-            let program = "${tmp.path()}/nounn-ui"
+            let program = test_program("${tmp.path()}/nounn-ui")
             let u = Ui.new(program)
             defer Ui.close(move u)
             let pill = nounn.contracts.Pill { session_id: 1, face: .Listening, level: 0.0 }
@@ -160,5 +161,21 @@ test "Starting reaches the XWayland child before a regular UI turn" {
         }
         assert got(program) == [.Pill(nounn.contracts.Pill { session_id: 7, face: .Listening, level: 0.0 })]
         assert std.sys.Fs.read_text("$program.display")? == "|:7"
+    }
+}
+
+/// Blood hides the console of a Windows child only if the child inherits no stream.
+@target(os: "windows")
+test "a Windows child gets a hidden console instead of a window" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let program = put_peer(tmp.path())?
+        provide { nounn.asr_client.BackgroundReaper } {
+            let u = Ui.new(program)
+            u.starting(1, 0)
+            Ui.close(move u)
+        }
+        assert std.sys.Fs.read_text("$program.console")? == "1 0"
     }
 }

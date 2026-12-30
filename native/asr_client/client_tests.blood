@@ -8,10 +8,16 @@ layer TestReaper: Reaper needs { std.sys.Process } {
 /// The peer checks framing itself, including every sample on short writes.
 /// A one-page pipe forces the first PCM chunk to span multiple polls.
 fn peer(name: str) -> std.sys.Command {
-    let cmd = std.sys.command("python3")
+    let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "python3" })
     cmd.args = ["-u", "-c", r#"
-import fcntl, json, os, select, struct, sys, time
-if hasattr(fcntl, 'F_SETPIPE_SZ'):
+import json, os, select, struct, sys, time
+if os.name == "nt":
+    import ctypes, msvcrt
+    for fd in [0, 1]:
+        msvcrt.setmode(fd, os.O_BINARY)
+else:
+    import fcntl
+if os.name != "nt" and hasattr(fcntl, 'F_SETPIPE_SZ'):
     fcntl.fcntl(0, fcntl.F_SETPIPE_SZ, 4096)
 
 def read(n):
@@ -41,7 +47,14 @@ while True:
         send(16, sid - 1)
         send(18, sid - 1, b'late')
     if mode == 'fifo':
-        assert not select.select([0], [], [], .05)[0]
+        if os.name == "nt":
+            time.sleep(.05)
+            n = ctypes.c_ulong()
+            handle = ctypes.c_void_p(msvcrt.get_osfhandle(0))
+            assert ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(n), None)
+            assert n.value == 0
+        else:
+            assert not select.select([0], [], [], .05)[0]
         os.write(2, b'log' * 10000)
     send(16, sid)
     if mode == 'partial':
@@ -163,8 +176,28 @@ test "a dead worker reports exit and a new generation can start" {
     }
 }
 
+/// Wait on the native process handle. Windows has no zombie state.
+fn wait_process(pid: str, terminate: bool) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("python")
+    cmd.args = ["-c", r#"
+import ctypes, sys
+kernel = ctypes.windll.kernel32
+kernel.OpenProcess.restype = ctypes.c_void_p
+kill = sys.argv[2] == 'true'
+h = ctypes.c_void_p(kernel.OpenProcess(0x100000 | int(kill), False, int(sys.argv[1])))
+if not h:
+    assert not kill and kernel.GetLastError() == 87
+else:
+    if kill:
+        assert kernel.TerminateProcess(h, 1)
+    assert kernel.WaitForSingleObject(h, 5000) == 0
+"#, pid.clone(), "$terminate"]
+    let _ = std.sys.Process.run(cmd)?
+}
+
 /// Kill the idle worker and return once it is a zombie, so the next warm cannot race its exit.
 fn kill_idle(pid: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if std.os.target() is .Windows { wait_process(pid, true)?; return }
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", "kill -9 $1 && until ps -o stat= -p $1 | grep -q Z; do sleep .01; done", "sh", pid.clone()]
     cmd.timeout_ns = 5_000_000_000
@@ -187,6 +220,7 @@ test "a worker that dies while idle is replaced before the next session" {
 
 /// Ends once the process is gone or a zombie, or fails after five seconds.
 fn gone(pid: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if std.os.target() is .Windows { wait_process(pid, false)?; return }
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", "while ps -o stat= -p $1 | grep -qv Z; do sleep .01; done", "sh", pid.clone()]
     cmd.timeout_ns = 5_000_000_000

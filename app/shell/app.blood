@@ -249,11 +249,23 @@ fn App.watch_keys(mut app: App, now: u64) needs { Services, std.sys.Stdio } {
         app.watch_exclusive(before, now)
         return
     }
+    if app.listener is .Some(.WinHook) && keys is .Denied {
+        app.name_way_out()
+        return
+    }
     match keys {
         .Denied => say("The desktop did not allow the shortcut. Open Settings, Advanced to ask again.")
         .Unavailable => say("This desktop offers no shortcuts to apps. Bind a key to `nounn --toggle` in its own settings.")
         .Waiting | .Ready | .Lost => {}
     }
+}
+
+/// Once per shortcut. A notification that cannot show leaves it to the settings window.
+fn App.name_way_out(mut app: App) needs { Services } {
+    if app.rearm.notified { return }
+    let .Some(what) = Desk.remedy(app.keys) else { return }
+    app.rearm.notified = true
+    nounn.contracts.Notify.send("Nounn", what) ?? { app.session.open = .Some(nounn.contracts.OpenMain { tab: .Permissions }) }
 }
 
 /// `before` is `.Unavailable` after a failure that the user has already heard of.

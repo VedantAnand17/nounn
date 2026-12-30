@@ -13,6 +13,11 @@
 #include <sys/stat.h>
 #include <utility>
 
+#ifdef _WIN32
+#include <intrin.h>
+#define stat _stat64
+#endif
+
 extern "C" const uint8_t vw_silero[], vw_silero_end[];
 
 #if defined(__has_feature)
@@ -61,7 +66,15 @@ void log_errors(ggml_log_level level, const char *text, void *) {
 
 /* The libraries are built for x86-64-v3. An older CPU would die on an illegal instruction. */
 bool cpu_supported() {
-#if defined(__x86_64__)
+#if defined(_WIN32) && defined(_M_X64)
+    int regs[4];
+    __cpuid(regs, 1);
+    constexpr int avx = (1 << 12) | (1 << 27) | (1 << 28) | (1 << 29); // FMA, OSXSAVE, AVX, F16C
+    if ((regs[2] & avx) != avx || (_xgetbv(0) & 6) != 6) return false;
+    __cpuidex(regs, 7, 0);
+    constexpr int avx2 = (1 << 5) | (1 << 8); // AVX2 and BMI2
+    return (regs[1] & avx2) == avx2;
+#elif defined(__x86_64__)
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
            __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("f16c");
 #else
@@ -95,9 +108,14 @@ int best_gpu(size_t need, std::string &name) {
 /* Sets the drivers up on its first call. False if there is no such file. */
 bool choose(const std::string &file, int &gpu, std::string &name) {
     /* On an RTX 3050 these shaders take 12 s to compile after each driver update and decode no faster. */
+#ifdef _WIN32
+    for (auto key : {"GGML_VK_DISABLE_COOPMAT2", "GGML_NO_BACKTRACE"})
+        if (!std::getenv(key)) _putenv_s(key, "1");
+#else
     setenv("GGML_VK_DISABLE_COOPMAT2", "1", 0);
     /* Or an abort starts gdb, which writes into the frames on stdout. */
     setenv("GGML_NO_BACKTRACE", "1", 0);
+#endif
     ggml_log_set(log_errors, nullptr);
     whisper_log_set(log_errors, nullptr);
     struct stat info;

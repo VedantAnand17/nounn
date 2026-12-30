@@ -1,0 +1,171 @@
+namespace nounn.windows.inject
+
+struct Board {
+    text: str = "mine"
+    generation: i64 = 1
+    owner: bool = false
+    transient: bool = false
+    saved: Option<str> = .None
+    elevated: bool = false
+    can_type: bool = true
+    can_paste: bool = true
+    private: bool = false
+    fail_write: bool = false
+    typed: Vec<str> = []
+    pressed: Vec<nounn.contracts.PasteChord> = []
+    restores: u64 = 0
+}
+
+service BoardCtl {
+    fn change(f: (mut Board) -> ())
+    fn board() -> Board
+}
+
+layer FakeBoard: BoardCtl, WinBoard {
+    let state: Mutex<Board> = Mutex.new(Board {})
+
+    fn change(f: (mut Board) -> ()) { state.with { mut b => f(mut b) } }
+    fn board() -> Board { state.with { mut b => b.clone() } }
+
+    fn target_elevated() -> bool { state.with { mut b => b.elevated } }
+    fn type_text(text: str) -> bool {
+        state.with { mut b =>
+            assert !b.elevated
+            if b.can_type { b.typed.push(text.clone()) }
+            b.can_type
+        }
+    }
+    fn save() -> bool {
+        state.with { mut b =>
+            assert !b.elevated && !b.can_type
+            b.saved = if b.private { .None } else { .Some(b.text.clone()) }
+            !b.private
+        }
+    }
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
+        state.with { mut b =>
+            if !transient || b.fail_write { b.saved = .None }
+            if b.fail_write { fail nounn.contracts.HostError.Failed { code: E_CLIPBOARD } }
+            b.text = text.clone()
+            b.transient = transient
+            b.owner = true
+            b.generation += 1
+            b.generation
+        }
+    }
+    fn press_paste(paste: nounn.contracts.PasteChord) -> bool {
+        state.with { mut b =>
+            assert !b.elevated && b.transient && b.owner
+            b.pressed.push(paste)
+            b.can_paste
+        }
+    }
+    fn restore(generation: i64) {
+        state.with { mut b =>
+            b.restores += 1
+            let .Some(text) = b.saved.take() else { return }
+            if b.owner && b.generation == generation {
+                b.text = move text
+                b.transient = false
+                b.generation += 1
+            }
+        }
+    }
+}
+
+bundle Rig = { std.sys.Clock.Test, FakeBoard, WinInjector }
+
+fn later(ns: u64) needs { std.sys.Clock.TestControl } { std.sys.Clock.TestControl.advance(std.time.nanos(ns)) }
+
+test "only the matching queued session cancels and typing leaves the clipboard alone" {
+    provide { Rig } {
+        nounn.contracts.Injector.start(1, "cancelled")?
+        assert try { nounn.contracts.Injector.start(2, "busy")?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == E_BUSY, _ => ?
+        }
+        assert !nounn.contracts.Injector.cancel(2) && nounn.contracts.Injector.cancel(1)
+        assert !nounn.contracts.Injector.cancel(1) && nounn.contracts.Injector.poll()? is .None
+        nounn.contracts.Injector.start(2, "Zürich 😀\r\nnext")?
+        assert BoardCtl.board().typed.is_empty()
+        assert nounn.contracts.Injector.poll()? == .Some(.Typed) && !nounn.contracts.Injector.cancel(2)
+        assert nounn.contracts.Injector.poll()? is .None && !InjectStatus.settling()
+        let b = BoardCtl.board()
+        assert b.typed == ["Zürich 😀\r\nnext"] && b.text == "mine" && b.generation == 1 && b.pressed.is_empty()
+    }
+}
+
+test "an elevated target gets a permanent copy without a keystroke" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => b.elevated = true })
+        nounn.contracts.Injector.start(1, "manual")?
+        assert nounn.contracts.Injector.poll()? == .Some(.ClipboardOnly)
+        let b = BoardCtl.board()
+        assert b.text == "manual" && !b.transient && b.pressed.is_empty() && !InjectStatus.settling()
+    }
+}
+
+test "paste finishes immediately and restore waits exactly half a second" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => b.can_type = false })
+        nounn.contracts.Injector.start(1, "Zürich 😀")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        let b = BoardCtl.board()
+        assert b.text == "Zürich 😀" && b.transient && b.pressed == [.CtrlV]
+        assert InjectStatus.settling() && !nounn.contracts.Injector.cancel(1)
+        later(499_999_999)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().restores == 0
+        assert try { nounn.contracts.Injector.start(2, "early")?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == E_BUSY, _ => ?
+        }
+        later(1)
+        assert nounn.contracts.Injector.poll()? is .None && !InjectStatus.settling()
+        assert BoardCtl.board().text == "mine" && !BoardCtl.board().transient
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().restores == 1
+    }
+}
+
+test "a newer identical copy or a different owner prevents restoration" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => b.can_type = false })
+        for changed in [true, false] {
+            BoardCtl.change({ mut b => b.text = "before" })
+            nounn.contracts.Injector.start(1, "dictated")?
+            assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+            BoardCtl.change({ mut b => if changed { b.generation += 1 } else { b.owner = false } })
+            later(RESTORE_NS)
+            assert nounn.contracts.Injector.poll()? is .None && !InjectStatus.settling()
+            assert BoardCtl.board().text == "dictated" && BoardCtl.board().saved is .None
+        }
+    }
+}
+
+test "a private clipboard is never restored and a queued paste keeps its configured chord" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => { b.can_type = false; b.private = true } })
+        InjectStatus.configure(.CtrlShiftV)
+        nounn.contracts.Injector.start(1, "one")?
+        InjectStatus.configure(.ShiftInsert)
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted) && !InjectStatus.settling()
+        nounn.contracts.Injector.start(2, "two")?
+        assert nounn.contracts.Injector.poll()? == .Some(.Pasted)
+        later(RESTORE_NS)
+        assert nounn.contracts.Injector.poll()? is .None && BoardCtl.board().restores == 0
+        assert BoardCtl.board().pressed == [.CtrlShiftV, .ShiftInsert]
+    }
+}
+
+test "a failed clipboard write frees the injector and a failed paste leaves a permanent copy" {
+    provide { Rig } {
+        BoardCtl.change({ mut b => { b.can_type = false; b.fail_write = true } })
+        nounn.contracts.Injector.start(1, "lost")?
+        assert try { let _ = nounn.contracts.Injector.poll()?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == E_CLIPBOARD, _ => ?
+        }
+        assert BoardCtl.board().pressed.is_empty() && nounn.contracts.Injector.poll()? is .None
+        BoardCtl.change({ mut b => { b.fail_write = false; b.can_paste = false } })
+        nounn.contracts.Injector.start(2, "manual")?
+        assert nounn.contracts.Injector.poll()? == .Some(.ClipboardOnly) && !InjectStatus.settling()
+        let b = BoardCtl.board()
+        assert b.text == "manual" && !b.transient && b.saved is .None && b.pressed == [.CtrlV]
+    }
+}

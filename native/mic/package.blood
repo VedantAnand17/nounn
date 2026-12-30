@@ -11,6 +11,10 @@ Package {
             include_dirs: ["csrc"]
             c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
         }
+        windows: Link {
+            c_flags: ["-D_CRT_SECURE_NO_WARNINGS"]
+            libs: ["ole32", "winmm", "avrt"]
+        }
         linux: Link {
             libs: ["m", "dl", "pthread"]
         }

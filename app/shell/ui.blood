@@ -53,7 +53,8 @@ fn Ui.alive(u: Ui) -> bool { u.window is .Some(_) }
 fn Ui.start(mut u: Ui, now: u64) -> bool needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
     if u.alive() { return true }
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Inherit
+    // A Windows child that inherits a stream gets a console window of its own.
+    options.stderr = if std.os.target() is .Windows { .Null } else { .Inherit }
     let cmd = std.sys.command(u.program)
     if u.backend is .XWayland {
         let env: Vec<str> = ["WAYLAND_DISPLAY="]

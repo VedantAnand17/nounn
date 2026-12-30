@@ -252,12 +252,12 @@ test "fonts come from the first folder that has all three" {
         provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
             let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("ui/app")?, "nounn-ui")?
             defer std.r#test.TempDir.close_quiet(move tmp)
-            let mine = "${tmp.path()}/fonts"
+            let mine = std.path.join_in(std.path.host_flavor(), tmp.path(), "fonts")
             std.sys.Fs.make_dir_all(mine)?
             std.sim.EnvCtrl.set("NOUNN_DATA_DIR", tmp.path())
             for font in FONTS {
                 assert !has_fonts(mine) && font_dir() != .Some(mine.clone())
-                std.sys.write_text("$mine/${font.1}", "")?
+                std.sys.write_text(font_file(mine, font.1), "")?
             }
             assert font_dir() == .Some(mine.clone())
             std.sim.EnvCtrl.set("NOUNN_DATA_DIR", "")

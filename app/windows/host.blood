@@ -1,0 +1,21 @@
+/// Keep the database and models under this user's local profile.
+namespace nounn.app.windows
+
+fn places() -> Option<nounn.app.shell.Places> needs { std.sys.Env, std.sys.Process } {
+    locations(std.sys.Process.self_path() ?? "")
+}
+
+fn locations(executable: str) -> Option<nounn.app.shell.Places> needs { std.sys.Env } {
+    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if !std.path.is_fully_qualified_win(local) {
+        let profile = std.sys.Env.var("USERPROFILE") ?? ""
+        if !std.path.is_fully_qualified_win(profile) { return .None }
+        local = std.path.join_in(.Windows, profile, "AppData\\Local")
+    }
+    let data = std.path.join_in(.Windows, local, "Nounn")
+    let programs = std.path.parent_in(.Windows, executable) ?? ""
+    .Some(nounn.app.shell.Places {
+        shares: if programs == "" { [] } else { [programs.clone()] }
+        programs, socket: "$data/nounn.sock", data
+    })
+}

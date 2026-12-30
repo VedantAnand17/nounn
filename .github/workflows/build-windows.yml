@@ -1,0 +1,168 @@
+name: Windows
+on:
+  push:
+    branches: [main, ci/windows-port]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [shared, workers, net]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Blood and activate MSVC x64
+        run: |
+          packaging/windows/msvc.ps1
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          curl.exe -q -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip -o $zip
+          if ((Get-FileHash $zip).Hash -ne '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914') { throw 'Blood checksum' }
+          $root = "$env:RUNNER_TEMP\blood"
+          Expand-Archive $zip $root
+          "$root\bin" >> $env:GITHUB_PATH
+          New-Item -ItemType Directory vendor/native/blood -Force
+          foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') {
+            Copy-Item "$root\$name" vendor/native/blood
+          }
+      - name: Check workspace
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          blood --version
+          # GitHub sometimes hangs up on a clone.
+          foreach ($try in 1..3) {
+            try { blood pkg fetch; break } catch { if ($try -eq 3) { throw }; Start-Sleep 10 }
+          }
+          python tools/boundaries.py
+          blood check
+          blood lint
+      - name: Verify pinned native inputs
+        run: python tools/fetch-native
+      - name: Test shared code
+        if: matrix.suite == 'shared'
+        run: |
+          New-Item -ItemType Directory build
+          cl /nologo /W4 /WX /O2 packaging/windows/test-peer.c /Febuild/test-peer.exe
+          if ($LASTEXITCODE) { exit 1 }
+          blood test --skip-tag model core ui/pill ui/main ui/app app/shell native/asr_client
+      - name: Test the Windows hook without installing it
+        if: matrix.suite == 'shared'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          clang -std=c11 -Wall -Wextra -Werror os/windows/hotkeys/state_test.c -o build/state_test.exe
+          .\build\state_test.exe
+          clang -std=c11 -Wall -Wextra -Werror os/windows/hotkeys/test.c -luser32 -o build/hook_test.exe
+          .\build\hook_test.exe
+      - name: Build the network adapter
+        if: matrix.suite == 'net'
+        run: python packaging/windows/build-archive.py
+      - name: Test Windows adapters and app
+        if: matrix.suite == 'net'
+        run: blood test os/net os/windows app/windows
+      - name: Build the Windows entry point
+        if: matrix.suite == 'net'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory bin
+          blood build nounn.app.windows.main --release -o bin/nounn.exe
+          editbin /NOLOGO /SUBSYSTEM:WINDOWS bin/nounn.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.suite == 'net'
+        with:
+          name: windows-entry
+          path: bin/nounn.exe
+          if-no-files-found: error
+      - name: Install the pinned Vulkan SDK
+        if: matrix.suite == 'workers'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = "$env:RUNNER_TEMP\sdk.exe"
+          curl.exe -q -fsSL --retry 3 https://sdk.lunarg.com/sdk/download/1.4.341.1/windows/vulkansdk-windows-X64-1.4.341.1.exe -o $sdk
+          if ((Get-FileHash $sdk).Hash -ne 'bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe') { throw 'SDK checksum' }
+          $root = 'C:\VulkanSDK\1.4.341.1'
+          $install = Start-Process $sdk -ArgumentList "--root $root --accept-licenses --default-answer --confirm-command install" -PassThru -Wait
+          if ($install.ExitCode) { throw "Vulkan SDK exited $($install.ExitCode)" }
+          "VULKAN_SDK=$root" >> $env:GITHUB_ENV
+          "$root\Bin" >> $env:GITHUB_PATH
+      - name: Build the release workers
+        if: matrix.suite == 'workers'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory bin
+          python native/whisper/build-native
+          blood build nounn.asr.main --release -o bin/nounn-asr.exe
+          blood build nounn.qwen_asr.main --release -o bin/nounn-qwen-asr.exe
+          blood build nounn.whisper.main --release -o bin/nounn-whisper.exe
+          blood build nounn.ui.app.main --release -o bin/nounn-ui.exe
+          editbin /NOLOGO /SUBSYSTEM:WINDOWS bin/nounn-ui.exe
+          python -m unittest discover -s packaging/windows
+      - name: Test speech workers
+        if: matrix.suite == 'workers'
+        run: |
+          # The immutable Whisper ABI test opens /dev/null as a readable non-model.
+          New-Item -ItemType File -Path "$((Get-Location).Drive.Name):\dev\null" -Force
+          blood test --skip-tag model native/mic native/whisper native/asr native/qwen_asr
+      - name: Test Whisper without the Vulkan loader
+        if: matrix.suite == 'workers'
+        run: |
+          packaging/windows/hide-vulkan.ps1
+          blood test --skip-tag model native/whisper
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.suite == 'workers'
+        with:
+          name: windows-workers
+          path: bin/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.suite == 'workers'
+        with:
+          name: windows-assets
+          path: |
+            vendor/native/ThirdPartyNotices.txt
+            vendor/native/blood
+            native/whisper/lib/LICENSE.whisper.cpp
+            fixtures/silero_vad.onnx
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: 'windows-{entry,workers}'
+          path: bin
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-assets
+      - name: Activate MSVC x64
+        run: packaging/windows/msvc.ps1
+      - name: Stage and verify the portable ZIP
+        run: python packaging/windows/build-zip.py bin dist
+      - name: Take away the Vulkan loader
+        run: packaging/windows/hide-vulkan.ps1
+      - name: Audit the packaged programs and run them like a user
+        run: python packaging/windows/smoke.py (Get-Item dist/*.zip)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nounn-windows-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

@@ -326,6 +326,15 @@ class PrivateCopy(unittest.TestCase):
         ):
             gate["audit_link"]("nounn", ["map", "/d/four.o"], "main", "libSystem")
 
+    @patch.object(sys, "platform", "win32")
+    def test_windows_renderer(self):
+        boundaries.audit("nounn-ui", "", "", "D3D12.dll")
+        boundaries.audit("nounn-ui", "", "T blood_win_window_open", "")
+        with self.assertRaisesRegex(ValueError, "missing renderer"):
+            boundaries.audit("nounn-ui", "", "", "user32.dll")
+        with self.assertRaisesRegex(ValueError, "forbidden"):
+            boundaries.audit("nounn", "", "T blood_win_window_open", "")
+
     def test_unused_static_member(self):
         # A neutral library filename hides a forbidden symbol even from a linker map.
         Path("unused.c").write_text("void vx_asr_decode(void) {}")

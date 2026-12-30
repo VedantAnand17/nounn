@@ -3,7 +3,7 @@ namespace nounn.app.shell
 
 const VERSION: str = "0.1.0"
 pub const DATABASE: str = "nounn: cannot open the database"
-const USAGE: str = "usage: nounn [--version | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, Nounn starts, or opens Settings if it is already running."
+const USAGE: str = "usage: nounn [--version | --open | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, Nounn starts, or opens Settings if it is already running."
 
 pub struct Places {
     /// Folder of the running program. Empty if unknown.
@@ -16,12 +16,15 @@ pub struct Places {
 
 pub fn folder(name: str) -> Option<str> needs { std.sys.Env } {
     let .Some(dir) = std.sys.Env.var(name) else { return .None }
-    if dir.starts_with("/") { .Some(dir) } else { .None }
+    if dir.starts_with("/") || (std.os.target() is .Windows && std.path.is_fully_qualified_win(dir)) { .Some(dir) } else { .None }
 }
 
 /// The program installed beside this one, or its bare name for a search on PATH.
 pub fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
     let sibling = "${p.programs}/$name"
+    if p.programs != "" && std.os.target() is .Windows && (std.sys.Fs.exists("$sibling.exe") ?? false) {
+        return "$sibling.exe"
+    }
     if p.programs != "" && (std.sys.Fs.exists(sibling) ?? false) { sibling } else { name.clone() }
 }
 
@@ -62,7 +65,7 @@ pub fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs 
 
 /// The database holds everything the user has dictated, so nobody else may enter the folder.
 pub fn Places.prepare(p: Places) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(std.path.parent(p.data) ?? "/")?
+    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), p.data) ?? "/")?
     if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700)? }
 }
 /// `NOUNN_DATA_DIR` comes before the installed folders.
@@ -93,6 +96,7 @@ fn command(flag: str, home: Option<Places>) -> u8 needs { Machine } {
     let request: Request = match flag {
         "--version" => return print("nounn $VERSION")
         "--help" => return print(USAGE)
+        "--open" => .Open
         "--toggle" => .Toggle
         "--start" => .Start
         "--stop" => .Stop

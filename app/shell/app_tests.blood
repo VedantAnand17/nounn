@@ -6,7 +6,7 @@ const NO_WHISPER: str = "/nonexistent/nounn-whisper"
 
 /// Stands in for the desktops, whose own packages decide who listens for a key.
 @derive(Copy, Eq)
-enum Display { X11, Wayland, Mac }
+enum Display { X11, Wayland, Mac, Windows }
 
 /// What a test decides about the desktop, and what it finds out.
 struct Scene {
@@ -41,6 +41,7 @@ fn route(display: Display, chord: str) -> Option<Listener> {
         .X11 => .Some(.X11)
         .Wayland => .Some(if chord == "Alt_R" { .Evdev } else { .Portal })
         .Mac => .Some(.EventTap)
+        .Windows => .Some(.WinHook)
     }
 }
 
@@ -111,7 +112,7 @@ fn doors_in(dir: str) -> Doors needs { Machine } fails { std.sys.IoError } {
     let .Some(control) = Control.open("$dir/nounn.sock")? else { fail std.sys.IoError { path: dir.clone(), kind: .WouldBlock } }
     errdefer Control.close(move control)
     // Not SIGTERM, which has to end the test runner.
-    let signals = std.sys.Signals.open([.Usr1])?
+    let signals = std.sys.Signals.open(if std.os.target() is .Windows { [.Term, .Int, .Hup] } else { [.Usr1] })?
     Doors { control: move control, signals: move signals }
 }
 

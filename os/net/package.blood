@@ -1,6 +1,7 @@
 Package {
     name: "nounn.net"
     caps: [.Clock, .Fs, .Process]
+    test_caps: [.Env]
     deps: [
         Dep { name: "nounn.contracts" }
     ]
@@ -21,7 +22,7 @@ Package {
             libs: ["archive", "bz2"]
         }
         windows: Link {
-            libs: ["archive"]
+            libs: ["archive", "bz2", "advapi32"]
         }
     }
 }

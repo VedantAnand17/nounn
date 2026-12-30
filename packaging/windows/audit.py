@@ -1,0 +1,71 @@
+"""Fail the release if a program could not start, or would open a console, on a fresh Windows."""
+
+import re
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+# Windows system libraries and the Universal CRT. Everything else has to be in the folder.
+SYSTEM = re.compile(
+    r"(?:advapi32|bcrypt|cfgmgr32|comctl32|comdlg32|crypt32|d3d12|dbghelp|dcomp|"
+    r"dwrite|dwmapi|dxgi|gdi32|imm32|iphlpapi|kernel32|ntdll|ole32|oleaut32|"
+    r"powrprof|psapi|rpcrt4|secur32|setupapi|shell32|shlwapi|user32|userenv|"
+    r"version|winmm|ws2_32|wtsapi32|avrt|ucrtbase|msvcrt|normaliz|"
+    r"api-ms-win-(?:core|crt)-[a-z0-9-]+)\.dll",
+    re.IGNORECASE,
+)
+# Comes with the graphics driver, so only a delayed import may name it.
+VULKAN = "vulkan-1.dll"
+WINDOWS_GUI, WINDOWS_CUI = 2, 3
+# Explorer opens a console for any other program.
+WINDOWED = ("nounn.exe", "nounn-ui.exe")
+
+
+def subsystem(program):
+    data = program.read_bytes()
+    (pe,) = struct.unpack_from("<I", data, 0x3C)
+    if data[pe : pe + 4] != b"PE\0\0":
+        raise ValueError(f"{program} is not a Windows program")
+    return struct.unpack_from("<H", data, pe + 24 + 68)[0]
+
+
+def imports(binary):
+    """The libraries needed to start, and those that load on first use."""
+    output = subprocess.check_output(["dumpbin", "/dependents", binary], text=True)
+    start, _, later = output.partition("delay load dependencies")
+    return [
+        [
+            n.lower()
+            for n in re.findall(
+                r"^\s*(\S+\.dll)\s*$", part, re.IGNORECASE | re.MULTILINE
+            )
+        ]
+        for part in (start, later)
+    ]
+
+
+def audit(folder):
+    shipped = {p.name.lower() for p in folder.glob("*.dll")}
+    programs = sorted(folder.glob("*.exe"))
+    if not programs:
+        raise ValueError(f"no programs in {folder}")
+    for binary in [*programs, *sorted(folder.glob("*.dll"))]:
+        start, later = imports(binary)
+        print(f"{binary.name} imports {', '.join(start)}; later {', '.join(later)}")
+        missing = [n for n in start if n not in shipped and not SYSTEM.fullmatch(n)]
+        if not start or missing:
+            raise ValueError(f"{binary.name} needs {missing or 'nothing at all'}")
+        if (VULKAN in later) != (binary.name == "nounn-whisper.exe"):
+            raise ValueError(f"unexpected Vulkan import in {binary.name}")
+    for program in programs:
+        kind = subsystem(program)
+        print(f"{program.name} has PE subsystem {kind}", flush=True)
+        if kind != (WINDOWS_GUI if program.name in WINDOWED else WINDOWS_CUI):
+            raise ValueError(f"{program.name} has the wrong PE subsystem {kind}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: audit.py UNPACKED_RELEASE")
+    audit(Path(sys.argv[1]))

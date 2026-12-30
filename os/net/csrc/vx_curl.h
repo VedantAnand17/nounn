@@ -1,4 +1,5 @@
 // System curl. This file shares the worker and lifetime machinery in vx_archive.c.
+#ifndef _WIN32
 #include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -13,13 +14,18 @@
 #define BODY_ARG "@/proc/self/fd/3"
 #endif
 
+#endif
+
 enum { MAX_BODY = 1048576, MAX_DIAG = 16384 };
 
+#ifndef _WIN32
 static uint64_t milliseconds(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+
+#endif
 
 static bool visible(const char *s) {
     for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
@@ -63,6 +69,9 @@ static bool loopback(const char *s) {
     return false;
 }
 
+#ifdef _WIN32
+#include "vx_win_curl.h"
+#else
 static bool runnable(const char *path) {
     struct stat st;
     return !stat(path, &st) && S_ISREG(st.st_mode) && !access(path, X_OK);
@@ -297,6 +306,8 @@ done:
     return finish(j, ok ? DONE : FAILED);
 }
 
+#endif
+
 uint64_t vx_curl_start(const char *program, size_t pn, const char *url, size_t un,
                        const char *data, size_t dn, const char *key, size_t kn,
                        uint64_t limit, int32_t post) {
@@ -333,7 +344,11 @@ uint64_t vx_response(uint64_t handle, unsigned char *out, size_t cap) {
 // Test hook. Tests have no other way to change what the process inherited. An empty value removes the name.
 int32_t vx_test_setenv(const char *name, size_t nn, const char *value, size_t vn) {
     char *key = copy_string(name, nn), *text = copy_string(value, vn);
+#ifdef _WIN32
+    int rc = key && text ? _putenv_s(key, text) : -1;
+#else
     int rc = key && text ? (*text ? setenv(key, text, 1) : unsetenv(key)) : -1;
+#endif
     free(key);
     free(text);
     return rc;

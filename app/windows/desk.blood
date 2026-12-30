@@ -1,0 +1,83 @@
+namespace nounn.app.windows
+
+const FIRST_CHORD: str = "Alt_R"
+/// Names the way out, because the key itself does nothing here.
+const ALTGR: str = "Right Alt is AltGr on this keyboard layout (used for ₹, € or @). Switch your shortcut to F8 (or Right Ctrl) in Settings -> General."
+const CONTROL_POLL_NS: u64 = 100_000_000
+
+fn listener(chord: str) -> Option<nounn.app.shell.Listener> {
+    if nounn.windows.hotkeys.key_code(chord) is .Some(_) { .Some(.WinHook) } else { .None }
+}
+
+fn label(chord: str) -> str {
+    match nounn.windows.hotkeys.key_code(chord) ?? 0 {
+        0xa5 => "Right Alt"
+        0xa4 => "Left Alt"
+        0xa3 => "Right Ctrl"
+        0xa2 => "Left Ctrl"
+        0xa1 => "Right Shift"
+        0xa0 => "Left Shift"
+        0x5c => "Right Win"
+        0x5b => "Left Win"
+        _ => chord.clone()
+    }
+}
+
+/// AltGr stays with the application in focus, so a shortcut on it is as good as denied.
+fn key_state() -> nounn.app.shell.KeyState needs { nounn.windows.hotkeys.HookStatus } {
+    match nounn.windows.hotkeys.HookStatus.status() {
+        .Waiting => .Waiting
+        .Ready => if nounn.windows.hotkeys.HookStatus.altgr_seen() { .Denied } else { .Ready }
+        .Lost => .Lost
+    }
+}
+
+layer WinDesk: nounn.app.shell.Desk needs {
+    nounn.windows.hotkeys.HookStatus, nounn.windows.inject.WinBoard, nounn.windows.inject.InjectStatus
+    nounn.windows.tray.TrayStatus
+} {
+    fn configure(paste: nounn.contracts.PasteChord) { nounn.windows.inject.InjectStatus.configure(paste) }
+    fn listener(chord: str) -> Option<nounn.app.shell.Listener> { listener(chord) }
+    fn barred(_l: nounn.app.shell.Listener) -> Option<str> { .None }
+    fn label(chord: str) -> str { label(chord) }
+    fn advice() -> str { "That key cannot be a shortcut. Try Right Alt or F8." }
+    fn remedy(state: nounn.app.shell.KeyState) -> Option<str> {
+        match state {
+            .Waiting | .Ready => .None
+            .Denied => .Some(ALTGR)
+            .Lost | .Unavailable => .Some("The shortcut stopped. Retry it in Settings, Advanced, or use the tray icon.")
+        }
+    }
+    fn keys() -> nounn.app.shell.KeyState { key_state() }
+    fn cancelled() -> bool { nounn.windows.hotkeys.HookStatus.cancelled() }
+    fn settling() -> bool { nounn.windows.inject.InjectStatus.settling() }
+    fn permission(kind: nounn.contracts.Permission) -> nounn.contracts.PermissionState {
+        match kind {
+            .Microphone => .Granted
+            .Accessibility => .NotNeeded
+            .InputMonitoring => match key_state() {
+                .Waiting => .Unknown
+                .Ready => .Granted
+                .Lost | .Denied | .Unavailable => .Denied
+            }
+        }
+    }
+    fn ask(_kind: nounn.contracts.Permission) -> bool { false }
+    fn visible() -> bool { nounn.windows.tray.TrayStatus.visible() }
+
+    fn copy(text: str) -> nounn.app.shell.CopyStart {
+        let _ = nounn.windows.inject.WinBoard.write(text, false) ?? return .Refused { why: "The clipboard did not take the text." }
+        .Began { job: 0 }
+    }
+    fn copied(_job: u64) -> Option<bool> { .Some(true) }
+    fn drop_copy(_job: u64) {}
+    fn clipboard_fd() -> Option<i32> { .None }
+
+    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } {
+        // Win32 waits on the hook event and messages. Recheck control sockets on a bounded timer.
+        let limit = if fds.is_empty() { timeout_ns } else {
+            Option.Some(std.num.min(timeout_ns ?? CONTROL_POLL_NS, CONTROL_POLL_NS))
+        }
+        nounn.windows.tray.TrayStatus.wait(nounn.windows.hotkeys.HookStatus.wake_handle(), limit)
+    }
+}

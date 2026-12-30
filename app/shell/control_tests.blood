@@ -1,15 +1,16 @@
 /// The command socket, and what `nounn` picks from the folders it is given.
 namespace nounn.app.shell
 
-/// Files of one test. Inside the package, so that a crash leaves nothing elsewhere.
+/// Keep the socket and its private staging name under the Unix socket path limit.
 fn scratch() -> std.r#test.TempDir needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.r#test.TempDir.new_in(std.sys.Fs.resolve("app/shell")?, "nounn-app")?
+    let base = std.sys.Fs.resolve("app/shell")?
+    std.r#test.TempDir.new_in(if !(std.os.target() is .Windows) && base.len() > 55 { "/tmp" } else { base }, "nounn-app")?
 }
 
-fn send(path: str, text: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
-    let fd = std.sys.Unix.connect(path)?
+fn send(path: str, text: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let (fd, prefix) = dial(path)?
     errdefer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.send(fd, text)?
+    if text != "" { std.sys.Net.send(fd, "$prefix$text")? }
     move fd
 }
 
@@ -30,7 +31,18 @@ test "the socket is private, passes every request and allows one Nounn instance"
         std.sys.write_text(path, "")?
         let .Some(c) = Control.open(path)? else { assert false; return }
         defer Control.close(move c)
-        assert std.sys.Fs.lstat(path)?.mode & 0o777 == 0o600
+        if std.os.target() is .Windows {
+            let (fd, prefix) = dial(path)?
+            defer std.sys.Net.close_quiet(move fd)
+            assert prefix != ""
+            std.sys.Net.send(fd, "wrong toggle\n")?
+            assert c.receive(0).is_empty()
+            let reply = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_upto(fd, mut reply, 64)?
+            assert reply.to_str()? == "unknown\n"
+        } else {
+            assert std.sys.Fs.lstat(path)?.mode & 0o777 == 0o600
+        }
         let second = Control.open(path)?
         assert second is .None
         if move second is .Some(other) { Control.close(move other) }
@@ -47,13 +59,21 @@ test "the socket is private, passes every request and allows one Nounn instance"
 /// A daemon that gives each client the next answer.
 const DAEMON: str = r#"
 import socket, sys
-s = socket.socket(socket.AF_UNIX)
-s.bind(sys.argv[1])
+prefix = b""
+if sys.platform == "win32":
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    prefix = b"test "
+    with open(sys.argv[1], "w") as out:
+        out.write(f"{s.getsockname()[1]} test\n")
+else:
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(sys.argv[1])
 s.listen()
 print("ready", flush=True)
 for answer in (b"ok\n", b"unknown\n", b""):
     c = s.accept()[0]
-    assert c.recv(16) == b"toggle\n"
+    assert c.recv(16) == prefix + b"toggle\n"
     c.sendall(answer)
     c.close()
 "#
@@ -63,7 +83,7 @@ test "tell waits for the answer" {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = "${tmp.path()}/nounn.sock"
-        let cmd = std.sys.command("python3")
+        let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "python3" })
         cmd.args = ["-c", DAEMON, path.clone()]
         let daemon = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
         defer std.sys.IoChild.abort(move daemon)
@@ -116,7 +136,10 @@ test "an installed catalog wins over the working folder, and the data folder is 
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
             let root = tmp.path()
-            let p = Places { programs: "$root/usr/bin", shares: ["$root/usr/bin/../share/nounn"], data: "$root/share/nounn", socket: "" }
+            // Spelled as the host does, because that is how the real one arrives.
+            let host = std.path.host_flavor()
+            let data = std.path.join_in(host, std.path.join_in(host, root, "share"), "nounn")
+            let p = Places { programs: "$root/usr/bin", shares: ["$root/usr/bin/../share/nounn"], data, socket: "" }
             std.sys.Fs.make_dir_all(p.programs)?
             // Not beside the program: whatever this machine offers, which in a checkout is the source.
             assert p.catalog() is .Some(_)
@@ -132,7 +155,11 @@ test "an installed catalog wins over the working folder, and the data folder is 
             assert p.program("nounn-ui") == "$root/usr/bin/nounn-ui"
             p.prepare()?
             p.prepare()?
-            assert std.sys.Fs.lstat(p.data)?.mode & 0o777 == 0o700
+            if std.os.target() is .Windows {
+                assert std.sys.Fs.lstat(p.data)?.kind == .Dir
+                std.sys.write_text("$root/usr/bin/nounn-ui.exe", "")?
+                assert p.program("nounn-ui") == "$root/usr/bin/nounn-ui.exe"
+            } else { assert std.sys.Fs.lstat(p.data)?.mode & 0o777 == 0o700 }
         }
     }
 }
@@ -172,10 +199,14 @@ test "the sherpa worker starts beside the speech detector, wherever Nounn is ins
             let model = std.sys.Fs.read("fixtures/silero_vad.onnx")?
             std.sys.Fs.write("$root/opt/nounn/share/nounn/silero_vad.onnx", model)?
             // Stands in for nounn-asr, which looks in its working folder first.
-            std.sys.write_text("$root/opt/nounn/bin/nounn-asr", "#!/bin/sh\n[ -f ./silero_vad.onnx ] && echo here\n")?
-            let chmod = std.sys.command("chmod")
-            chmod.args = ["755", "$root/opt/nounn/bin/nounn-asr"]
-            let _ = std.sys.Process.run(chmod)?
+            if std.os.target() is .Windows {
+                windows_peer("$root/opt/nounn/bin/nounn-asr.exe", "asr")?
+            } else {
+                std.sys.write_text("$root/opt/nounn/bin/nounn-asr", "#!/bin/sh\n[ -f ./silero_vad.onnx ] && echo here\n")?
+                let chmod = std.sys.command("chmod")
+                chmod.args = ["755", "$root/opt/nounn/bin/nounn-asr"]
+                let _ = std.sys.Process.run(chmod)?
+            }
             let workers = p.workers(p.detector())
             let found = std.sys.Process.run(workers.asr)?
             assert found.stdout == "here\n"
@@ -186,4 +217,15 @@ test "the sherpa worker starts beside the speech detector, wherever Nounn is ins
             assert bare.asr.cwd == "" && bare.qwen.cwd == ""
         }
     }
+}
+
+/// True until it is reaped as well.
+fn alive(pid: str) -> bool needs { std.sys.Process } {
+    if std.os.target() is .Windows {
+        let id = std.num.parse_u64(pid) ?? return false
+        return try { std.sys.Process.kill(id, 0)?; true } catch { std.os.Errno { .. } => false }
+    }
+    let cmd = std.sys.command("kill")
+    cmd.args = ["-0", pid.clone()]
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.Nonzero { .. } => false, std.sys.IoError { .. } => { assert false; false } }
 }

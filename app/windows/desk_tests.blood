@@ -1,0 +1,128 @@
+namespace nounn.app.windows
+
+test "the hook listens for the default and Settings shows each sided key by name" {
+    assert FIRST_CHORD == "Alt_R" && listener(FIRST_CHORD) == .Some(.WinHook)
+    let names: [(str, str); 8] = [
+        ("Alt_R", "Right Alt"), ("Alt_L", "Left Alt")
+        ("Control_R", "Right Ctrl"), ("Control_L", "Left Ctrl")
+        ("Shift_R", "Right Shift"), ("Shift_L", "Left Shift")
+        ("Super_R", "Right Win"), ("Super_L", "Left Win")
+    ]
+    for (stored, friendly) in names {
+        assert label(stored) == friendly && label(friendly) == friendly
+        assert listener(stored) == .Some(.WinHook) && listener(friendly) == .Some(.WinHook)
+    }
+    for key in ["Pause", "Insert", "F8", "F24"] { assert listener(key) == .Some(.WinHook) && label(key) == key }
+    for key in ["Ctrl+Alt+D", "A", "F25", ""] { assert listener(key) is .None }
+}
+
+test "the hook and injector use exactly the same injected key tag" {
+    provide { std.sys.Host } {
+        let tag = "#define VX_INJECT_TAG UINT32_C(0x564f5850)"
+        for file in ["os/windows/hotkeys/state.h", "os/windows/inject/inject.c"] {
+            assert std.sys.Fs.read_text(file)?.lines().any({ line => line == tag })
+        }
+    }
+}
+
+test "the Windows hook and macOS tap use the same edge queue" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("os/windows/hotkeys/hotkey_queue.h")? == std.sys.Fs.read_text("os/macos/hotkeys/hotkey_queue.h")?
+    }
+}
+
+test "data stays in the local profile and installed assets are beside the executable" {
+    provide { std.sys.Env.Test, std.sys.Process.Test } {
+        assert places() is .None
+        std.sys.Env.Test.set("USERPROFILE", "C:\\Users\\Jo")
+        std.sys.Env.Test.set("LOCALAPPDATA", "relative")
+        let .Some(p) = places() else { assert false; return }
+        assert p.data == "C:\\Users\\Jo\\AppData\\Local\\Nounn" && p.socket == "${p.data}/nounn.sock"
+        assert p.programs == "" && p.shares.is_empty()
+        std.sys.Env.Test.set("LOCALAPPDATA", "D:\\Local Data")
+        let .Some(q) = locations("C:\\Program Files\\Nounn\\nounn.exe") else { assert false; return }
+        assert q.data == "D:\\Local Data\\Nounn" && q.socket == "${q.data}/nounn.sock"
+        assert q.programs == "C:\\Program Files\\Nounn" && q.shares == [q.programs.clone()]
+    }
+}
+
+struct Desktop {
+    hook: nounn.windows.hotkeys.HookState = .Waiting
+    altgr: bool = false
+    waits: Vec<Option<u64>> = []
+    paste: nounn.contracts.PasteChord = .CtrlV
+    copy: str = ""
+}
+
+service DesktopCtl {
+    fn change(f: (mut Desktop) -> ())
+    fn read() -> Desktop
+}
+
+layer FakeDesktop: DesktopCtl, nounn.windows.hotkeys.HookStatus, nounn.windows.inject.WinBoard,
+    nounn.windows.inject.InjectStatus, nounn.windows.tray.TrayStatus {
+    let state: Mutex<Desktop> = Mutex.new(Desktop {})
+    fn change(f: (mut Desktop) -> ()) { state.with { mut d => f(mut d) } }
+    fn read() -> Desktop { state.with { mut d => d.clone() } }
+    fn status() -> nounn.windows.hotkeys.HookState { state.with { mut d => d.hook } }
+    fn cancelled() -> bool { true }
+    fn wake_handle() -> u64 { 0x1234567887654321 }
+    fn altgr_seen() -> bool { state.with { mut d => d.altgr } }
+    fn visible() -> bool { true }
+    fn wait(wake_handle: u64, timeout_ns: Option<u64>) {
+        assert wake_handle == 0x1234567887654321
+        state.with { mut d => d.waits.push(timeout_ns) }
+    }
+    fn settling() -> bool { true }
+    fn configure(paste: nounn.contracts.PasteChord) { state.with { mut d => d.paste = paste } }
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
+        assert !transient
+        if text == "" { fail .DeviceLost }
+        state.with { mut d => d.copy = text.clone() }
+        1
+    }
+    fn save() -> bool { assert false; false }
+    fn restore(_generation: i64) { assert false }
+    fn target_elevated() -> bool { assert false; false }
+    fn type_text(_text: str) -> bool { assert false; false }
+    fn press_paste(_paste: nounn.contracts.PasteChord) -> bool { assert false; false }
+}
+
+test "control sockets bound idle waits without extending short deadlines" {
+    provide { FakeDesktop, WinDesk } {
+        nounn.app.shell.Desk.wait([], .None)?
+        nounn.app.shell.Desk.wait([5], .None)?
+        nounn.app.shell.Desk.wait([5], .Some(500_000_000))?
+        nounn.app.shell.Desk.wait([5], .Some(15_000_000))?
+        nounn.app.shell.Desk.wait([], .Some(500_000_000))?
+        assert DesktopCtl.read().waits == [.None, .Some(100_000_000), .Some(100_000_000), .Some(15_000_000), .Some(500_000_000)]
+    }
+}
+
+test "Settings and the notice say that AltGr blocks the key until a plain key works" {
+    provide { FakeDesktop, WinDesk } {
+        DesktopCtl.change({ mut d => { d.hook = .Ready; d.altgr = true } })
+        assert nounn.app.shell.Desk.keys() is .Denied && nounn.app.shell.Desk.permission(.InputMonitoring) is .Denied
+        assert nounn.app.shell.Desk.remedy(.Denied) == .Some("Right Alt is AltGr on this keyboard layout (used for ₹, € or @). Switch your shortcut to F8 (or Right Ctrl) in Settings -> General.")
+        DesktopCtl.change({ mut d => d.altgr = false })
+        assert nounn.app.shell.Desk.keys() is .Ready && nounn.app.shell.Desk.permission(.InputMonitoring) is .Granted
+    }
+}
+
+test "the desktop reports hook state and forwards copies without sending keys" {
+    provide { FakeDesktop, WinDesk } {
+        assert nounn.app.shell.Desk.keys() is .Waiting && nounn.app.shell.Desk.permission(.InputMonitoring) is .Unknown
+        DesktopCtl.change({ mut d => d.hook = .Ready })
+        assert nounn.app.shell.Desk.keys() is .Ready && nounn.app.shell.Desk.permission(.InputMonitoring) is .Granted
+        assert nounn.app.shell.Desk.permission(.Accessibility) is .NotNeeded && nounn.app.shell.Desk.permission(.Microphone) is .Granted
+        DesktopCtl.change({ mut d => d.hook = .Lost })
+        assert nounn.app.shell.Desk.keys() is .Lost && nounn.app.shell.Desk.permission(.InputMonitoring) is .Denied
+        assert nounn.app.shell.Desk.visible() && nounn.app.shell.Desk.cancelled() && nounn.app.shell.Desk.settling()
+        nounn.app.shell.Desk.configure(.CtrlShiftV)
+        assert DesktopCtl.read().paste is .CtrlShiftV
+        assert nounn.app.shell.Desk.clipboard_fd() is .None && nounn.app.shell.Desk.copy("") is .Refused
+        let .Began { job } = nounn.app.shell.Desk.copy("Zürich 😀") else { assert false; return }
+        assert DesktopCtl.read().copy == "Zürich 😀" && nounn.app.shell.Desk.copied(job) == .Some(true)
+        nounn.app.shell.Desk.drop_copy(job)
+    }
+}

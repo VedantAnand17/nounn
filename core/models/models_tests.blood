@@ -80,7 +80,7 @@ priv fn pair() -> Inventory fails { StoreError } {
 }
 
 test "a damaged model does not hide later models and downloads again" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
         for damage in ["short", "missing", "renamed", "extra", "link"] {
             let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "damaged")?
             defer std.r#test.TempDir.close_quiet(move tmp)
@@ -90,7 +90,7 @@ test "a damaged model does not hide later models and downloads again" {
             std.sys.Fs.create_dir(healthy)?
             std.sys.write_text("${healthy}/one.bin", "abc")?
             if damage == "link" {
-                std.sys.Fs.symlink(healthy, base)?
+                test_link(healthy, base, true)?
             } else {
                 std.sys.Fs.create_dir(base)?
                 if damage != "missing" {
@@ -117,7 +117,7 @@ test "a damaged model does not hide later models and downloads again" {
 }
 
 test "an unusable partial is dropped without hiding later models" {
-    provide { std.sys.SystemFs } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
         let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "unusable")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
@@ -126,7 +126,7 @@ test "an unusable partial is dropped without hiding later models" {
         std.sys.write_text("${root}/whisper-second/one.bin", "abc")?
         std.sys.write_text("${root}/keep", "ab")?
         for kind in ["oversize", "link"] {
-            if kind == "link" { std.sys.Fs.symlink("${root}/keep", part)? } else { std.sys.write_text(part, "too long")? }
+            if kind == "link" { test_link("${root}/keep", part)? } else { std.sys.write_text(part, "too long")? }
             let inv = pair()?
             inv.recover(root)?
             assert inv.rows()[0].state is .Absent && inv.rows()[1].state is .Installed

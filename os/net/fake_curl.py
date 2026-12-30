@@ -32,6 +32,36 @@ ADDED = (
 )
 
 
+def windows_download(args, scenario):
+    assert args[args.index("--output") + 1] == "-"
+    assert (
+        args[args.index("--write-out") + 1]
+        == "%{stderr}%{http_code}:%header{content-range}"
+    )
+    offset = int(args[args.index("--continue-at") + 1])
+    if scenario == "overflow":
+        os.write(1, b"a" * 5000)
+        return 1
+    if scenario == "interrupt":
+        assert not offset
+        os.write(1, b"a")
+        return 18
+    if offset:
+        assert offset == 1
+        if scenario == "range416":
+            os.write(2, b"416:")
+            return 22
+        if scenario == "restart":
+            return 33
+        os.write(1, b"bc" if scenario == "resume" else b"zz")
+        os.write(2, b"206:bytes 1-2/3" if scenario == "resume" else b"206:bytes 0-1/3")
+    else:
+        assert scenario in ("restart", "wrong", "range416")
+        os.write(1, b"abc")
+        os.write(2, b"200:")
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
     assert args[0] == "-q"
@@ -39,17 +69,22 @@ def main() -> int:
     local = args[-1].startswith("http://")
     assert args[args.index("--proto") + 1] == ("=http" if local else "=https")
     assert args[-2] == "--url"
-    assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["LC_ALL"] == "C"
     seen = set(os.environ) - ADDED - (set() if local else PASSED)
-    assert seen == {"PATH", "LC_ALL"}
+    if os.name == "nt":
+        assert seen == {"SYSTEMROOT"}
+    else:
+        assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["LC_ALL"] == "C"
+        assert seen == {"PATH", "LC_ALL"}
     scenario = args[-1].rsplit("/", 1)[1]
     if "--output" in args:
         assert "--location" in args and "--silent" in args
         assert args[args.index("--max-redirs") + 1] == "5"
         assert args[args.index("--proto-redir") + 1] == "=https"
-        assert args[args.index("--continue-at") + 1] == "-"
         assert args[args.index("--max-time") + 1] == "1800"
         assert args[args.index("--max-filesize") + 1] == "3"
+        if os.name == "nt":
+            return windows_download(args, scenario)
+        assert args[args.index("--continue-at") + 1] == "-"
         part = Path(args[args.index("--output") + 1])
         if scenario == "overflow":
             part.write_bytes(b"a" * 5000)
@@ -84,13 +119,20 @@ def main() -> int:
     assert not any("private" in arg for arg in args)
     assert not any("authorization" in arg.lower() for arg in args)
     auth = 'header = "Authorization: Bearer private\\"a\\\\b"\n'
-    assert sys.stdin.read() == ("" if scenario == "keyless" else auth)
-    body = Path(args[args.index("--data-binary") + 1].removeprefix("@"))
-    assert stat.S_IMODE(body.stat().st_mode) == 0o600 and body.stat().st_nlink == 0
-    assert body.read_bytes() == b'{"private":"body"}'
+    expected = "" if scenario == "keyless" else auth
+    if os.name == "nt":
+        assert (
+            sys.stdin.read() == expected + r'data-raw = "{\"private\":\"body\"}"' + "\n"
+        )
+    else:
+        assert sys.stdin.read() == expected
+        body = Path(args[args.index("--data-binary") + 1].removeprefix("@"))
+        assert stat.S_IMODE(body.stat().st_mode) == 0o600 and body.stat().st_nlink == 0
+        assert body.read_bytes() == b'{"private":"body"}'
     if scenario == "environment":
-        assert {k: os.environ.get(k) for k in PASSED} == {
-            k: f"value of {k}" for k in PASSED
+        keys = {k.upper() for k in PASSED} if os.name == "nt" else PASSED
+        assert {k: os.environ.get(k) for k in keys} == {
+            k: f"value of {k}" for k in keys
         }
     if scenario == "timeout":
         time.sleep(2)

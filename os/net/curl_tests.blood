@@ -93,22 +93,33 @@ test "curl inherits proxies and certificate stores and no other variable" {
 }
 
 test "curl is found in the absolute folders of PATH and falls back to /usr/bin" {
-    provide { VxArchive, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "path")?
-        defer std.r#test.TempDir.close_quiet(move temp)
-        defer { let _ = VxArchive.test_setenv("PATH", "/usr/local/bin:/usr/bin:/bin") }
-        // Neither a folder nor a file without the execute bit is a program.
-        for folder in ["folder", "plain", "good"] { std.sys.Fs.create_dir_mode(temp.join(folder)?, 0o700)? }
-        std.sys.Fs.create_dir_mode(temp.join("folder/curl")?, 0o700)?
-        std.sys.write_text(temp.join("plain/curl")?, "")?
-        std.sys.Fs.symlink(std.sys.Fs.resolve("os/net/fake_curl.py")?, temp.join("good/curl")?)?
-        let root = temp.path()
-        assert VxArchive.test_setenv("PATH", "::os/net:/nonexistent:${root}/folder:${root}/plain:${root}/good:/usr/bin") == 0
-        assert fake_post("curl", "https://host/200")
-        // The system curl runs, and nothing listens on port 1.
-        for path in ["", "relative:/nonexistent"] {
-            assert VxArchive.test_setenv("PATH", path) == 0
+    provide { VxArchive, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemEnv } {
+        if std.os.target() is .Windows {
+            // A hostile PATH cannot redirect credentials to another curl.exe.
+            let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "path")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            std.sys.write_text(temp.join("curl.exe")?, "invalid executable")?
+            let original = std.sys.Env.var("PATH") ?? ""
+            defer { let _ = VxArchive.test_setenv("PATH", original) }
+            assert VxArchive.test_setenv("PATH", temp.path()) == 0
             assert !fake_post("curl", "http://127.0.0.1:1/200")
+        } else {
+            let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("os/net")?, "path")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            defer { let _ = VxArchive.test_setenv("PATH", "/usr/local/bin:/usr/bin:/bin") }
+            // Neither a folder nor a file without the execute bit is a program.
+            for folder in ["folder", "plain", "good"] { std.sys.Fs.create_dir_mode(temp.join(folder)?, 0o700)? }
+            std.sys.Fs.create_dir_mode(temp.join("folder/curl")?, 0o700)?
+            std.sys.write_text(temp.join("plain/curl")?, "")?
+            std.sys.Fs.symlink(std.sys.Fs.resolve("os/net/fake_curl.py")?, temp.join("good/curl")?)?
+            let root = temp.path()
+            assert VxArchive.test_setenv("PATH", "::os/net:/nonexistent:${root}/folder:${root}/plain:${root}/good:/usr/bin") == 0
+            assert fake_post("curl", "https://host/200")
+            // The system curl runs, and nothing listens on port 1.
+            for path in ["", "relative:/nonexistent"] {
+                assert VxArchive.test_setenv("PATH", path) == 0
+                assert !fake_post("curl", "http://127.0.0.1:1/200")
+            }
         }
     }
 }

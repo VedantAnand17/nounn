@@ -1,0 +1,131 @@
+namespace nounn.windows.hotkeys
+
+struct Driver {
+    available: bool = true
+    altgr: bool = false
+    edges: Vec<i32> = []
+    code: u32 = 0
+    take_altgr: bool = false
+}
+
+service HookCtl {
+    fn change(f: (mut Driver) -> ())
+    fn binding() -> (u32, bool)
+}
+
+layer FakeHook: Hook, HookCtl {
+    let state: Mutex<Driver> = Mutex.new(Driver {})
+    fn change(f: (mut Driver) -> ()) { state.with { mut d => f(mut d) } }
+    fn binding() -> (u32, bool) { state.with { mut d => (d.code, d.take_altgr) } }
+    fn open(code: u32, take_altgr: bool) -> u64 {
+        state.with { mut d =>
+            assert d.code == 0
+            if !d.available { return 0 }
+            d.code = code
+            d.take_altgr = take_altgr
+            7
+        }
+    }
+    fn wake(hook: u64) -> u64 { assert hook == 7; 0x1234567887654321 }
+    fn last_was_altgr(hook: u64) -> bool { assert hook == 7; state.with { mut d => d.altgr } }
+    fn next(hook: u64) -> i32 {
+        assert hook == 7
+        state.with { mut d => if d.edges.is_empty() { 0 } else { d.edges.remove(0) ?? 0 } }
+    }
+    fn close(hook: u64) {
+        assert hook == 7
+        state.with { mut d =>
+            assert d.code != 0
+            d.code = 0
+            d.edges = []
+            d.altgr = false
+        }
+    }
+}
+
+test "stored and displayed key names map to the sided Windows keys" {
+    let keys: [(str, str, u32); 8] = [
+        ("Alt_R", "Right Alt", 165), ("Alt_L", "Left Alt", 164)
+        ("Control_R", "Right Ctrl", 163), ("Control_L", "Left Ctrl", 162)
+        ("Shift_R", "Right Shift", 161), ("Shift_L", "Left Shift", 160)
+        ("Super_R", "Right Win", 92), ("Super_L", "Left Win", 91)
+    ]
+    for (stored, label, code) in keys {
+        assert key_code(stored) == .Some(code) && key_code(label) == .Some(code)
+    }
+    assert key_code(" pause ") == .Some(19) && key_code("Insert") == .Some(45)
+    for i in 1..=24 { assert key_code("f$i") == .Some(111 + i.to_u32()) }
+    for bad in ["", "A", "Alt", "Ctrl+V", "F0", "F25", "F01", "Numpad 0"] { assert key_code(bad) is .None }
+}
+
+test "AltGr can wake the app without an edge and the event handle keeps its high bits" {
+    provide { FakeHook, HookHotkeys(false) } {
+        assert HookStatus.status() is .Waiting && HookStatus.wake_handle() == 0 && !HookStatus.altgr_seen()
+        nounn.contracts.Hotkeys.bind("Alt_R")?
+        assert HookCtl.binding() == (0xa5, false) && HookStatus.status() is .Ready
+        assert HookStatus.wake_handle() == 0x1234567887654321 && nounn.contracts.Hotkeys.wake_fd() is .None
+        HookCtl.change({ mut d => d.altgr = true })
+        assert nounn.contracts.Hotkeys.poll() is .None && HookStatus.altgr_seen() && !HookStatus.cancelled()
+        HookCtl.change({ mut d => { d.altgr = false; d.edges = [1, 2] } })
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down) && !HookStatus.altgr_seen()
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Up) && nounn.contracts.Hotkeys.poll() is .None
+    }
+}
+
+test "AltGr is remembered when the same key is bound again, until Right Alt is a plain Alt or another key is chosen" {
+    provide { FakeHook, HookHotkeys(false) } {
+        nounn.contracts.Hotkeys.bind("Alt_R")?
+        HookCtl.change({ mut d => d.altgr = true })
+        nounn.contracts.Hotkeys.bind("Right Alt")?
+        assert HookStatus.altgr_seen()
+        HookCtl.change({ mut d => d.edges = [1, 2] })
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down) && !HookStatus.altgr_seen()
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Up)
+        HookCtl.change({ mut d => d.altgr = true })
+        nounn.contracts.Hotkeys.bind("F8")?
+        assert !HookStatus.altgr_seen()
+    }
+}
+
+test "the next press waits for acknowledgement after a desktop switch" {
+    provide { FakeHook, HookHotkeys(true) } {
+        nounn.contracts.Hotkeys.bind("Right Alt")?
+        assert HookCtl.binding() == (0xa5, true)
+        HookCtl.change({ mut d => d.edges = [1, -1, 1, 2] })
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down)
+        assert nounn.contracts.Hotkeys.poll() is .None && nounn.contracts.Hotkeys.poll() is .None
+        assert HookStatus.cancelled() && !HookStatus.cancelled() && HookStatus.status() is .Ready
+        assert nounn.contracts.Hotkeys.poll() == .Some(.Down) && nounn.contracts.Hotkeys.poll() == .Some(.Up)
+    }
+}
+
+test "rebinding releases a held key once unless cancellation is already pending" {
+    provide { FakeHook, HookHotkeys(false) } {
+        for cancelled in [false, true] {
+            nounn.contracts.Hotkeys.bind("F8")?
+            HookCtl.change({ mut d => d.edges = if cancelled { [1, -1] } else { [1] } })
+            assert nounn.contracts.Hotkeys.poll() == .Some(.Down)
+            nounn.contracts.Hotkeys.bind("F9")?
+            assert HookCtl.binding() == (0x78, false)
+            let edge = nounn.contracts.Hotkeys.poll()
+            assert if cancelled { edge is .None } else { edge == .Some(.Up) }
+            assert HookStatus.cancelled() == cancelled && nounn.contracts.Hotkeys.poll() is .None
+        }
+    }
+}
+
+test "a failed open is recoverable and a bad chord leaves a working hook alone" {
+    provide { FakeHook, HookHotkeys(false) } {
+        HookCtl.change({ mut d => d.available = false })
+        assert try { nounn.contracts.Hotkeys.bind("Insert")?; false } catch {
+            nounn.contracts.HostError.DeviceLost => true, _ => ?
+        }
+        assert HookStatus.status() is .Lost && HookStatus.wake_handle() == 0 && nounn.contracts.Hotkeys.poll() is .None
+        HookCtl.change({ mut d => d.available = true })
+        nounn.contracts.Hotkeys.bind("F8")?
+        assert try { nounn.contracts.Hotkeys.bind("Q")?; false } catch {
+            nounn.contracts.HostError.Unsupported => true, _ => ?
+        }
+        assert HookStatus.status() is .Ready && HookCtl.binding() == (0x77, false)
+    }
+}

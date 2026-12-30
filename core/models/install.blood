@@ -70,7 +70,7 @@ pub fn verify_silero(bundle: str) needs { std.sys.Fs } fails { StoreError, std.s
 priv fn private_root(root: str) needs { std.sys.Fs } fails { StoreError, std.sys.IoError } {
     if !std.sys.Fs.exists(root)? { std.sys.Fs.create_dir_mode(root, 0o700)? }
     let st = std.sys.Fs.lstat(root)?
-    if st.kind != .Dir || (st.mode & 0o077) != 0 { fail .Denied }
+    if st.kind != .Dir || (!(std.os.target() is .Windows) && (st.mode & 0o077) != 0) { fail .Denied }
 }
 
 priv fn partial(path: str, max: u64) -> u64 needs { std.sys.Fs } fails { StoreError, std.sys.IoError } {

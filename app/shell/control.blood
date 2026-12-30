@@ -26,7 +26,7 @@ fn request_of(line: str) -> Option<Request> {
 
 struct Client { fd: std.os.Fd, since: u64, line: std.bytes.Bytes = std.bytes.Bytes.new() }
 
-pub struct Control { path: str, lock: std.sys.Fs.Lock, listener: std.os.Fd, clients: Vec<Client> }
+pub struct Control { path: str, prefix: str, lock: std.sys.Fs.Lock, listener: std.os.Fd, clients: Vec<Client> }
 
 /// `.None` if another `nounn` is running.
 fn Control.open(path: str) -> Option<Control> needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
@@ -34,10 +34,20 @@ fn Control.open(path: str) -> Option<Control> needs { std.sys.Fs, std.sys.Unix, 
     errdefer std.sys.Fs.Lock.release(move lock)
     // Only a daemon that died can have left a socket behind.
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
-    let listener = std.sys.Unix.listen_with_mode(path, CLIENTS.to_i32(), 0o600)?
+    // Blood has no Windows AF_UNIX. The private profile holds a fresh bearer token
+    // for this listener only. temp_seed uses BCryptGenRandom on Windows.
+    let windows = std.os.target() is .Windows
+    let prefix = if windows { "${std.sys.Fs.temp_seed(path).1}-${std.sys.Fs.temp_seed(path).1} " } else { "" }
+    let listener = if windows {
+        std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{ reuse_addr: false, backlog: CLIENTS.to_i32() })?
+    } else { std.sys.Unix.listen_with_mode(path, CLIENTS.to_i32(), 0o600)? }
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    .Some(Control { path: path.clone(), lock: move lock, listener: move listener, clients: Vec.new_linear<Client>() })
+    if windows {
+        let port = std.sys.Net.local_port(listener)?
+        std.sys.Fs.write_atomic(path, "$port ${prefix.trim()}\n")?
+    }
+    .Some(Control { prefix, path: path.clone(), lock: move lock, listener: move listener, clients: Vec.new_linear<Client>() })
 }
 
 fn Control.close(move c: Control) needs { std.sys.Fs, std.sys.Net } {
@@ -65,17 +75,21 @@ fn Control.waiting(c: Control) -> bool { !c.clients.is_empty() }
 /// Everything asked for since the last call. Never waits.
 fn Control.receive(mut c: Control, now: u64) -> Vec<Request> needs { std.sys.Unix, std.sys.Net } {
     while c.clients.len() < CLIENTS {
-        let fd = try { std.sys.Unix.accept(c.listener)? } catch { std.sys.IoError { .. } => break }
+        let fd = try {
+            if std.os.target() is .Windows { std.sys.Net.accept(c.listener)? } else { std.sys.Unix.accept(c.listener)? }
+        } catch { std.sys.IoError { .. } => break }
         std.sys.Net.set_nonblocking(fd, true) ?? ()
         c.clients.push_linear(Client { fd: move fd, since: now })
     }
     let got: Vec<Request> = []
     for i in 0..c.clients.len() {
         let .Some(client) = c.clients.try_remove(0) else { break }
-        match client.listen(now) {
+        match client.listen(now, LONGEST + c.prefix.len()) {
             .None => c.clients.push_linear(move client)
             .Some(line) => {
-                let request = request_of(line)
+                let request: Option<Request> = if line.starts_with(c.prefix) {
+                    request_of(line.strip_prefix(c.prefix) ?? line)
+                } else { Option.None }
                 std.sys.Net.send(client.fd, if request is .Some(_) { "ok\n" } else { "unknown\n" }) ?? ()
                 hang_up(move client)
                 if request is .Some(r) { got.push(r) }
@@ -86,24 +100,40 @@ fn Control.receive(mut c: Control, now: u64) -> Vec<Request> needs { std.sys.Uni
 }
 
 /// The finished line, `.None` while more may come. A client that never finishes sends an empty one.
-fn Client.listen(mut client: Client, now: u64) -> Option<str> needs { std.sys.Net } {
-    let n = try { std.sys.Net.recv_upto(client.fd, mut client.line, LONGEST)? } catch {
+fn Client.listen(mut client: Client, now: u64, limit: u64) -> Option<str> needs { std.sys.Net } {
+    // Unread bytes cause a TCP reset on close. Drain a bounded extra chunk so an
+    // overlong command still receives the rejection, then enforce the same limit.
+    let cap = if std.os.target() is .Windows { 1024u64 } else { limit }
+    let n = try { std.sys.Net.recv_upto(client.fd, mut client.line, cap)? } catch {
         std.sys.IoError { kind: .WouldBlock, .. } => {
             return if now >= client.since + CLIENT_MS { .Some("") } else { .None }
         }
         std.sys.IoError { .. } => 0u64
     }
+    if client.line.len() > limit { return .Some("") }
     let text = client.line.to_str() ?? ""
     if text.ends_with("\n") { return .Some(text.trim()) }
-    if n == 0 || client.line.len() >= LONGEST { .Some("") } else { .None }
+    if n == 0 || client.line.len() >= limit { .Some("") } else { .None }
+}
+
+fn dial(path: str) -> (std.os.Fd, str) needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) { return (std.sys.Unix.connect(path)?, "") }
+    let bad = std.sys.IoError { path: path.clone(), kind: .Invalid }
+    let st = std.sys.Fs.lstat(path)?
+    if st.kind != .File || st.nlink != 1 || st.len > 64 { fail bad }
+    let fields = std.text.split((std.sys.Fs.read_text(path) ?? fail bad).trim(), " ")
+    if fields.len() != 2 || fields[1] == "" { fail bad }
+    let port = std.num.parse_u16(fields[0]) ?? fail bad
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    (move fd, "${fields[1]} ")
 }
 
 /// Passes one request to the running `nounn`.
-pub fn tell(path: str, r: Request) -> Answer needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
-    let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return .NotRunning }
+pub fn tell(path: str, r: Request) -> Answer needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let (fd, prefix) = try { dial(path)? } catch { std.sys.IoError { .. } => return .NotRunning }
     defer std.sys.Net.close_quiet(move fd)
     try {
-        std.sys.Net.send(fd, "${word(r)}\n")?
+        std.sys.Net.send(fd, "$prefix${word(r)}\n")?
         wait([fd.borrow().raw_fd()], .Some(REPLY_NS))?
         std.sys.Net.set_nonblocking(fd, true)?
         let reply = std.bytes.Bytes.new()

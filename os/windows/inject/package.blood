@@ -1,0 +1,13 @@
+Package {
+    name: "nounn.windows.inject"
+    caps: [.Clock]
+    deps: [Dep { name: "nounn.contracts" }]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        windows: Link {
+            c_sources: ["inject.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+            libs: ["user32", "advapi32"]
+        }
+    }
+}

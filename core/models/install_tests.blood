@@ -12,7 +12,7 @@ priv fn tiny() -> Inventory fails { StoreError } {
 }
 
 test "single binary publishes only verified bytes and deletion respects residency and locks" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, nounn.fakes.FakeArchive } {
         let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nounn-model")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
@@ -38,7 +38,7 @@ test "single binary publishes only verified bytes and deletion respects residenc
         }
         assert busy
         std.sys.write_text("${root}/keep", "kept")?
-        std.sys.Fs.symlink("${root}/keep", "${base}/link")?
+        test_link("${root}/keep", "${base}/link")?
         inv.delete(root, BIN)?
         assert !std.sys.Fs.exists(base)? && !std.sys.Fs.exists("${base}.deleted")?
         assert std.sys.Fs.read_text("${root}/keep")? == "kept"
@@ -206,7 +206,7 @@ priv fn nested() -> Inventory fails { StoreError } {
 }
 
 test "a model with a folder is installed, recovered and deleted, and damage inside the folder is found" {
-    provide { std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, FolderArchive } {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Test, nounn.fakes.FakeNet, FolderArchive } {
         for damage in ["", "short", "missing", "extra", "link", "folder-link"] {
             let tmp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("core/models")?, "nested")?
             defer std.r#test.TempDir.close_quiet(move tmp)
@@ -221,11 +221,11 @@ test "a model with a folder is installed, recovered and deleted, and damage insi
             let vocab = "${base}/tokenizer/vocab"
             if damage == "short" { std.sys.write_text(vocab, "ab")? }
             if damage == "missing" || damage == "link" { std.sys.Fs.remove(vocab)? }
-            if damage == "link" { std.sys.Fs.symlink("merges", vocab)? }
+            if damage == "link" { test_link("merges", vocab)? }
             if damage == "extra" { std.sys.write_text("${base}/tokenizer/more", "abc")? }
             if damage == "folder-link" {
                 std.sys.Fs.rename("${base}/tokenizer", "${root}/moved")?
-                std.sys.Fs.symlink("${root}/moved", "${base}/tokenizer")?
+                test_link("${root}/moved", "${base}/tokenizer", true)?
             }
             inv.recover(root)?
             assert (inv.rows()[0].state is .Installed) == (damage == "")
@@ -237,4 +237,15 @@ test "a model with a folder is installed, recovered and deleted, and damage insi
             if damage == "folder-link" { assert std.sys.Fs.read_text("${root}/moved/vocab")? == "abc" }
         }
     }
+}
+
+/// Blood's symlink syscall is POSIX-only. Plant real reparse points on Windows.
+fn test_link(target: str, path: str, folder: bool = false) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.sys.Nonzero } {
+    if std.os.target() is .Windows {
+        let cmd = std.sys.command("python")
+        cmd.args = ["-c", "import os,sys; os.symlink(sys.argv[1], sys.argv[2], target_is_directory=sys.argv[3]=='true')",
+            target.clone(), path.clone(), "$folder"]
+        let _ = std.sys.Process.run(cmd)?
+    } else { std.sys.Fs.symlink(target, path)? }
 }

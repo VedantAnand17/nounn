@@ -13,13 +13,6 @@ fn newest(tool: str) -> str needs { std.sys.Fs } {
     let lines = std.text.split(log_of(tool).trim(), "\n")
     std.text.split(lines[lines.len() - 1], " ")[0].clone()
 }
-/// True until it is reaped as well.
-fn alive(pid: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("kill")
-    cmd.args = ["-0", pid.clone()]
-    try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.Nonzero { .. } => false, std.sys.IoError { .. } => { assert false; false } }
-}
-
 /// Turns the GPU until the log holds this many warmups and, if `through`, the last one has ended.
 fn warmed(tool: str, count: u64, through: bool, now: u64 = 0) needs { Gpu, std.sys.Fs, std.sys.Clock } {
     for _ in 0..1_000 {
@@ -77,8 +70,8 @@ test "an installed model is warmed up once, unseen, and a failure changes nothin
         provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
-            let tool = "${tmp.path()}/nounn-whisper"
-            put_tool(tool, "#!/bin/sh\necho \"$$@\" >> \"$$0.log\"\nexit $code\n")?
+            let tool = test_program("${tmp.path()}/nounn-whisper")
+            put_tool(tool, "#!/bin/sh\necho \"$$@\" >> \"$$0.log\"\nexit $code\n", if code == 0 { "ok" } else { "fail" })?
             let shelf = open_in(tmp.path())?
             defer std.sync.Shared.release_mutex(move shelf)
             let doors = doors_in(tmp.path())?
@@ -108,8 +101,8 @@ test "the warmup is gone before a dictation loads its model" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, BUSY_TOOL)?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, BUSY_TOOL, "busy")?
         let shelf = stocked(tmp.path())?
         defer std.sync.Shared.release_mutex(move shelf)
         let doors = doors_in(tmp.path())?
@@ -178,8 +171,8 @@ test "a loaded worker keeps the GPU after its dictation, until it unloads or its
         provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
-            let tool = "${tmp.path()}/nounn-whisper"
-            put_tool(tool, QUICK_TOOL)?
+            let tool = test_program("${tmp.path()}/nounn-whisper")
+            put_tool(tool, QUICK_TOOL, "quick")?
             let shelf = stocked(tmp.path())?
             defer std.sync.Shared.release_mutex(move shelf)
             let doors = doors_in(tmp.path())?
@@ -216,12 +209,12 @@ test "an unloaded worker has left before the warmup starts" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, "#!/bin/sh\nkill -0 \"$$2\" 2>/dev/null && echo overlap >> \"$$0.log\" || echo alone >> \"$$0.log\"\n")?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, "#!/bin/sh\nkill -0 \"$$2\" 2>/dev/null && echo overlap >> \"$$0.log\" || echo alone >> \"$$0.log\"\n", "overlap")?
         provide { SharedGpu(tool) } {
             assert Gpu.take()
             // It ignores the closed pipe, so the reaper waits a second for it.
-            let cmd = std.sys.command("sleep")
+            let cmd = std.sys.command(if std.os.target() is .Windows { "build/test-peer.exe" } else { "sleep" })
             cmd.args = ["30"]
             let worker = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
             let pid = "${worker.pid()}"
@@ -242,8 +235,8 @@ test "models that arrive while the GPU is taken wait in line, each once" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, QUICK_TOOL)?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, QUICK_TOOL, "quick")?
         provide { SharedGpu(tool) } {
             assert Gpu.take()
             for id in ["a", "b", "a", "c", "b"] { Gpu.installed(id, "/models/$id") }
@@ -263,8 +256,8 @@ test "a deleted model leaves the line, and ends the warmup that reads it" {
         provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
-            let tool = "${tmp.path()}/nounn-whisper"
-            put_tool(tool, BUSY_TOOL)?
+            let tool = test_program("${tmp.path()}/nounn-whisper")
+            put_tool(tool, BUSY_TOOL, "busy")?
             let shelf = open_in(tmp.path())?
             defer std.sync.Shared.release_mutex(move shelf)
             let doors = doors_in(tmp.path())?
@@ -299,8 +292,8 @@ test "another model's deletion leaves the warmup alone" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, BUSY_TOOL)?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, BUSY_TOOL, "busy")?
         provide { SharedGpu(tool) } {
             Gpu.installed("a", "/models/a")
             warmed(tool, 1, false)
@@ -313,8 +306,8 @@ test "a warmup that hangs is gone before the next one starts" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, "#!/bin/sh\n[ -s \"$$0.pid\" ] && kill -0 \"$$(cat \"$$0.pid\")\" 2>/dev/null && echo overlap >> \"$$0.log\"\necho $$$$ > \"$$0.pid\"\necho \"$$2\" >> \"$$0.log\"\nexec sleep 30\n")?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, "#!/bin/sh\n[ -s \"$$0.pid\" ] && kill -0 \"$$(cat \"$$0.pid\")\" 2>/dev/null && echo overlap >> \"$$0.log\"\necho $$$$ > \"$$0.pid\"\necho \"$$2\" >> \"$$0.log\"\nexec sleep 30\n", "hang")?
         provide { SharedGpu(tool) } {
             for id in ["a", "b"] { Gpu.installed(id, id) }
             warmed(tool, 1, false)
@@ -334,7 +327,7 @@ layer Harmless: std.sys.Process needs { std.sys.Process } {
 
 test "a process that outlives its kill stays on the books" {
     provide { std.sys.Host } {
-        let cmd = std.sys.command("sleep")
+        let cmd = std.sys.command(if std.os.target() is .Windows { "build/test-peer.exe" } else { "sleep" })
         cmd.args = ["30"]
         let gpu = open_gpu("")
         defer close_gpu(move gpu)
@@ -366,7 +359,7 @@ test "only a process that no longer exists makes room for a warmup" {
 
 test "a warmup whose wait fails stays on the books and keeps the GPU" {
     provide { std.sys.Host } {
-        let cmd = std.sys.command("sleep")
+        let cmd = std.sys.command(if std.os.target() is .Windows { "build/test-peer.exe" } else { "sleep" })
         cmd.args = ["30"]
         // Spent at once, so every wait for the running process fails with `TimedOut`.
         cmd.timeout_ns = 1
@@ -388,8 +381,8 @@ test "no warmup outlives Nounn" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
         let tmp = scratch()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let tool = "${tmp.path()}/nounn-whisper"
-        put_tool(tool, BUSY_TOOL)?
+        let tool = test_program("${tmp.path()}/nounn-whisper")
+        put_tool(tool, BUSY_TOOL, "busy")?
         provide { SharedGpu(tool) } {
             Gpu.installed("a", "/models/a")
             warmed(tool, 1, false)

@@ -1,0 +1,61 @@
+/// The resident Nounn process and its command-line client share one executable.
+namespace nounn.app.windows
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.windows.tray.VxWinConsole } {
+        // Not for the resident process, which would then end with that terminal.
+        if std.sys.Env.arg(0) is .Some(_) { nounn.windows.tray.VxWinConsole.attach() }
+        let home = places()
+        if nounn.app.shell.errand(home) is .Some(code) { return code }
+        let .Some(places) = move home else {
+            return alert("nounn: could not find LOCALAPPDATA or USERPROFILE")
+        }
+        let opened = try { nounn.app.shell.open_doors(places)? } catch {
+            std.sys.IoError { path, kind } => return alert("nounn: $path: $kind")
+        }
+        let .Some(doors) = move opened else {
+            if nounn.app.shell.tell(places.socket, .Open) is .Done { return 0 }
+            return alert("nounn: the running Nounn did not answer. End it in Task Manager and start it again.")
+        }
+        defer nounn.app.shell.Doors.close(move doors)
+        try {
+            provide {
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.windows.tray.VxWinTray, nounn.windows.tray.WinTray, nounn.windows.tray.WinNotify
+                nounn.windows.inject.VxWinInject, nounn.windows.inject.SystemWinBoard, nounn.windows.inject.WinInjector
+                nounn.windows.hotkeys.VxWinHook, nounn.windows.hotkeys.SystemHook, nounn.windows.hotkeys.HookHotkeys(false)
+                nounn.asr_client.BackgroundReaper, nounn.app.shell.SharedGpu(places.program("nounn-whisper"))
+                nounn.app.shell.SecretStore("", "${places.data}/${nounn.app.shell.SECRETS_FILE}"), WinDesk
+            } {
+                if !nounn.mic.abi_matches() { return alert("nounn: voice_bridge ABI mismatch") }
+                let .Some(shelf) = nounn.app.shell.open_shelf(places, FIRST_CHORD) else { return alert(shelf_problem(places)) }
+                defer std.sync.Shared.release_mutex(move shelf)
+                let detector = places.detector()
+                if detector is .None { nounn.app.shell.say("The speech detector is missing or damaged. Install Nounn again.") }
+                provide { nounn.app.shell.AppStore(shelf), nounn.asr_client.WorkerAsr(places.workers(detector)), nounn.app.shell.SoleAsr } {
+                    let .Some(app) = nounn.app.shell.App.new(false, .Native, places.program("nounn-ui")) else {
+                        return alert(nounn.app.shell.DATABASE)
+                    }
+                    defer nounn.app.shell.App.close(move app)
+                    while app.run(mut doors, shelf) is .Listen {}
+                }
+            }
+            0
+        } catch {
+            std.sys.IoError { path, kind } => alert("nounn: $path: $kind")
+        }
+    }
+}
+
+/// Explorer shows no stderr, so this also opens a dialog there.
+fn alert(message: str) -> u8 needs { std.sys.Stdio, nounn.windows.tray.VxWinConsole } {
+    let code = nounn.app.shell.complain(message, 1)
+    nounn.windows.tray.VxWinConsole.alert(message)
+    code
+}
+
+/// `open_shelf` has written the details to stderr.
+fn shelf_problem(places: nounn.app.shell.Places) -> str needs { std.sys.Env, std.sys.Fs } {
+    if places.catalog() is .None { return "nounn: models.json is missing. Extract the whole ZIP and start nounn.exe from that folder." }
+    "nounn: could not open the model catalog beside nounn.exe or the database ${places.data}\\nounn.db"
+}

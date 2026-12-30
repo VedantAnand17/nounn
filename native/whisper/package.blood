@@ -2,6 +2,7 @@ Package {
     name: "nounn.whisper"
     entry: "nounn.whisper.main"
     caps: [.Env, .Fs, .Stdio]
+    test_caps: [.Process]
     deps: [
         Dep { name: "nounn.contracts" }
         Dep { name: "audio", source: .Blood, caps: [.Fs] }
@@ -12,6 +13,13 @@ Package {
             c_sources: ["csrc/voice_whisper.cpp"]
             include_dirs: ["csrc", "lib/include"]
             c_flags: ["-std=gnu++17", "-Wall", "-Wextra", "-Werror"]
+        }
+        windows: Link {
+            c_sources: ["csrc/vulkan_delay.cpp"]
+            c_flags: ["-D_CRT_SECURE_NO_WARNINGS", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
+            lib_dirs: ["lib"]
+            libs: ["whisper", "vw-silero", "advapi32"]
+            ld_flags: ["-Wl,/DELAYLOAD:vulkan-1.dll"]
         }
         linux: Link {
             lib_dirs: ["lib"]

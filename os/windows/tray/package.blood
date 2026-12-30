@@ -1,0 +1,13 @@
+Package {
+    name: "nounn.windows.tray"
+    caps: []
+    deps: [Dep { name: "nounn.contracts" }]
+    ffi: Ffi {
+        symbols: ["vx_*"]
+        windows: Link {
+            c_sources: ["tray.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+            libs: ["user32", "shell32", "gdi32"]
+        }
+    }
+}

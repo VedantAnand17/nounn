@@ -3,7 +3,7 @@ namespace nounn.app.shell
 
 /// Which package listens for the shortcut.
 @derive(Copy, Eq, Show)
-pub enum Listener { X11, Portal, Evdev, EventTap }
+pub enum Listener { X11, Portal, Evdev, EventTap, WinHook }
 
 /// `Lost` may be bound again without asking. `Denied` needs the user.
 @derive(Copy, Eq, Show)

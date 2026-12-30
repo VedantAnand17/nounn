@@ -29,9 +29,13 @@ Workspace {
         "os/macos/inject"
         "os/macos/permissions"
         "os/macos/tray"
+        "os/windows/hotkeys"
+        "os/windows/inject"
+        "os/windows/tray"
         "app/shell"
         "app/linux"
         "app/macos"
+        "app/windows"
     ]
     grants: [
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }

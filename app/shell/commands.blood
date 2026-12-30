@@ -184,8 +184,12 @@ fn App.ask_again(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, 
     let rebinds = match app.listener {
         .Some(.Portal) | .Some(.Evdev) => true
         // While it waits, only the user can help, in the settings of the system.
-        .Some(.EventTap) => app.keys is .Lost | .Denied | .Unavailable
+        .Some(.EventTap) | .Some(.WinHook) => app.keys is .Lost | .Denied | .Unavailable
         .Some(.X11) | .None => false
+    }
+    // No new try gives Nounn a key that types characters.
+    if kind is .InputMonitoring && app.listener is .Some(.WinHook) && app.keys is .Denied {
+        return refusal(.Denied, Desk.remedy(.Denied) ?? Desk.advice())
     }
     if !(kind is .InputMonitoring) || !rebinds {
         return if Desk.ask(kind) { .None } else { refusal(.Unavailable, "There is nothing to allow.") }

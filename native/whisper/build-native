@@ -4,6 +4,8 @@
 Linux gets the Vulkan backend. It needs cmake, a C++17 compiler, glslc and the Vulkan headers and loader:
     apt install cmake g++ glslc libvulkan-dev
 macOS gets Metal and Accelerate. It needs cmake and Xcode, whose Metal compiler is not in the Command Line Tools.
+Windows x64 builds use an MSVC developer prompt with Ninja and LLVM.
+Set VULKAN_SDK there for the GPU backend, which every release has. The program also runs without a Vulkan loader.
 """
 
 import json
@@ -21,7 +23,9 @@ PACKAGE = Path(__file__).resolve().parent
 LIB = PACKAGE / "lib"
 CACHE = LIB / "cache"
 MACOS = sys.platform == "darwin"
-BACKENDS = ("ggml-metal", "ggml-blas") if MACOS else ("ggml-vulkan",)
+WINDOWS = sys.platform == "win32"
+VULKAN = not MACOS and (not WINDOWS or bool(os.environ.get("VULKAN_SDK")))
+BACKENDS = ("ggml-metal", "ggml-blas") if MACOS else ("ggml-vulkan",) if VULKAN else ()
 LIBRARIES = ("whisper", "ggml", *BACKENDS, "ggml-cpu", "ggml-base")
 HEADERS = ("ggml.h", "ggml-alloc.h", "ggml-backend.h", "ggml-cpu.h")
 BACKEND_OPTIONS = (
@@ -30,19 +34,19 @@ BACKEND_OPTIONS = (
         # Embedded shaders are source, which every process may compile again for 20 s.
         "-DGGML_METAL_EMBED_LIBRARY=OFF",
         "-DGGML_METAL_MACOSX_VERSION_MIN=15.0",
-        "-DGGML_VULKAN=OFF",
         "-DGGML_BLAS=ON",
         "-DGGML_BLAS_VENDOR=Apple",
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
     )
     if MACOS
-    else ("-DGGML_VULKAN=ON",)
+    else ()
 )
 # Portable code (x86-64-v3 or Apple M1) instead of this machine's, and no libgomp at run time.
 OPTIONS = (
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
     "-DBUILD_SHARED_LIBS=OFF",
+    f"-DGGML_VULKAN={'ON' if VULKAN else 'OFF'}",
     *BACKEND_OPTIONS,
     "-DGGML_NATIVE=OFF",
     "-DGGML_OPENMP=OFF",
@@ -137,11 +141,60 @@ def build(work, whisper, spirv=None):
     return out
 
 
+def build_windows(work, whisper, spirv):
+    out = work / "out"
+    options = list(OPTIONS)
+    if VULKAN:
+        stage = work / "stage"
+        run(
+            "cmake",
+            "-G",
+            "Ninja",
+            "-S",
+            spirv,
+            "-B",
+            work / "spirv",
+            f"-DCMAKE_INSTALL_PREFIX={stage}",
+        )
+        run("cmake", "--install", work / "spirv")
+        options.extend(
+            [
+                f"-DCMAKE_PREFIX_PATH={stage}",
+                f'-DCMAKE_CXX_FLAGS=/I"{stage.as_posix()}/include"',
+            ]
+        )
+    run("cmake", "-G", "Ninja", "-S", whisper, "-B", out, *options)
+    run(
+        "cmake",
+        "--build",
+        out,
+        "--target",
+        "whisper",
+        "--parallel",
+        os.cpu_count() or 2,
+    )
+    inputs = []
+    for name in LIBRARIES:
+        (found,) = out.rglob(f"{name}.lib")
+        inputs.append(found)
+    if VULKAN:
+        inputs.append(Path(os.environ["VULKAN_SDK"]) / "Lib/vulkan-1.lib")
+    # Keep the Blood link declaration independent of the optional SDK.
+    run("lib.exe", "/NOLOGO", f"/OUT:{LIB / 'whisper.lib'}", *inputs)
+    assembly = work / "silero.s"
+    assembly.write_text(
+        '.section .rdata,"dr"\n.globl vw_silero, vw_silero_end\n.balign 16\n'
+        f'vw_silero: .incbin "{(CACHE / "ggml-silero.bin").as_posix()}"\nvw_silero_end:\n'
+    )
+    run("clang", "-c", assembly, "-o", work / "silero.obj")
+    run("llvm-lib", f"/OUT:{LIB / 'vw-silero.lib'}", work / "silero.obj")
+
+
 def main():
     pins = json.loads((PACKAGE / "pins.json").read_text())
     fetch = shared_fetch()
     # Only the Vulkan backend needs the SPIR-V headers.
-    names = ("whisper",) if MACOS else ("whisper", "spirv-headers")
+    names = ("whisper", "spirv-headers") if VULKAN else ("whisper",)
     archives = {name: CACHE / f"{name}.tar.gz" for name in names}
     for name, path in archives.items():
         fetch(path, pins["archives"][name])
@@ -152,15 +205,18 @@ def main():
         work = Path(tmp)
         roots = {name: unpack(path, work / name) for name, path in archives.items()}
         source = roots["whisper"]
-        if MACOS:
-            find_shaders_elsewhere(source)
-        out = build(work, source, roots.get("spirv-headers"))
-        for name in LIBRARIES:
-            (found,) = out.rglob(f"lib{name}.a")
-            shutil.copyfile(found, LIB / found.name)
-        if MACOS:
-            (shaders,) = out.rglob("default.metallib")
-            shutil.copyfile(shaders, LIB / shaders.name)
+        if WINDOWS:
+            build_windows(work, source, roots.get("spirv-headers"))
+        else:
+            if MACOS:
+                find_shaders_elsewhere(source)
+            out = build(work, source, roots.get("spirv-headers"))
+            for name in LIBRARIES:
+                (found,) = out.rglob(f"lib{name}.a")
+                shutil.copyfile(found, LIB / found.name)
+            if MACOS:
+                (shaders,) = out.rglob("default.metallib")
+                shutil.copyfile(shaders, LIB / shaders.name)
         include = LIB / "include"
         include.mkdir(exist_ok=True)
         shutil.copyfile(source / "include/whisper.h", include / "whisper.h")
@@ -168,6 +224,9 @@ def main():
             shutil.copyfile(source / "ggml/include" / name, include / name)
         shutil.copyfile(source / "LICENSE", LIB / "LICENSE.whisper.cpp")
 
+        if WINDOWS:
+            print(f"built whisper.lib and vw-silero.lib in {LIB} (Vulkan: {VULKAN})")
+            return
         assembly = work / "silero.s"
         assembly.write_text((SILERO_MACHO if MACOS else SILERO_ELF).format(path=silero))
         target = ["-mmacosx-version-min=15.0"] if MACOS else []

@@ -31,9 +31,10 @@ Nounn uses the MIT No Attribution option.
 The sherpa-onnx C API is copyright (c) 2023 Xiaomi Corporation.
 The [Apache License 2.0](docs/licenses/Apache-2.0.txt) covers sherpa-onnx and the Apache-licensed components below.
 The C++ API and PortAudio archives are skipped.
-The [Whisper pins](native/whisper/pins.json) fix the inputs of `native/whisper/build-native`, which builds whisper.cpp from source, with its Vulkan backend on Linux and its Metal backend on macOS.
-On Linux it takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the build system, and the finished program loads the system's Vulkan loader.
+The [Whisper pins](native/whisper/pins.json) fix the inputs of `native/whisper/build-native`, which builds whisper.cpp from source, with its Vulkan backend on Linux and Windows and its Metal backend on macOS.
+On Linux and Windows it takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the build system, and the finished program loads the system's Vulkan loader.
 On macOS it also patches where ggml looks for its compiled shaders, which `Nounn.app` carries as `default.metallib`.
+The Windows ZIP also carries unmodified [Visual C++ runtime libraries](packaging/windows/msvc-runtime.txt), which are Distributable Code of Microsoft Visual Studio.
 
 ## Models
 

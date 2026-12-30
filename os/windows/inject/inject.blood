@@ -1,0 +1,123 @@
+namespace nounn.windows.inject
+
+const RESTORE_NS: u64 = 500_000_000
+pub const E_BUSY: i32 = -5
+pub const E_CLIPBOARD: i32 = -20
+
+extern service VxWinInject {
+    fn open() -> u64 = "vx_win_board_open"
+    fn close(board: u64) = "vx_win_board_close"
+    fn save(board: u64) -> bool = "vx_win_board_save"
+    fn write(board: u64, text: [u8], transient: bool) -> i64 = "vx_win_board_write"
+    fn restore(board: u64, generation: i64) = "vx_win_board_restore"
+    fn target_elevated() -> bool = "vx_win_target_elevated"
+    fn type_text(text: [u8]) -> bool = "vx_win_type_text"
+    fn press_paste(shift: bool) -> bool = "vx_win_press_paste"
+    fn shift_insert() -> bool = "vx_win_shift_insert"
+}
+
+pub service WinBoard {
+    fn save() -> bool
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError }
+    fn restore(generation: i64)
+    fn target_elevated() -> bool
+    fn type_text(text: str) -> bool
+    fn press_paste(paste: nounn.contracts.PasteChord) -> bool
+}
+
+priv fn open_board() -> Mutex<u64> needs { VxWinInject } { Mutex.new(VxWinInject.open()) }
+priv fn close_board(move board: Mutex<u64>) needs { VxWinInject } { VxWinInject.close(Mutex.into_inner(move board)) }
+
+/// Keep the clipboard owner window on the thread that pumps Windows messages.
+pub layer SystemWinBoard: WinBoard needs { VxWinInject } {
+    let board: Mutex<u64> = open_board()
+    defer close_board(move board)
+
+    fn save() -> bool { board.with { mut b => VxWinInject.save(b) } }
+    fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
+        let generation = board.with { mut b => VxWinInject.write(b, text, transient) }
+        if generation < 0 { fail .Failed { code: E_CLIPBOARD } }
+        generation
+    }
+    fn restore(generation: i64) { board.with { mut b => VxWinInject.restore(b, generation) } }
+    fn target_elevated() -> bool { VxWinInject.target_elevated() }
+    fn type_text(text: str) -> bool { VxWinInject.type_text(text) }
+    fn press_paste(paste: nounn.contracts.PasteChord) -> bool {
+        match paste {
+            .CtrlV => VxWinInject.press_paste(false)
+            .CtrlShiftV => VxWinInject.press_paste(true)
+            .ShiftInsert => VxWinInject.shift_insert()
+        }
+    }
+}
+
+pub service InjectStatus {
+    fn settling() -> bool
+    fn configure(paste: nounn.contracts.PasteChord)
+}
+
+enum Step {
+    Idle
+    Queued { session_id: u64, text: str, paste: nounn.contracts.PasteChord }
+    Settling { generation: i64, until: u64 }
+}
+
+struct State {
+    step: Step = .Idle
+    paste: nounn.contracts.PasteChord = .CtrlV
+}
+
+pub layer WinInjector: nounn.contracts.Injector, InjectStatus needs { WinBoard, std.sys.Clock } {
+    let state: Mutex<State> = Mutex.new(State {})
+
+    fn settling() -> bool { state.with { mut st => st.step is .Settling } }
+    fn configure(paste: nounn.contracts.PasteChord) { state.with { mut st => st.paste = paste } }
+
+    fn start(session_id: u64, text: str) fails { nounn.contracts.HostError } {
+        state.with { mut st =>
+            if !(st.step is .Idle) { fail nounn.contracts.HostError.Failed { code: E_BUSY } }
+            st.step = .Queued { session_id, text: text.clone(), paste: st.paste }
+        }
+    }
+
+    fn poll() -> Option<nounn.contracts.Delivery> fails { nounn.contracts.HostError } {
+        state.with { mut st =>
+            // On a failed write the operation is already idle, ready for the next session.
+            match std.mem.replace(mut st.step, .Idle) {
+                .Idle => .None
+                .Queued { text, paste, .. } => {
+                    if WinBoard.target_elevated() {
+                        let _ = WinBoard.write(text, false)?
+                        return .Some(.ClipboardOnly)
+                    }
+                    if WinBoard.type_text(text) { return .Some(.Typed) }
+                    let saved = WinBoard.save()
+                    let generation = WinBoard.write(text, true)?
+                    if !WinBoard.press_paste(paste) {
+                        let _ = WinBoard.write(text, false)?
+                        return .Some(.ClipboardOnly)
+                    }
+                    if saved {
+                        let until = std.u64.saturating_add(std.sys.Clock.now(), RESTORE_NS)
+                        st.step = .Settling { generation, until }
+                    }
+                    .Some(.Pasted)
+                }
+                .Settling { generation, until } => {
+                    if std.sys.Clock.now() < until { st.step = .Settling { generation, until } }
+                    else { WinBoard.restore(generation) }
+                    .None
+                }
+            }
+        }
+    }
+
+    fn cancel(session_id: u64) -> bool {
+        state.with { mut st =>
+            if st.step is .Queued { session_id: id, .. } {
+                if id == session_id { st.step = .Idle; return true }
+            }
+            false
+        }
+    }
+}

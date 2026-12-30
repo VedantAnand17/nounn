@@ -1,10 +1,19 @@
 #define _GNU_SOURCE
+#ifdef _WIN32
+#define LIBARCHIVE_STATIC
+#define _CRT_SECURE_NO_WARNINGS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#else
+#include <pthread.h>
+#include <unistd.h>
+#endif
 #include <archive.h>
 #include <archive_entry.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,7 +21,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 // One reference belongs to the Blood layer and one to its detached worker.
 // No borrowed Blood memory survives the start call.
@@ -28,7 +36,11 @@ typedef struct {
 
 static char *copy_string(const char *s, size_t n) {
     if (n > 4 * 1024 * 1024 || (n && memchr(s, 0, n))) return NULL;
-    return n ? strndup(s, n) : strdup("");
+    char *out = malloc(n + 1);
+    if (!out) return NULL;
+    if (n) memcpy(out, s, n);
+    out[n] = 0;
+    return out;
 }
 
 // Volatile stores cannot be removed when the buffer goes out of scope.
@@ -66,6 +78,11 @@ static Job *new_job(const char *src, size_t sn, const char *dst, size_t dn,
     return j;
 }
 
+#ifdef _WIN32
+#include "vx_win_net.h"
+#else
+typedef int Directory;
+
 static uint64_t launch(Job *j, void *(*worker)(void *)) {
     pthread_t thread;
     atomic_fetch_add(&j->refs, 1);
@@ -77,6 +94,8 @@ static uint64_t launch(Job *j, void *(*worker)(void *)) {
     pthread_detach(thread);
     return (uintptr_t)j;
 }
+
+#endif
 
 static void *finish(Job *j, int result) {
     atomic_store(&j->result, atomic_load(&j->cancel) ? CANCELLED : result);
@@ -104,6 +123,7 @@ void vx_release(uint64_t handle) {
     }
 }
 
+#ifndef _WIN32
 static bool write_all(int fd, const void *data, size_t n) {
     const unsigned char *p = data;
     while (n) {
@@ -116,6 +136,7 @@ static bool write_all(int fd, const void *data, size_t n) {
     return true;
 }
 
+#endif
 #include "vx_curl.h"
 
 typedef struct {
@@ -166,6 +187,7 @@ static int parse_rules(Job *j, Rule *rules, char **root) {
     return required ? count : -1;
 }
 
+#ifndef _WIN32
 // Walks from the private staging descriptor, never through a link. Returns a new file or -1.
 static int create_file(int dir, const char *name) {
     const int flags = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW;
@@ -188,7 +210,9 @@ static int create_file(int dir, const char *name) {
     return fd;
 }
 
-static bool consume(Job *j, struct archive *a, Rule *rule, int dir, uint64_t *total) {
+#endif
+
+static bool consume(Job *j, struct archive *a, Rule *rule, Directory dir, uint64_t *total) {
     int fd = -1;
     if (rule->type == 'r') {
         fd = create_file(dir, rule->name);
@@ -212,7 +236,7 @@ static bool consume(Job *j, struct archive *a, Rule *rule, int dir, uint64_t *to
     return ok;
 }
 
-static bool extract_archive(Job *j, struct archive *a, int dir, int src) {
+static bool extract_archive(Job *j, struct archive *a, Directory dir, int src) {
     Rule rules[128];
     char *root;
     int count = parse_rules(j, rules, &root);
@@ -256,20 +280,34 @@ static bool extract_archive(Job *j, struct archive *a, int dir, int src) {
     }
     for (int i = 0; i < count; ++i)
         if (rules[i].type == 'r' && !rules[i].seen) return false;
+#ifdef _WIN32
+    return true; // Every file has been flushed. Directory handles do not support _commit.
+#else
     return fsync(dir) == 0;
+#endif
 }
 
 static void *archive_worker(void *arg) {
     Job *j = arg;
+#ifdef _WIN32
+    Directory dir = open_folder(j->dest);
+    int src = open_archive(j->source);
+    struct archive *a = archive_read_new();
+    bool ok = dir != INVALID_HANDLE_VALUE && a && src >= 0 && extract_archive(j, a, dir, src);
+    if (dir != INVALID_HANDLE_VALUE) CloseHandle(dir);
+#else
     int dir = open(j->dest, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     int src = open(j->source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     struct stat st;
     struct archive *a = archive_read_new();
     bool ok = dir >= 0 && a && src >= 0 && !fstat(src, &st) && S_ISREG(st.st_mode)
               && st.st_nlink == 1 && extract_archive(j, a, dir, src);
+#endif
     if (a && archive_read_free(a) != ARCHIVE_OK) ok = false;
     if (src >= 0) close(src);
+#ifndef _WIN32
     if (dir >= 0 && close(dir)) ok = false;
+#endif
     return finish(j, ok ? DONE : FAILED);
 }
 

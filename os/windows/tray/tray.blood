@@ -1,0 +1,75 @@
+/// The notification icon, menu and message pump belong to the main thread.
+namespace nounn.windows.tray
+
+extern service VxWinTray {
+    fn open() -> u64 = "vx_win_tray_open"
+    fn show(tray: u64, face: i32) -> i32 = "vx_win_tray_show"
+    fn next(tray: u64) -> i32 = "vx_win_tray_next"
+    fn visible(tray: u64) -> bool = "vx_win_tray_visible"
+    fn close(tray: u64) = "vx_win_tray_close"
+    fn notify(tray: u64, title: [u8], body: [u8]) -> i32 = "vx_win_notify"
+    fn wait(wake_handle: u64, timeout_ns: i64) = "vx_win_wait"
+    fn test_double_click(tray: u64) -> bool = "vx_win_tray_test_double_click"
+}
+
+/// For a program without a console of its own.
+extern service VxWinConsole {
+    /// Answers in the terminal that this program was called from, if there is one.
+    fn attach() = "vx_win_console"
+    /// A dialog, unless somebody can read stderr.
+    fn alert(text: [u8]) = "vx_win_alert"
+}
+
+pub service TrayStatus {
+    fn visible() -> bool
+    /// A zero handle waits for window messages alone. No timeout means no deadline.
+    fn wait(wake_handle: u64, timeout_ns: Option<u64>)
+}
+
+/// A balloon belongs to the same icon as the menu. Only WinTray owns its handle.
+pub service Balloon {
+    fn notify(title: str, body: str) -> i32
+}
+
+priv fn check(code: i32) fails { nounn.contracts.HostError } {
+    if code == -2 { fail .Unsupported }
+    if code != 0 { fail .Failed { code } }
+}
+
+fn face_index(face: nounn.contracts.TrayFace) -> i32 {
+    match face { .Idle => 0, .Listening => 1, .Working => 2, .Error => 3 }
+}
+
+fn command_of(code: i32) -> Option<nounn.contracts.TrayCommand> {
+    match code { 1 => .Some(.Toggle), 2 => .Some(.OpenSettings), 3 => .Some(.Quit), _ => .None }
+}
+
+fn nanos(timeout: Option<u64>) -> i64 {
+    let .Some(t) = timeout else { return -1 }
+    std.num.min(t, std.i64.MAX.to_u64()).to_i64()
+}
+
+priv fn open_tray() -> Mutex<u64> needs { VxWinTray } { Mutex.new(VxWinTray.open()) }
+priv fn close_tray(move tray: Mutex<u64>) needs { VxWinTray } { VxWinTray.close(Mutex.into_inner(move tray)) }
+
+pub layer WinTray: nounn.contracts.Tray, TrayStatus, Balloon needs { VxWinTray } {
+    let tray: Mutex<u64> = open_tray()
+    defer close_tray(move tray)
+
+    fn show(face: nounn.contracts.TrayFace) fails { nounn.contracts.HostError } {
+        check(tray.with { mut t => VxWinTray.show(t, face_index(face)) })?
+    }
+
+    fn poll() -> Option<nounn.contracts.TrayCommand> {
+        command_of(tray.with({ mut t => VxWinTray.next(t) }))
+    }
+
+    fn wake_fd() -> Option<i32> { .None }
+    fn visible() -> bool { tray.with { mut t => VxWinTray.visible(t) } }
+    fn wait(wake_handle: u64, timeout_ns: Option<u64>) { VxWinTray.wait(wake_handle, nanos(timeout_ns)) }
+    fn notify(title: str, body: str) -> i32 { tray.with { mut t => VxWinTray.notify(t, title, body) } }
+}
+
+pub layer WinNotify: nounn.contracts.Notify needs { Balloon } {
+    fn send(title: str, body: str) fails { nounn.contracts.HostError } { check(Balloon.notify(title, body))? }
+}

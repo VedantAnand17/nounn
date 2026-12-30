@@ -17,7 +17,7 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
         let root = temp.path()
         let cases = ["good", "plain", "duplicate", "hard", "symlink", "device", "pax", "traversal",
                      "absolute", "backslash", "unknown", "drive", "dot", "empty"]
-        let cmd = std.sys.command("/usr/bin/python3")
+        let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "/usr/bin/python3" })
         cmd.args = ["os/net/archive_fixtures.py", root.clone()]
         for name in cases { cmd.args.push(name.clone()) }
         let _ = std.sys.Process.run(cmd)?
@@ -36,7 +36,7 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
                 assert result is .Done
                 assert std.sys.Fs.list(stage)?.len() == 1
                 assert std.sys.Fs.read_text("${stage}/model")? == "abc"
-                assert std.sys.Fs.stat("${stage}/model")?.mode & 0o777 == 0o600
+                assert std.sys.Fs.stat("${stage}/model")?.mode & 0o777 == if std.os.target() is .Windows { 0o644 } else { 0o600 }
             } else {
                 assert result is .Failed { .. }
             }
@@ -52,7 +52,7 @@ test "tar bzip2 flattens only required files under the exact root and bounds ski
             if scenario == "root" { bad.root = "wrong" }
             if scenario == "size" { bad.required[0].bytes = 4 }
             if scenario == "missing" { bad.required.push(.{ name: "missing", bytes: 1 }) }
-            if scenario == "nofollow" { std.sys.Fs.symlink("${root}/outside", "${stage}/model")? }
+            if scenario == "nofollow" { test_link("${root}/outside", "${stage}/model")? }
             nounn.contracts.Archive.start(bad)?
             if scenario == "cancel" {
                 nounn.contracts.Archive.cancel()
@@ -75,7 +75,7 @@ test "one listed folder is created inside the staging directory and nothing esca
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let cases = ["folder", "folder-late", "folder-extra", "folder-climb", "folder-link", "folder-file-link"]
-        let cmd = std.sys.command("/usr/bin/python3")
+        let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "/usr/bin/python3" })
         cmd.args = ["os/net/archive_fixtures.py", root.clone()]
         for name in cases { cmd.args.push(name.clone()) }
         let _ = std.sys.Process.run(cmd)?
@@ -94,8 +94,8 @@ test "one listed folder is created inside the staging directory and nothing esca
                 assert result is .Done
                 assert std.sys.Fs.list(stage)?.len() == 1 && std.sys.Fs.list("${stage}/tokenizer")?.len() == 1
                 assert std.sys.Fs.read_text("${stage}/tokenizer/vocab")? == "abc"
-                assert std.sys.Fs.stat("${stage}/tokenizer")?.mode & 0o777 == 0o700
-                assert std.sys.Fs.stat("${stage}/tokenizer/vocab")?.mode & 0o777 == 0o600
+                assert std.sys.Fs.stat("${stage}/tokenizer")?.mode & 0o777 == if std.os.target() is .Windows { 0o755 } else { 0o700 }
+                assert std.sys.Fs.stat("${stage}/tokenizer/vocab")?.mode & 0o777 == if std.os.target() is .Windows { 0o644 } else { 0o600 }
             } else { assert result is .Failed { .. } }
             std.sys.Fs.remove_tree(stage)?
         }
@@ -107,11 +107,22 @@ test "one listed folder is created inside the staging directory and nothing esca
             if scenario == "deep" { bad.required[0].name = "tokenizer/a/vocab" }
             if scenario == "climb" { bad.required[0].name = "../outside/vocab" }
             if scenario == "absolute" { bad.required[0].name = "/tokenizer/vocab" }
-            if scenario == "planted" { std.sys.Fs.symlink("${root}/outside", "${stage}/tokenizer")? }
+            if scenario == "planted" { test_link("${root}/outside", "${stage}/tokenizer", true)? }
             nounn.contracts.Archive.start(bad)?
             assert archive_result()? is .Failed { .. }
             std.sys.Fs.remove_tree(stage)?
         }
         assert std.sys.Fs.list("${root}/outside")?.is_empty()
     }
+}
+
+/// Blood's symlink syscall is POSIX-only. Plant real reparse points on Windows.
+fn test_link(target: str, path: str, folder: bool = false) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.sys.Nonzero } {
+    if std.os.target() is .Windows {
+        let cmd = std.sys.command("python")
+        cmd.args = ["-c", "import os,sys; os.symlink(sys.argv[1], sys.argv[2], target_is_directory=sys.argv[3]=='true')",
+            target.clone(), path.clone(), "$folder"]
+        let _ = std.sys.Process.run(cmd)?
+    } else { std.sys.Fs.symlink(target, path)? }
 }

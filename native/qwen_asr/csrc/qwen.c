@@ -5,13 +5,19 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef _WIN32
+#define PATH_MAX 4096
+#define stat _stat64
+#define S_ISREG(mode) (((mode) & _S_IFMT) == _S_IFREG)
+#endif
+
 // sherpa can terminate the process on an incomplete tokenizer or model.
 // Check all six required files before constructing any ONNX session.
 static int file_path(char *path, const uint8_t *dir, size_t n, const char *suffix) {
     if (!dir || !n || n >= PATH_MAX || strlen(suffix) >= PATH_MAX - n || memchr(dir, 0, n))
         return VX_E_ARG;
     memcpy(path, dir, n);
-    strcpy(path + n, suffix);
+    memcpy(path + n, suffix, strlen(suffix) + 1);
     struct stat st;
     if (stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0)
         return VX_E_UNSUPPORTED;

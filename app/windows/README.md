@@ -59,6 +59,8 @@ blood build nounn.ui.app.main --release -o dist/windows-x64/nounn-ui.exe
 Use an x64 developer shell with LLVM and LLD, the MSVC C++ Build Tools and the Windows SDK.
 Blood 0.0.25 is still experimental on Windows.
 Start `nounn-ui` with `CREATE_NO_WINDOW`, so no console appears.
+Blood does that only if the child inherits none of its streams.
+The release also marks `nounn.exe` and `nounn-ui.exe` as GUI programs with `editbin /SUBSYSTEM:WINDOWS`, and [`audit.py`](../../packaging/windows/audit.py) refuses a ZIP without that mark.
 
 ### Frames
 

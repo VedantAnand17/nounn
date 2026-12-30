@@ -1,0 +1,48 @@
+namespace nounn.windows.tray
+
+test "all four icon faces and three menu commands use the native indices" {
+    assert face_index(.Idle) == 0 && face_index(.Listening) == 1 && face_index(.Working) == 2 && face_index(.Error) == 3
+    assert command_of(1) == .Some(.Toggle) && command_of(2) == .Some(.OpenSettings) && command_of(3) == .Some(.Quit)
+    assert command_of(0) is .None && command_of(-1) is .None && command_of(4) is .None
+}
+
+test "polling now and waiting indefinitely are distinct even at the largest finite timeout" {
+    assert nanos(.None) == -1 && nanos(.Some(0)) == 0 && nanos(.Some(1)) == 1
+    assert nanos(.Some(500_000_000)) == 500_000_000 && nanos(.Some(std.u64.MAX)) == std.i64.MAX
+}
+
+layer FakeBalloon(result: i32): Balloon {
+    fn notify(title: str, body: str) -> i32 {
+        assert title == "Nounn" && body == "Zürich 😀"
+        result
+    }
+}
+
+test "notifications pass both strings through to the tray and propagate shell errors" {
+    provide { FakeBalloon(0), WinNotify } { nounn.contracts.Notify.send("Nounn", "Zürich 😀")? }
+    provide { FakeBalloon(-2), WinNotify } {
+        assert try { nounn.contracts.Notify.send("Nounn", "Zürich 😀")?; false } catch {
+            nounn.contracts.HostError.Unsupported => true, _ => ?
+        }
+    }
+    provide { FakeBalloon(-3), WinNotify } {
+        assert try { nounn.contracts.Notify.send("Nounn", "Zürich 😀")?; false } catch {
+            nounn.contracts.HostError.Failed { code } => code == -3, _ => ?
+        }
+    }
+}
+
+@target(os: "windows")
+test "a double click reaches Settings through the message pump without a hook or Explorer" {
+    provide { VxWinTray, WinTray, WinNotify } {
+        let tray = VxWinTray.open()
+        defer VxWinTray.close(tray)
+        assert tray != 0 && VxWinTray.test_double_click(tray)
+        assert nounn.contracts.Tray.wake_fd() is .None
+        assert VxWinTray.next(tray) == 0
+        TrayStatus.wait(0, .Some(1_000_000))
+        assert command_of(VxWinTray.next(tray)) == .Some(.OpenSettings)
+        assert VxWinTray.next(tray) == 0
+        assert nounn.contracts.Tray.poll() is .None
+    }
+}

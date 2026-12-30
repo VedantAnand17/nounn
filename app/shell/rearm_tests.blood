@@ -45,6 +45,36 @@ test "a night behind the lock screen shortens the wait and is no news, and a sho
     }
 }
 
+test "a Windows key that types characters is named once, in the settings window if no notification shows" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            for shows in [true, false] {
+                let app = new_app(.Windows)?
+                defer App.close(move app)
+                app.bind(shelf)
+                app.turns(mut doors, shelf, .Ready, 0)
+                assert said().is_empty() || !shows
+                if !shows { nounn.fakes.NotifyCtl.fail_next(.DeviceLost) }
+                app.turns(mut doors, shelf, .Denied, 1)
+                assert said() == ["Try again."] || !shows
+                // The window cannot start here, which says that it was asked for.
+                assert said() == ["Try again.", "The settings window could not be opened."] || shows
+                assert ask(mut app, shelf, .OpenPermission { kind: .InputMonitoring }) == no(.Denied)
+                let before = said().len()
+                app.turns(mut doors, shelf, .Ready, 2)
+                app.turns(mut doors, shelf, .Denied, 3)
+                assert said().len() == before
+            }
+        }
+    }
+}
+
 test "macOS gives up after a few tries, however long it waited in between" {
     provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
         let tmp = scratch()?

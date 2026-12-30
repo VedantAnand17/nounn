@@ -1,0 +1,17 @@
+Microsoft Visual C++ Runtime
+
+These files are unmodified copies from the x64 Visual C++ redistributable of Microsoft Visual Studio:
+
+    msvcp140.dll
+    msvcp140_1.dll
+    vcruntime140.dll
+    vcruntime140_1.dll
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+They are Distributable Code under the Microsoft Visual Studio license terms and are shipped here only as part of Nounn.
+They are not covered by the license of Nounn.
+
+License terms:       https://visualstudio.microsoft.com/license-terms/
+Distributable files: https://learn.microsoft.com/visualstudio/releases/2026/redistribution
+Latest runtime:      https://aka.ms/vc14/vc_redist.x64.exe
