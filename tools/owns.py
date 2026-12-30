@@ -83,10 +83,10 @@ def verify(paths, allow, deny=()):
         if (
             "\\" in name
             or ":" in name
-            or p.is_absolute()
+            or p.anchor
             or p.as_posix() != name
             or ".." in p.parts
-            or p.resolve() != Path.cwd() / p
+            or p.resolve() != Path.cwd().resolve() / p
             or any(q.is_symlink() for q in [p, *p.parents])
         ):
             raise ValueError(f"unsafe path {name!r}")

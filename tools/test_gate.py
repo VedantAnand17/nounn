@@ -143,7 +143,8 @@ class PrivateCopy(unittest.TestCase):
         for path in (
             "core/text/package.blood",
             "tools/owns.py",
-            "core/text/a\nb",
+            # Windows has no such names.
+            "core/text/a b" if os.name == "nt" else "core/text/a\nb",
             str(test),
         ):
             p = Path(path)

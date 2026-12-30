@@ -61,10 +61,10 @@ def selection(args, packages):
         if (
             not arg
             or arg.startswith("-")
-            or p.is_absolute()
+            or p.anchor
             or ".." in p.parts
             or not p.is_dir()
-            or p.resolve() != Path.cwd() / p
+            or p.resolve() != Path.cwd().resolve() / p
         ):
             raise ValueError(f"invalid test target {arg!r}")
         selected = {k for k in host if Path(k).is_relative_to(p)}
