@@ -1,5 +1,7 @@
 Package {
     name: "nounn.whisper"
+    version: "0.2.0"
+    windows: Windows { product: "Nounn" }
     entry: "nounn.whisper.main"
     caps: [.Env, .Fs, .Stdio]
     test_caps: [.Process]

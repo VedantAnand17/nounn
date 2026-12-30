@@ -2,8 +2,9 @@ Nounn for Windows x64
 
 1. Extract the entire ZIP to a folder in your user profile.
 2. Start nounn.exe. Keep the other files and folders beside it.
-   This build is not signed, so Windows SmartScreen may stop it the first time.
-   Choose "More info", then "Run anyway".
+   Windows SmartScreen may stop a build that is not signed. Choose "More info", then "Run anyway".
+   On Windows 11, Smart App Control may block it too, and cannot allow a single app.
+   To see whether this build is signed, right-click nounn.exe and open Properties, Digital Signatures.
 3. In Models, download a speech model and select it.
 4. Allow desktop microphone access in Windows privacy settings.
 5. Focus a text field, hold your dictation shortcut while speaking, then release it.
@@ -24,6 +25,11 @@ Choose F8 or Right Ctrl in Settings, General instead, or switch to the US layout
 From a terminal
 
 nounn.exe --help lists the commands. nounn.exe --quit stops Nounn.
+
+To remove Nounn
+
+Quit Nounn and delete its folder. Delete %LOCALAPPDATA%\Nounn too.
+It holds your settings, history and downloaded models.
 
 Requirements
 

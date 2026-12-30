@@ -65,8 +65,11 @@ Choose Open Anyway in System Settings, Privacy & Security.
 Then allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
 
 **On Windows**, extract the whole ZIP and start `nounn.exe`.
-The programs are not signed, so SmartScreen may stop them the first time.
+Releases are unsigned until SignPath Foundation approves Nounn for free code signing.
+SmartScreen may stop them the first time.
 Choose More info, then Run anyway.
+On Windows 11, Smart App Control may block them too, and it cannot allow a single app.
+See the [code signing policy](CODE_SIGNING.md).
 
 See [what we have verified](#platform-support) on each system.
 Nobody has dictated with the macOS or Windows app on a real computer yet.
@@ -305,6 +308,11 @@ python3 tools/gate
 # Or target a single package:
 python3 tools/gate core/text
 ```
+
+## Security and code signing
+
+- **[Code signing policy](CODE_SIGNING.md)** - What gets signed on Windows, who approves it, privacy, and how to check a download.
+- **[Security policy](SECURITY.md)** - How to report a vulnerability in private.
 
 ## Acknowledgments and licenses
 

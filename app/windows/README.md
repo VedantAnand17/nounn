@@ -40,7 +40,7 @@ CI has no microphone and no GPU, and it transcribes no speech on Windows.
 | [`os/windows/tray`](../../os/windows/tray) | Notification area icon and menu |
 | [`ui/app`](../../ui/app) (`nounn-ui`) | Starts on Windows, lays out the pill and keeps its window open. Nobody has looked at that window. |
 | [`native/whisper`](../../native/whisper) | Vulkan for the GPU, with a CPU fallback. CI runs only the fallback, without a Vulkan loader. |
-| [`packaging/windows`](../../packaging/windows) | The portable ZIP with the Visual C++ runtime. It is not signed and there is no installer. |
+| [`packaging/windows`](../../packaging/windows) | The portable ZIP with the Visual C++ runtime. There is no installer. See the [code signing policy](../../CODE_SIGNING.md). |
 
 Blood's poller takes sockets on Windows but not pipes.
 [`ui/app/pipes.blood`](../../ui/app/pipes.blood) therefore gives stdin and stdout a thread each, so a quiet pipe does not stop the pill.
@@ -51,8 +51,9 @@ Nounn needs a 64-bit Windows 10 or 11.
 
 1. Download the `.zip` from the [latest release](https://github.com/VedantAnand17/nounn/releases/latest) and extract all of it to a folder in your user profile.
 2. Start `nounn.exe`.
-   The programs are not signed, so SmartScreen may stop them.
+   Releases are [not signed yet](../../CODE_SIGNING.md), so SmartScreen may stop them.
    Choose More info, then Run anyway.
+   On Windows 11, Smart App Control may block them too, and it cannot allow a single app.
 3. Pick a speech model in Models, and allow desktop microphone access in the Windows privacy settings.
 
 [`README-WINDOWS.txt`](../../packaging/windows/README-WINDOWS.txt) in the ZIP explains the tray icon and Right Alt.

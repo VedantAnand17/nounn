@@ -1,5 +1,7 @@
 Package {
     name: "nounn.ui.app"
+    version: "0.2.0"
+    windows: Windows { product: "Nounn" }
     entry: "nounn.ui.app.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     deps: [

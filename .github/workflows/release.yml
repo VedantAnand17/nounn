@@ -37,6 +37,8 @@ jobs:
   windows:
     needs: version
     uses: ./.github/workflows/build-windows.yml
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
   assets:
     needs: [version, linux, macos, windows]

@@ -16,7 +16,9 @@ Nounn recognizes speech on your own computer and needs no account.
 These builds are not signed by a registered developer, so the system stops the first start.
 
 - **macOS** - Open Nounn once and close the warning. Then choose Open Anyway in System Settings, Privacy & Security.
-- **Windows** - Extract the whole ZIP and start `nounn.exe`. In the SmartScreen warning choose More info, then Run anyway.
+- **Windows** - Extract the whole ZIP and start `nounn.exe`. In the SmartScreen warning choose More info, then Run anyway. On Windows 11, Smart App Control may block it too, and it cannot allow a single app.
+
+See the [code signing policy](https://github.com/VedantAnand17/nounn/blob/main/CODE_SIGNING.md) for the plan to sign the Windows programs through SignPath Foundation.
 
 ### What has been tested
 

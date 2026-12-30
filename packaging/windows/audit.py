@@ -1,10 +1,15 @@
 """Fail the release if a program could not start, or would open a console, on a fresh Windows."""
 
 import re
+import runpy
 import struct
 import subprocess
 import sys
 from pathlib import Path
+
+from stage import ROOT
+
+VERSION = runpy.run_path(str(ROOT / "tools/version"))["version"]()
 
 # Windows system libraries and the Universal CRT. Everything else has to be in the folder.
 SYSTEM = re.compile(
@@ -28,6 +33,20 @@ def subsystem(program):
     if data[pe : pe + 4] != b"PE\0\0":
         raise ValueError(f"{program} is not a Windows program")
     return struct.unpack_from("<H", data, pe + 24 + 68)[0]
+
+
+def product(program):
+    """The name and version that SignPath compares before it signs."""
+    data = program.read_bytes()
+    found = []
+    for key in ("ProductName", "ProductVersion"):
+        _, mark, rest = data.partition(f"{key}\0".encode("utf-16-le"))
+        if not mark:
+            raise ValueError(f"{program.name} has no {key}")
+        # Zeros align the value to four bytes, then a zero ends it.
+        text = rest[:512].decode("utf-16-le", "replace").lstrip("\0")
+        found.append(text.partition("\0")[0])
+    return tuple(found)
 
 
 def imports(binary):
@@ -63,6 +82,8 @@ def audit(folder):
         print(f"{program.name} has PE subsystem {kind}", flush=True)
         if kind != (WINDOWS_GUI if program.name in WINDOWED else WINDOWS_CUI):
             raise ValueError(f"{program.name} has the wrong PE subsystem {kind}")
+        if (found := product(program)) != ("Nounn", VERSION):
+            raise ValueError(f"{program.name} calls itself {found}")
 
 
 if __name__ == "__main__":
