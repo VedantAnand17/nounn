@@ -2,8 +2,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    # Everything but `publish`, to try a change to this file before the next tag.
-    branches: [ci/all-platforms]
   workflow_dispatch:
 
 permissions:

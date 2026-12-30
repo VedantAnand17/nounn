@@ -288,7 +288,7 @@ If the request fails or times out after four seconds, Nounn uses the raw transcr
 | Windows | Built, tested, packaged and started in CI on Windows Server (x64). Whisper uses the GPU through Vulkan and falls back to the CPU. CI has no GPU there and transcribes no speech on Windows. Nobody has dictated with it yet. |
 
 **On Wayland, clipboard delivery replaces your clipboard with the transcript.**
-Nounn [does not restore the previous contents yet](app/linux/desk.blood#L58).
+Nounn [does not restore the previous contents yet](app/linux/desk.blood#L62).
 
 ## Contributing
 

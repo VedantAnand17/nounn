@@ -1,7 +1,7 @@
 name: Windows
 on:
   push:
-    branches: [main, ci/all-platforms]
+    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
