@@ -44,6 +44,6 @@ test "a held key delays the grab, and the panic chord or a hangup ends the wait"
     provide { Rig } { assert Rig.acquire() == 0 }
 }
 
-test "the supervisor tells a panic from a loss that passes" {
+test "the supervisor outlasts a pause of both processes, and tells a panic and a crash from a loss" {
     provide { Rig } { assert Rig.verdict() == 0 }
 }

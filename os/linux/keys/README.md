@@ -7,7 +7,8 @@ Choose F8 for desktop shortcuts without keyboard forwarding.
 
 **Hold both Shift keys and press Escape to release every keyboard.**
 After that nothing is armed until you ask: use Advanced, Permissions, Input monitoring, Open settings.
-A lock, a suspend or a keyboard change also releases everything, but the shortcut then comes back by itself.
+A lock or a keyboard change also releases everything, and Nounn then keeps trying to bring the shortcut back.
+A suspend does not by itself, but most desktops lock the screen for it.
 The tray and `nounn --toggle` remain available when the shortcut is off.
 
 ## Requirements
@@ -39,6 +40,8 @@ A failed generation never becomes a passive listener.
 The supervisor forks before any device opens.
 The child owns all grabs and mirrors, and its forwarding loop renews a 500 ms lease every 50 ms.
 The supervisor uses a pidfd to kill a stalled child.
+It looks ten times per lease and kills after ten looks in a row without a beat.
+All the time that passes while the supervisor itself is stopped counts as one look, so a suspend or a frozen session alone is not a stall.
 Parent death also kills the owner.
 Kernel close releases grabs after exit, including on SIGKILL.
 Scheduler delays or uninterruptible kernel waits can extend the lease.
@@ -46,8 +49,19 @@ After lost input events the filter reads the real key state and releases stale k
 A full socket, a mirror write error or an emergency chord disarms the filter.
 
 The exit code tells why, see `../evdev/csrc/exits.h`.
-Only a loss that passes is armed again, at most five times in a row, with waits from 0.5 to 8 seconds.
-A locked screen is waited out inside the helper with nothing open, and a held key for up to 10 seconds with nothing grabbed.
+Only a loss that passes is armed again, for as long as it takes, with waits from 0.5 to 32 seconds.
+After five such tries the user is told once, and again only after the shortcut has held for a minute in between.
+A crash of the filter, the emergency chord and missing access stay off until the user asks.
+Refused access to all keyboards or to /dev/uinput counts as missing after 1.5 seconds in an active, unlocked session, and a session that does not belong to seat0 after about 5.
+The daemon cancels a recording at the hangup and then waits up to 3 seconds for the exit code, not counting a pause of the daemon itself.
+A supervisor that is still there after that is killed, and the shortcut stays off, because it may have been the emergency chord.
+Logging never delays an end by more than 50 ms per line: a line that a full log does not take is dropped.
+The service log gives the reason for every end that the supervisor lives to report.
+
+A locked screen or a silent logind is waited out inside the helper with nothing open, and a held key for up to 10 seconds with nothing grabbed.
+After a wake the desktop or a keyboard may need several tries to come back.
+A desktop that never opens the mirrors cannot be told from one that is late, so it is tried for good and gets a new virtual keyboard about every 34 seconds.
+Choose F8 there.
 The supervisor remembers the emergency chord even if the filter then hangs, so it never leads to a new grab.
 
 ## Testing

@@ -11,7 +11,10 @@ const PROGRESS_MS: u64 = 250
 const LEAVE_MS: u64 = 1_000
 /// Wait before the first new try after a loss that passes. It doubles with every further one.
 const REARM_MS: u64 = 500
+/// After this many tries the user hears of it. Only `nounn-keys` is then tried again all the same.
 const REARMS: u64 = 5
+/// Doublings after which the wait stops growing, at 32 seconds.
+const SLOWEST: u64 = 6
 /// A shortcut that held this long gets all its tries back.
 const STEADY_MS: u64 = 60_000
 
@@ -31,9 +34,17 @@ pub enum Outcome { Quit, Listen }
 @derive(Copy)
 struct Copying { command_id: u64, job: u64, until: u64 }
 
-/// Brings the exclusive shortcut back after a loss that passes.
+/// Brings the exclusive shortcut back after a loss that passes. The user's own retry starts a new one.
 @derive(Copy)
-struct Rearm { at: Option<u64> = .None, tries: u64 = 0, ready_at: u64 = 0 }
+struct Rearm {
+    at: Option<u64> = .None
+    tries: u64 = 0
+    /// When the last try began, and when the shortcut last became ready.
+    since: u64 = 0
+    ready_at: u64 = 0
+    /// The user has heard of these losses. Only a shortcut that held for a while makes the next one news.
+    notified: bool = false
+}
 
 /// What only one `nounn` per user may hold. `main` opens it before any other service.
 pub struct Doors { control: Control, signals: std.sys.SignalWatcher }
@@ -153,6 +164,7 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     app.watch_keys(now)
     if app.rearm.at is .Some(at) && now >= at && !app.relisten {
         app.rearm.at = .None
+        app.rearm.since = now
         app.bind(shelf)
     }
     app.watch_display(now)
@@ -246,19 +258,29 @@ fn App.watch_keys(mut app: App, now: u64) needs { Services, std.sys.Stdio } {
 
 /// `before` is `.Unavailable` after a failure that the user has already heard of.
 fn App.watch_exclusive(mut app: App, before: KeyState, now: u64) needs { Services, std.sys.Stdio } {
+    let forever = app.listener is .Some(.Evdev)
     if app.keys is .Ready {
         app.rearm.ready_at = now
         std.sys.Stdio.eprintln("nounn: exclusive shortcut active")
     }
     if before is .Ready {
         app.session.shortcut_lost(now)
-        if now >= app.rearm.ready_at + STEADY_MS { app.rearm.tries = 0 }
+        if now >= app.rearm.ready_at + STEADY_MS {
+            app.rearm.tries = 0
+            app.rearm.notified = false
+        }
     }
     if app.keys is .Ready { return }
-    if app.keys is .Lost && app.rearm.tries < REARMS {
-        app.rearm.at = .Some(now + (REARM_MS << app.rearm.tries))
-        app.rearm.tries += 1
-        return
+    if app.keys is .Lost {
+        // A night behind the lock screen was no failure, so the next try comes soon. It is no success either.
+        if forever && now >= app.rearm.since + STEADY_MS { app.rearm.tries = 0 }
+        let tries = app.rearm.tries
+        if forever || tries < REARMS {
+            app.rearm.at = .Some(now + (REARM_MS << std.num.min(tries, SLOWEST)))
+            app.rearm.tries += 1
+        }
+        if tries < REARMS || app.rearm.notified { return }
+        app.rearm.notified = true
     }
     if before is .Unavailable { return }
     if Desk.remedy(app.keys) is .Some(what) { say(what) }
@@ -300,7 +322,7 @@ fn App.permissions(app: App) -> Vec<nounn.contracts.PermissionRow> needs { Desk 
         match app.keys {
             .Ready => .Granted
             .Waiting | .Unavailable => .Unknown
-            .Lost => if app.rearm.at is .Some(_) { .Unknown } else { .Denied }
+            .Lost => if app.rearm.notified { .Denied } else { .Unknown }
             .Denied => .Denied
         }
     } else { Desk.permission(.InputMonitoring) }

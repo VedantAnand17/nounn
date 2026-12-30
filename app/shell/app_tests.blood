@@ -267,18 +267,15 @@ test "an exclusive shortcut comes back by itself after a loss that passes, and n
             assert app.timeout(false, .None, 100) == .Some(REARM_MS * 1_000_000)
             app.turns(mut doors, shelf, .Lost, 99 + REARM_MS)
             assert bound() == 1
-            // Every further try waits twice as long, and there is an end to it.
+            // Every further try waits twice as long, up to a limit. The user hears of it once.
             let now: u64 = 100
-            for i in 0..REARMS {
-                now += REARM_MS << i
-                Stage.change({ mut s => s.keys = .Waiting })
-                let _ = app.turn(mut doors, shelf, now)
-                assert bound() == i + 2 && app.keys is .Waiting && said().is_empty()
+            for i in 0..REARMS + 4 {
+                now += REARM_MS << std.num.min(i, SLOWEST)
+                app.turns(mut doors, shelf, .Waiting, now)
+                assert bound() == i + 2 && app.keys is .Waiting && said().len() == if i < REARMS { 0u64 } else { 1u64 }
                 app.turns(mut doors, shelf, .Lost, now)
             }
-            assert said().len() == 1 && app.permissions()[1].state is .Denied && app.timeout(false, .None, now) is .None
-            app.turns(mut doors, shelf, .Lost, now + 1_000_000)
-            assert bound() == REARMS + 1 && said().len() == 1
+            assert app.permissions()[1].state is .Denied && app.timeout(false, .None, now) == .Some(32_000_000_000)
             // The user asks again. Once it has held for a while, a new loss starts from the beginning.
             app.answer(shelf, .Command(nounn.contracts.Command { command_id: 1, action: .OpenPermission { kind: .InputMonitoring } }), now)
             app.turns(mut doors, shelf, .Ready, now)
@@ -312,8 +309,11 @@ test "a loss cancels what the held key was recording, and a new chord cancels th
             nounn.fakes.HotkeysCtl.push(.Down)
             app.turns(mut doors, shelf, .Ready, 10)
             assert app.session.phase() is .Arming
+            // The helper has hung up and not yet said why.
+            app.turns(mut doors, shelf, .Waiting, 20)
+            assert app.session.phase() is .Idle && app.rearm.at is .None
             app.turns(mut doors, shelf, .Lost, 20)
-            assert app.session.phase() is .Idle && app.rearm.at is .Some(_)
+            assert app.rearm.at is .Some(_)
             let next = shelf.with_mutex { mut l => l.settings.clone() }
             next.chord = "F8"
             assert ask(mut app, shelf, .SetSettings { settings: next }) == ok()

@@ -229,11 +229,36 @@ test "chords name one key and never a combination" {
     assert key_code("") is .None
 }
 
-/// Waits until the helper has said something or is gone.
-fn next_status() -> ExclusiveState needs { VxEvdev, nounn.contracts.Hotkeys, ExclusiveStatus } {
+fn wake() -> ExclusiveState needs { VxEvdev, nounn.contracts.Hotkeys, ExclusiveStatus } {
     if nounn.contracts.Hotkeys.wake_fd() is .Some(fd) { assert VxEvdev.test_wait(fd, 10_000) }
     assert drain().is_empty()
     ExclusiveStatus.status()
+}
+
+/// Waits until the helper has said something or is gone. No helper gets more than ten looks.
+fn next_status() -> ExclusiveState needs { VxEvdev, nounn.contracts.Hotkeys, ExclusiveStatus } {
+    for _ in 0..12 {
+        let status = wake()
+        if !(status is .Waiting) { return status }
+    }
+    .Waiting
+}
+
+test "a slow supervisor cancels at once and gets to say why it ended, and one that hangs ends as off" {
+    provide { VxEvdev } {
+        let rig = Rig.open()
+        defer Rig.close(move rig)
+        let ends: [(str, ExclusiveState); 2] = [("sleep 0.25\nexit 1", .Lost), ("exec sleep 60", .Off)]
+        for (last, want) in ends {
+            assert VxEvdev.test_helper(rig.handle, "#!/bin/sh\nprintf R >&0\nsleep 0.1\nexec 0<&-\n$last\n") == 0
+            provide { ExclusiveHotkeys("${rig.dir}/helper") } {
+                nounn.contracts.Hotkeys.bind("Alt_R")?
+                assert wake() is .Ready
+                assert wake() is .Waiting && nounn.contracts.Hotkeys.wake_fd() is .Some(_)
+                assert next_status() == want && nounn.contracts.Hotkeys.wake_fd() is .None
+            }
+        }
+    }
 }
 
 test "only a helper that reports a passing loss may be started again unasked" {

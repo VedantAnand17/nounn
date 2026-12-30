@@ -1,0 +1,75 @@
+/// How long an exclusive shortcut is tried again, and how often the user hears of it.
+namespace nounn.app.shell
+
+/// Loses the shortcut `times` times, each right after the try that was due. Returns the time.
+fn App.losses(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mutex<Library>>, times: u64, from: u64) -> u64
+    needs { Machine, Services, Stage } {
+    let now = from
+    for _ in 0..times {
+        app.turns(mut doors, shelf, .Lost, now)
+        now = app.rearm.at ?? now
+        app.turns(mut doors, shelf, .Waiting, now)
+    }
+    now
+}
+
+test "a night behind the lock screen shortens the wait and is no news, and a shortcut that held is" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Wayland)?
+            defer App.close(move app)
+            app.bind(shelf)
+            let now = app.losses(mut doors, shelf, REARMS + 1, 0)
+            assert said().len() == 1
+            now += 100 * STEADY_MS
+            app.turns(mut doors, shelf, .Lost, now)
+            assert app.rearm.at == .Some(now + REARM_MS)
+            now = app.losses(mut doors, shelf, 2 * REARMS, now)
+            assert said().len() == 1
+            // Ready for a moment is not enough.
+            app.turns(mut doors, shelf, .Ready, now)
+            now = app.losses(mut doors, shelf, 2 * REARMS, now + STEADY_MS - 1)
+            assert said().len() == 1
+            app.turns(mut doors, shelf, .Ready, now)
+            now = app.losses(mut doors, shelf, REARMS, now + STEADY_MS)
+            assert said().len() == 1
+            let _ = app.losses(mut doors, shelf, REARMS, now)
+            assert said().len() == 2
+        }
+    }
+}
+
+test "macOS gives up after a few tries, however long it waited in between" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = exclusive(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.Mac)?
+            defer App.close(move app)
+            app.bind(shelf)
+            app.turns(mut doors, shelf, .Ready, 0)
+            let now: u64 = 1
+            for i in 0..REARMS {
+                app.turns(mut doors, shelf, .Lost, now)
+                assert app.rearm.at == .Some(now + (REARM_MS << i)) && !said().contains("Try again.")
+                now += REARM_MS << i
+                app.turns(mut doors, shelf, .Waiting, now)
+                now += 2 * STEADY_MS
+            }
+            app.turns(mut doors, shelf, .Lost, now)
+            assert app.rearm.at is .None && app.timeout(false, .None, now) is .None
+            app.turns(mut doors, shelf, .Lost, now + 1_000_000)
+            assert bound() == REARMS + 1 && said().filter({ m => m == "Try again." }).len() == 1
+        }
+    }
+}

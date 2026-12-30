@@ -5,8 +5,8 @@ namespace nounn.linux.evdev
 extern service VxEvdev {
     fn start(path: [u8], code: u16) -> u64 = "vx_evdev_start"
     fn receive(client: u64) -> i32 = "vx_evdev_receive"
-    fn socket(client: u64) -> i32 = "vx_evdev_socket"
-    fn stop(client: u64) -> bool = "vx_evdev_stop"
+    fn wake(client: u64) -> i32 = "vx_evdev_wake"
+    fn stop(client: u64) = "vx_evdev_stop"
     fn open(dir: [u8], code: u16, mut out: u64) -> i32 = "vx_evdev_open"
     fn next(listener: u64) -> i32 = "vx_evdev_next"
     fn fd(listener: u64) -> i32 = "vx_evdev_fd"

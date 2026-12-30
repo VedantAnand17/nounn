@@ -9,10 +9,10 @@
 #include <systemd/sd-device.h>
 #include <unistd.h>
 
-static int mirror(Keyboard *k, const uint8_t *keys) {
+static int mirror(Keyboard *k, const uint8_t *keys, bool quiet) {
     int fd = k->mirror = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        perror("nounn-keys: cannot open /dev/uinput");
+        if (!quiet) note("cannot open /dev/uinput (%s)", strerror(errno));
         return EXIT_OFF;
     }
     struct uinput_setup setup = {.id = MIRROR_ID};
@@ -84,15 +84,17 @@ static int attach(Filter *f, sd_device *d) {
         fd = -ENOSPC;
     }
     if (fd < 0) {
-        fprintf(stderr, "nounn-keys: leaving out %s (%s)\n", n.path,
-                fd == -ENOTSUP ? "not only a keyboard" : strerror(-fd));
+        if (!f->refused)
+            note("leaving out %s (%s)", n.path,
+                 fd == -ENOTSUP ? "not only a keyboard" : strerror(-fd));
         f->denied |= fd == -EACCES || fd == -EPERM;
         return EXIT_DONE;
     }
     Keyboard *k = &f->boards[f->count++];
     k->source = fd;
     snprintf(k->path, sizeof k->path, "%s", n.path);
-    return mirror(k, n.keys);
+    int failed = mirror(k, n.keys, f->refused);
+    return failed ? quit(f, failed, "cannot make a keyboard mirror") : EXIT_DONE;
 }
 
 /* A keyboard that could be mirrored and is not. One beyond the limit stays out for good. */
@@ -108,7 +110,7 @@ static int missing(Filter *f, sd_device *d) {
 
 static int each(Filter *f, int (*visit)(Filter *, sd_device *)) {
     sd_device_enumerator *devices;
-    if (sd_device_enumerator_new(&devices) < 0) return EXIT_LOST;
+    if (sd_device_enumerator_new(&devices) < 0) return quit(f, EXIT_LOST, "udev does not answer");
     int failed = sd_device_enumerator_add_match_subsystem(devices, "input", 1) < 0;
     for (sd_device *d = sd_device_enumerator_get_device_first(devices); !failed && d;
          d = sd_device_enumerator_get_device_next(devices))
@@ -137,23 +139,48 @@ static bool classified(Keyboard *k) {
     return k->output[0];
 }
 
-int discover(Filter *f) {
+static int attach_all(Filter *f) {
+    f->denied = false;
     int failed = each(f, attach);
-    if (failed) return failed;
-    if (!f->count) {
-        fprintf(stderr, "nounn-keys: no keyboard on seat0 can be mirrored\n");
-        return f->denied ? EXIT_OFF : EXIT_LOST;
+    if (failed || f->count) return failed;
+    return f->denied ? quit(f, EXIT_OFF, "no access to the keyboards")
+                     : quit(f, EXIT_LOST, "no keyboard on seat0 can be mirrored");
+}
+
+bool linger(const Filter *f, int pulse, int ms) {
+    struct pollfd hangup = {f->channel, POLLIN, 0};
+    return !eventfd_write(pulse, SETUP_BEAT) && poll(&hangup, 1, ms) <= 0;
+}
+
+int discover(Filter *f, int pulse) {
+    int failed = attach_all(f);
+    /* Around a wake or a login, access can come a moment later. Only a refusal that stays is final,
+     * and only in front of the seat: udev takes the access away from a session that leaves it. */
+    while (failed == EXIT_OFF) {
+        const char *left = away();
+        if (left) {
+            f->why = left;
+            return EXIT_LOST;
+        }
+        if (f->refused == ACCESS_LOOKS) break;
+        f->refused++;
+        release_all(f);
+        f->count = 0;
+        f->why = NULL;
+        if (!linger(f, pulse, ACCESS_MS)) return quit(f, EXIT_LOST, "nounn hung up");
+        failed = attach_all(f);
     }
+    if (failed) return failed;
     pid_t server = display_server();
     for (unsigned attempt = 0; attempt < 60; attempt++) {
         bool ready = true;
         for (unsigned i = 0; i < f->count; i++)
             if (!classified(&f->boards[i])) ready = false;
         if (ready && desktop_ready(f, server)) return EXIT_DONE;
-        usleep(25000);
+        if (!linger(f, pulse, 25)) return quit(f, EXIT_LOST, "nounn hung up");
     }
-    fprintf(stderr, "nounn-keys: desktop did not open all keyboard mirrors\n");
-    return EXIT_LOST;
+    /* Seen once, a desktop that is not back yet looks the same as one that never opens a mirror. */
+    return quit(f, EXIT_LOST, "desktop did not open all keyboard mirrors");
 }
 
 static bool kernel_state(int fd, uint8_t keys[KEY_CNT / 8]) {
@@ -179,6 +206,14 @@ bool panicking(const Filter *f) {
     return bit(all, KEY_LEFTSHIFT) && bit(all, KEY_RIGHTSHIFT) && bit(all, KEY_ESC);
 }
 
+/* Tells the supervisor before anything else can block: from here on nothing may arm again. */
+int panicked(Filter *f, int pulse) {
+    f->panic = true;
+    (void)eventfd_write(pulse, PANIC_BEAT);
+    f->why = "panic chord";
+    return EXIT_PANIC;
+}
+
 static bool idle(const Filter *f) {
     uint8_t all[KEY_CNT / 8] = {0}, none[KEY_CNT / 8] = {0};
     return all_down(f, all) && !memcmp(all, none, sizeof all);
@@ -193,7 +228,9 @@ int acquire(Filter *f, int pulse, int stop) {
         p[i] = (struct pollfd){f->boards[i].source, POLLIN, 0};
     int64_t until = milliseconds() + HELD_MS;
     while (milliseconds() < until) {
-        if (eventfd_write(pulse, SETUP_BEAT) || poll(end, 2, 0) || panicking(f)) return EXIT_LOST;
+        if (panicking(f)) return panicked(f, pulse);
+        if (eventfd_write(pulse, SETUP_BEAT) || poll(end, 2, 0))
+            return quit(f, EXIT_LOST, "nounn hung up");
         bool quiet = idle(f);
         for (unsigned i = 0; i < f->count; i++) {
             Event stale[64];
@@ -205,13 +242,13 @@ int acquire(Filter *f, int pulse, int stop) {
         }
         if (poll(p, f->count, 40)) continue;
         /* From here on a stall must not last longer than the lease. */
-        if (eventfd_write(pulse, LEASE_BEAT)) return EXIT_LOST;
+        if (eventfd_write(pulse, LEASE_BEAT)) return quit(f, EXIT_LOST, "no lease");
         for (unsigned i = 0; i < f->count; i++) {
             Keyboard *k = &f->boards[i];
-            if (ioctl(k->source, EVIOCGRAB, 1)) return EXIT_LOST;
+            if (ioctl(k->source, EVIOCGRAB, 1)) return quit(f, EXIT_LOST, "a keyboard is taken or gone");
             k->grabbed = true;
         }
-        return poll(p, f->count, 0) ? EXIT_LOST : EXIT_DONE;
+        return poll(p, f->count, 0) ? quit(f, EXIT_LOST, "a key moved during the grab") : EXIT_DONE;
     }
-    return EXIT_LOST;
+    return quit(f, EXIT_LOST, "a key was held for too long");
 }

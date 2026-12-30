@@ -3,6 +3,8 @@
 namespace nounn.linux.evdev
 
 /// `Lost` is for a reason that passes: a lock, a sleep, a new keyboard. The caller may `bind` again by itself.
+/// `Waiting` also comes back after `Ready`, from the hangup until the helper has said why it ended.
+/// One that has not said so after about 3 seconds is killed and counts as `Off`.
 /// `Off` needs the user, above all after the panic chord.
 @derive(Copy, Eq, Show)
 pub enum ExclusiveState { Waiting, Ready, Lost, Off }
@@ -20,7 +22,7 @@ priv linear struct Client {
 
 priv fn finish(move state: Mutex<Client>) needs { VxEvdev } {
     let Client { handle, .. } = Mutex.into_inner(move state)
-    let _ = VxEvdev.stop(handle)
+    VxEvdev.stop(handle)
 }
 
 pub layer ExclusiveHotkeys(program: str): nounn.contracts.Hotkeys, ExclusiveStatus needs { VxEvdev } {
@@ -30,7 +32,7 @@ pub layer ExclusiveHotkeys(program: str): nounn.contracts.Hotkeys, ExclusiveStat
     fn bind(chord: str) fails { nounn.contracts.HostError } {
         let .Some(code) = key_code(chord) else { fail .Unsupported }
         state.with { mut c =>
-            let _ = VxEvdev.stop(c.handle)
+            VxEvdev.stop(c.handle)
             c.handle = VxEvdev.start(program, code)
             c.reset = c.reset || c.down
             c.down = false
@@ -54,11 +56,11 @@ pub layer ExclusiveHotkeys(program: str): nounn.contracts.Hotkeys, ExclusiveStat
             let edge = VxEvdev.receive(c.handle)
             if edge == 0 { return .None }
             if edge == 3 { c.status = .Ready; return .None }
-            if edge < 0 {
-                c.status = if VxEvdev.stop(c.handle) { .Lost } else { .Off }
-                c.handle = 0
-                // The application cancels any held shortcut on this transition.
+            if edge < 0 || edge == 4 {
+                // The application cancels any held shortcut when this leaves `Ready`.
                 c.down = false
+                c.status = if edge == 4 { .Waiting } else if edge == -1 { .Lost } else { .Off }
+                if edge < 0 { c.handle = 0 }
                 return .None
             }
             c.down = edge == 1
@@ -68,7 +70,7 @@ pub layer ExclusiveHotkeys(program: str): nounn.contracts.Hotkeys, ExclusiveStat
 
     fn wake_fd() -> Option<i32> {
         state.with { mut c =>
-            if c.handle == 0 { .None } else { .Some(VxEvdev.socket(c.handle)) }
+            if c.handle == 0 { .None } else { .Some(VxEvdev.wake(c.handle)) }
         }
     }
 }

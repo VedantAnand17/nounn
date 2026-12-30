@@ -12,8 +12,11 @@ layer LinuxDesk(display: Display): nounn.app.shell.Desk
     fn label(chord: str) -> str { chord_label(chord) }
     fn advice() -> str { "That key cannot be a shortcut. Try F8 or Ctrl+Alt+D." }
     fn remedy(state: nounn.app.shell.KeyState) -> Option<str> {
-        if !(state is .Denied | .Lost) { return .None }
-        .Some("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
+        match state {
+            .Denied => .Some("Exclusive shortcut off. Check keyboard and /dev/uinput access, then retry in Advanced or choose F8. The tray still works.")
+            .Lost => .Some("The exclusive shortcut keeps stopping. Nounn keeps trying. F8 needs no keyboard access, and the tray still works.")
+            .Waiting | .Ready | .Unavailable => .None
+        }
     }
     fn keys() -> nounn.app.shell.KeyState { .Ready }
     /// A helper that dies reports `Lost` instead.

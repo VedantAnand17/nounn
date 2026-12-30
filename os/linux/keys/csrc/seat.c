@@ -138,53 +138,66 @@ bool desktop_ready(const Filter *f, pid_t server) {
     return ok;
 }
 
-/* Negative if logind does not answer. */
+/* Negative if logind does not answer. It stalls around a suspend, so the next question starts with
+ * a new connection. */
 static int unlocked(void) {
-    int locked = 1;
-    int rc = sd_bus_get_property_trivial(guard.bus, "org.freedesktop.login1", guard.path,
+    int locked = 1, rc = guard.bus ? 0 : sd_bus_open_system(&guard.bus);
+    if (rc >= 0) rc = sd_bus_set_method_call_timeout(guard.bus, 250000);
+    if (rc >= 0)
+        rc = sd_bus_get_property_trivial(guard.bus, "org.freedesktop.login1", guard.path,
                                          "org.freedesktop.login1.Session", "LockedHint", NULL, 'b',
                                          &locked);
+    if (rc < 0) guard.bus = sd_bus_close_unref(guard.bus);
     return rc < 0 ? rc : !locked;
 }
 
-static bool active(void) { return sd_session_is_active(guard.session) > 0 && unlocked() > 0; }
+const char *away(void) {
+    if (sd_session_is_active(guard.session) <= 0) return "another session is in front";
+    int rc = unlocked();
+    return rc > 0 ? NULL : rc ? "logind does not answer" : "the screen is locked";
+}
 
-/* EXIT_DONE if this user sits in front of an unlocked seat0, -1 if that may still come. */
-static int session(void) {
+/* NULL if this user sits in front of an unlocked seat0, else what to wait for. `off` tells whether
+ * logind says that this user does not belong there. A question without an answer says nothing. */
+static const char *awaited(bool *off) {
+    static const char *const seat = "an active, unlocked session on seat0";
     char *id = NULL, *path = NULL;
     uid_t owner;
+    const char *answer = seat;
+    *off = false;
     int rc = sd_seat_get_active("seat0", &id, &owner);
-    if (rc == -ENODATA) return -1;
-    if (rc < 0) return EXIT_OFF;
-    int answer = EXIT_OFF;
-    if (owner != getuid()) {
-        if (sd_uid_is_on_seat(getuid(), 0, "seat0") > 0) answer = -1;
-    } else if (sd_session_is_remote(id) == 0 &&
-               sd_bus_path_encode("/org/freedesktop/login1/session", id, &path) >= 0) {
+    if (rc < 0) {
+        *off = rc == -ENXIO; /* there is no seat0 */
+        if (rc != -ENODATA) answer = "logind to know seat0";
+    } else if (owner != getuid()) {
+        *off = !sd_uid_is_on_seat(getuid(), 0, "seat0");
+    } else if ((rc = sd_session_is_remote(id))) {
+        *off = rc > 0; /* negative: the session ended just now */
+    } else if (sd_bus_path_encode("/org/freedesktop/login1/session", id, &path) >= 0) {
         snprintf(guard.session, sizeof guard.session, "%s", id);
         snprintf(guard.path, sizeof guard.path, "%s", path);
         rc = unlocked();
-        answer = rc < 0 ? EXIT_LOST : rc ? EXIT_DONE : -1;
+        answer = rc > 0 ? NULL : rc ? "an answer from logind" : seat;
     }
     free(path);
     free(id);
     return answer;
 }
 
-/* A locked screen or another user in front of it may last for hours. Nothing is open meanwhile. */
-int await_session(const Filter *f, int pulse) {
-    if (sd_bus_open_system(&guard.bus) < 0 ||
-        sd_bus_set_method_call_timeout(guard.bus, 250000) < 0)
-        return EXIT_OFF;
-    struct pollfd hangup = {f->channel, POLLIN, 0};
-    for (bool told = false;; told = true) {
-        int answer = session();
-        if (answer == EXIT_OFF)
-            fprintf(stderr, "nounn-keys: needs a local logind session on seat0\n");
-        if (answer >= 0) return answer;
-        if (!told) fprintf(stderr, "nounn-keys: waiting for an active, unlocked session on seat0\n");
-        if (eventfd_write(pulse, SETUP_BEAT) || poll(&hangup, 1, 500)) return EXIT_LOST;
+/* A locked screen or another user in front of it may last for hours, through any number of
+ * suspends. Nothing is open meanwhile, so there is nothing to give up for. */
+int await_session(Filter *f, int pulse) {
+    const char *told = NULL, *now;
+    bool off;
+    for (unsigned mismatches = 0; (now = awaited(&off));) {
+        /* A login or a restart of logind can look like this for a moment. */
+        mismatches = off ? mismatches + 1 : 0;
+        if (mismatches == MISMATCHES) return quit(f, EXIT_OFF, "needs a local logind session on seat0");
+        if (now != told) note("waiting for %s", now);
+        told = now;
+        if (!linger(f, pulse, 500)) return quit(f, EXIT_LOST, "nounn hung up");
     }
+    return EXIT_DONE;
 }
 
 /* Reconcile topology away from the hot path, including inotify overflow. A new keyboard ends this
@@ -192,21 +205,25 @@ int await_session(const Filter *f, int pulse) {
 static void *watch(void *unused) {
     (void)unused;
     struct pollfd p = {guard.changes, POLLIN, 0};
+    const char *why;
     for (unsigned looks = 0;;) {
         int n = poll(&p, 1, 500);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0 || !active()) break;
+        if ((why = n < 0 ? "cannot watch /dev/input" : away())) break;
         if (n) {
             char buf[4096];
+            why = "cannot watch /dev/input";
             if (read(p.fd, buf, sizeof buf) <= 0) break;
             looks = 4; /* udev publishes what a node is only after the node itself */
         }
         if (looks) {
             looks--;
+            why = "a new keyboard";
             if (!covered(guard.filter)) break;
         }
         for (unsigned i = 0; i < guard.filter->count; i++) {
             char path[128];
+            why = "the desktop closed a keyboard";
             ssize_t size = readlink(guard.outputs[i], path, sizeof path - 1);
             if (size <= 0) goto lost;
             path[size] = 0;
@@ -214,6 +231,7 @@ static void *watch(void *unused) {
         }
     }
 lost:
+    quit(guard.filter, EXIT_LOST, why);
     (void)eventfd_write(guard.stop, 1);
     return NULL;
 }
@@ -224,8 +242,8 @@ bool start_guard(Filter *f, int stop) {
     guard.changes = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     pthread_t thread;
     if (inotify_add_watch(guard.changes, "/dev/input", IN_CREATE | IN_ATTRIB | IN_MOVED_TO) < 0 ||
-        !active() || !covered(f) || pthread_create(&thread, NULL, watch, NULL)) {
-        fprintf(stderr, "nounn-keys: seat0 or its keyboards changed during the start\n");
+        away() || !covered(f) || pthread_create(&thread, NULL, watch, NULL)) {
+        quit(f, EXIT_LOST, "seat0 or its keyboards changed during the start");
         return false;
     }
     return true;

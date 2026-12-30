@@ -9,7 +9,9 @@
 /* The socket carries only aggregate press/release edges. A full socket disarms
  * the filter. The receiver treats hangup as cancellation, even with queued data. */
 static bool publish(Filter *f, char edge) {
-    return send(f->channel, &edge, 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1;
+    if (send(f->channel, &edge, 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1) return true;
+    quit(f, EXIT_LOST, "nounn does not take the edges");
+    return false;
 }
 
 static bool flush(Keyboard *k) {
@@ -111,7 +113,7 @@ bool pump(Filter *f, int pulse, int stop) {
         }
         int n = poll(p, f->count + 2, left);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0 || p[1].revents) return false;
+        if (n < 0 || p[1].revents) break;
         if (p[0].revents) return true;
         for (unsigned i = 0; i < f->count; i++) {
             if (!p[i + 2].revents) continue;
@@ -120,8 +122,16 @@ bool pump(Filter *f, int pulse, int stop) {
             ssize_t bytes = read(k->source, batch, sizeof batch);
             if (bytes < 0 && (errno == EAGAIN || errno == EINTR) && p[i + 2].revents == POLLIN)
                 continue;
-            if (bytes <= 0 || bytes % sizeof(Event)) return false;
-            if (!forward(f, k, batch, (size_t)bytes / sizeof(Event))) return false;
+            if (bytes <= 0 || bytes % sizeof(Event)) {
+                quit(f, EXIT_LOST, "a keyboard went away");
+                return false;
+            }
+            if (!forward(f, k, batch, (size_t)bytes / sizeof(Event))) {
+                quit(f, EXIT_LOST, "a mirror did not take the events");
+                return false;
+            }
         }
     }
+    quit(f, EXIT_LOST, "cannot wait for the keyboards");
+    return false;
 }

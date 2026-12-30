@@ -11,6 +11,7 @@
 #include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -22,10 +23,22 @@
 #define KEY(k, v) ((Event){.type = EV_KEY, .code = (k), .value = (v)})
 #define REPORT ((Event){.type = EV_SYN, .code = SYN_REPORT})
 
+/* The exit code, or -1. Neither this nor kill may ever get the result of a fork that failed. */
+static int reap(pid_t pid) {
+    int status;
+    pid_t got;
+    while ((got = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
+    }
+    return got == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void shut(const int *fds, size_t count) {
+    while (count--) close(fds[count]);
+}
+
 int vx_keys_test_frames(void) {
     int output[2], edges[2];
-    CHECK(!pipe(output));
-    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, edges));
+    CHECK(!pipe(output) && !socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, edges));
     Filter f = {.count = 2, .code = KEY_RIGHTALT, .channel = edges[0]};
     Keyboard *a = &f.boards[0], *b = &f.boards[1];
     a->mirror = output[1];
@@ -51,9 +64,7 @@ int vx_keys_test_frames(void) {
     CHECK(consume(&f, b, KEY(KEY_RIGHTALT, 0)));
     CHECK(read(edges[1], &edge, 1) == 1 && edge == 'U');
     CHECK(read(edges[1], &edge, 1) < 0);
-    close(edges[0]);
-    close(edges[1]);
-    close(output[1]);
+    shut((int[]){edges[0], edges[1], output[1]}, 3);
     Event expected[] = {KEY(KEY_A, 1), KEY(KEY_A, 2), REPORT, KEY(KEY_A, 0), REPORT};
     Event got[16];
     CHECK(read(output[0], got, sizeof got) == sizeof expected);
@@ -99,28 +110,32 @@ int vx_keys_test_identity(void) {
 }
 
 int vx_keys_test_watchdog(void) {
-    int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    int pipefd[2];
-    CHECK(pulse >= 0 && !pipe(pipefd));
+    int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC), log = dup(STDERR_FILENO);
+    int pipefd[2], full[2];
+    CHECK(pulse >= 0 && log >= 0 && !pipe(pipefd) && !pipe2(full, O_NONBLOCK));
+    while (write(full[1], "", 1) == 1) {
+    }
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) {
         close(pipefd[0]);
-        if (eventfd_write(pulse, 1)) _exit(2);
-        kill(getpid(), SIGSTOP);
-        _exit(3);
+        _exit(eventfd_write(pulse, LEASE_BEAT) || kill(getpid(), SIGSTOP) ? 2 : 3);
     }
     close(pipefd[1]);
     int status;
     CHECK(waitpid(pid, &status, WUNTRACED) == pid && WIFSTOPPED(status));
+    /* It has something to log, but nobody reads the log. That must not keep it from ending. */
+    CHECK(!fcntl(full[1], F_SETFL, 0) && dup2(full[1], STDERR_FILENO) >= 0);
     int64_t start = milliseconds();
-    CHECK(supervise(pid, pulse) == 1);
+    int end = supervise(pid, pulse);
     int64_t elapsed = milliseconds() - start;
+    static char text[1 << 17];
+    if (read(full[0], text, sizeof text) > 0) note("room");
+    CHECK(dup2(log, STDERR_FILENO) >= 0 && end == EXIT_LOST);
     CHECK(elapsed >= LEASE_MS && elapsed < 2500);
-    char byte;
-    CHECK(read(pipefd[0], &byte, 1) == 0);
-    close(pipefd[0]);
-    close(pulse);
+    CHECK(read(full[0], text, sizeof text) == 17 && !memcmp(text, "nounn-keys: room\n", 17));
+    CHECK(read(pipefd[0], text, 1) == 0);
+    shut((int[]){pipefd[0], full[0], full[1], log, pulse}, 5);
     return 0;
 }
 
@@ -145,8 +160,7 @@ static void fake_keys(void) {
 
 int vx_keys_test_dropped(void) {
     int output[2], edges[2];
-    CHECK(!pipe(output));
-    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, edges));
+    CHECK(!pipe(output) && !socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, edges));
     Filter f = {.count = 1, .code = KEY_RIGHTALT, .channel = edges[0]};
     Keyboard *k = f.boards;
     k->mirror = output[1];
@@ -179,10 +193,7 @@ int vx_keys_test_dropped(void) {
     set(down, KEY_RIGHTSHIFT);
     CHECK(!consume(&f, k, (Event){.type = EV_SYN, .code = SYN_DROPPED}) && f.panic);
     key_state = real_state;
-    for (int i = 0; i < 2; i++) {
-        close(output[i]);
-        close(edges[i]);
-    }
+    shut((int[]){output[0], output[1], edges[0], edges[1]}, 4);
     return 0;
 }
 
@@ -225,11 +236,13 @@ static int desktop(const char *dir, bool wrapped, bool source, bool mirror) {
     pid_t pid = fork();
     if (!pid) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
+        close(ready[0]);
         struct sockaddr_un a = {.sun_family = AF_UNIX};
         strcpy(a.sun_path, path);
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);
         if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 4)) _exit(1);
         pid_t inner = wrapped ? fork() : 0;
+        if (inner < 0) _exit(1);
         if (!inner) {
             prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (source && open(f.boards[0].path, O_RDONLY | O_CREAT, 0600) < 0) _exit(1);
@@ -244,8 +257,9 @@ static int desktop(const char *dir, bool wrapped, bool source, bool mirror) {
     if (pid > 0 && read(ready[0], &byte, 1) == 1 && !setenv("WAYLAND_DISPLAY", path, 1))
         result = display_server() == pid ? desktop_ready(&f, pid) : -1;
     close(ready[0]);
-    kill(pid, SIGKILL);
-    waitpid(pid, NULL, 0);
+    int status;
+    if (pid <= 0) return -1;
+    if (kill(pid, SIGKILL) || waitpid(pid, &status, 0) != pid || !WIFSIGNALED(status)) result = -1;
     unlink(path);
     unlink(f.boards[0].path);
     unlink(f.boards[0].output);
@@ -267,10 +281,9 @@ int vx_keys_test_desktop(void) {
         unsetenv("DISPLAY");
         _exit(display_server() ? 50 : 0);
     }
-    int status;
-    CHECK(waitpid(pid, &status, 0) == pid);
-    rmdir(dir);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : __LINE__;
+    int result = reap(pid);
+    CHECK(!rmdir(dir));
+    return result;
 }
 
 int vx_keys_test_acquire(void) {
@@ -293,44 +306,95 @@ int vx_keys_test_acquire(void) {
     set(held, KEY_RIGHTSHIFT);
     set(held, KEY_ESC);
     looks = 100;
-    CHECK(acquire(&f, pulse, stop) == EXIT_LOST && looks == 99 && panicking(&f));
-    CHECK(!eventfd_read(pulse, &beats) && beats == SETUP_BEAT);
-    looks = 100;
+    /* Letting go of the chord right after that changes nothing. The supervisor knows already. */
+    CHECK(acquire(&f, pulse, stop) == EXIT_PANIC && looks == 99 && f.panic);
+    CHECK(!eventfd_read(pulse, &beats) && beats == PANIC_BEAT);
+    looks = 0;
     close(channel[1]);
-    CHECK(acquire(&f, pulse, stop) == EXIT_LOST && looks == 100);
+    CHECK(acquire(&f, pulse, stop) == EXIT_LOST);
     key_state = real_state;
-    close(channel[0]);
-    close(source[0]);
-    close(source[1]);
-    close(pulse);
-    close(stop);
+    shut((int[]){channel[0], source[0], source[1], pulse, stop}, 5);
     return 0;
 }
 
-/* The verdict on a filter that beats once and then sleeps, stops or exits. */
-static int verdict(eventfd_t beat, unsigned ms, bool stop, int code) {
+/* The verdict on a filter that beats once and then gets a signal, sleeps or exits. */
+static int verdict(eventfd_t beat, unsigned ms, int sig, int code) {
     int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    pid_t pid = fork();
+    pid_t pid = pulse < 0 ? -1 : fork();
     if (!pid) {
         (void)eventfd_write(pulse, beat);
-        if (stop) kill(getpid(), SIGSTOP);
+        if (sig) kill(getpid(), sig);
         usleep(ms * 1000);
         _exit(code);
     }
-    int result = supervise(pid, pulse);
-    close(pulse);
+    int result = pid < 0 ? -1 : supervise(pid, pulse);
+    if (pulse >= 0) close(pulse);
     return result;
 }
 
+static void ring(int sig) {
+    static int rings;
+    if (sig != SIGALRM || ++rings == 400) _exit(EXIT_OFF);
+}
+
+/* A signal every 5 ms, far more often than the watchdog looks. */
+static int interrupted(void) {
+    pid_t pid = fork();
+    if (!pid) {
+        struct itimerval often = {{0, 5000}, {0, 5000}};
+        struct sigaction action = {.sa_handler = ring};
+        if (sigaction(SIGALRM, &action, NULL) || setitimer(ITIMER_REAL, &often, NULL)) _exit(EXIT_OFF);
+        _exit(verdict(LEASE_BEAT, 0, SIGSTOP, EXIT_DONE));
+    }
+    return pid < 0 ? -1 : reap(pid);
+}
+
+/* The verdict on a filter that beats, after a pause of both processes. The supervisor wakes first. */
+static int paused(void) {
+    int pulse = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC), pids[2];
+    if (pulse < 0 || pipe(pids)) return -1;
+    pid_t filter = 0, supervisor = fork();
+    if (!supervisor) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        close(pids[0]);
+        if ((filter = fork()) < 0) _exit(EXIT_OFF);
+        if (!filter) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            for (int i = 0; i < 20; i++) {
+                (void)eventfd_write(pulse, LEASE_BEAT);
+                usleep(HEARTBEAT_MS * 1000);
+            }
+            _exit(EXIT_DONE);
+        }
+        if (write(pids[1], &filter, sizeof filter) != sizeof filter) _exit(EXIT_OFF);
+        _exit(supervise(filter, pulse));
+    }
+    close(pids[1]);
+    bool ok = supervisor > 0 && read(pids[0], &filter, sizeof filter) == sizeof filter && filter > 0;
+    ok = ok && !usleep(200000) && !kill(filter, SIGSTOP) && !kill(supervisor, SIGSTOP) &&
+         !usleep((LEASE_MS + 200) * 1000) && !kill(supervisor, SIGCONT) && !usleep(20000) &&
+         !kill(filter, SIGCONT);
+    if (!ok && supervisor > 0) kill(supervisor, SIGKILL);
+    int result = supervisor > 0 ? reap(supervisor) : -1;
+    close(pids[0]);
+    close(pulse);
+    return ok ? result : -1;
+}
+
 int vx_keys_test_verdict(void) {
-    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_DONE) == EXIT_DONE);
-    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_OFF) == EXIT_OFF);
-    CHECK(verdict(LEASE_BEAT, 0, false, EXIT_PANIC) == EXIT_PANIC);
+    CHECK(paused() == EXIT_DONE);
+    CHECK(interrupted() == EXIT_LOST);
+    CHECK(verdict(LEASE_BEAT, 0, 0, EXIT_DONE) == EXIT_DONE);
+    CHECK(verdict(LEASE_BEAT, 0, 0, EXIT_OFF) == EXIT_OFF);
+    CHECK(verdict(LEASE_BEAT, 0, 0, EXIT_PANIC) == EXIT_PANIC);
     /* Before the grab there is time to wait, afterwards there is not. */
-    CHECK(verdict(SETUP_BEAT, LEASE_MS + 200, false, EXIT_DONE) == EXIT_DONE);
-    CHECK(verdict(SETUP_BEAT + LEASE_BEAT, LEASE_MS + 700, false, EXIT_DONE) == EXIT_LOST);
+    CHECK(verdict(SETUP_BEAT, LEASE_MS + 200, 0, EXIT_DONE) == EXIT_DONE);
+    CHECK(verdict(SETUP_BEAT + LEASE_BEAT, LEASE_MS + 700, 0, EXIT_DONE) == EXIT_LOST);
     /* Hanging while it lets go does not turn the panic chord into a loss that passes. */
-    CHECK(verdict(PANIC_BEAT, 0, true, EXIT_DONE) == EXIT_PANIC);
-    CHECK(verdict(PANIC_BEAT, 0, false, EXIT_LOST) == EXIT_PANIC);
+    CHECK(verdict(PANIC_BEAT, 0, SIGSTOP, EXIT_DONE) == EXIT_PANIC);
+    CHECK(verdict(PANIC_BEAT, 0, 0, EXIT_LOST) == EXIT_PANIC);
+    /* A crash is not a loss that passes. */
+    CHECK(verdict(LEASE_BEAT, 0, SIGKILL, EXIT_DONE) == EXIT_OFF);
+    CHECK(verdict(LEASE_BEAT, 0, SIGTERM, EXIT_DONE) == EXIT_OFF);
     return 0;
 }
