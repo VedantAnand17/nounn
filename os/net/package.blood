@@ -10,6 +10,17 @@ Package {
             c_sources: ["csrc/vx_archive.c"]
             include_dirs: ["csrc"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+        }
+        linux: Link {
+            libs: ["archive"]
+        }
+        // The static library from `build-native`. macOS ships its own without headers.
+        macos: Link {
+            include_dirs: ["lib/include"]
+            lib_dirs: ["lib"]
+            libs: ["archive", "bz2"]
+        }
+        windows: Link {
             libs: ["archive"]
         }
     }

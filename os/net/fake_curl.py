@@ -18,6 +18,18 @@ PASSED = {
     "SSL_CERT_DIR",
     "CURL_CA_BUNDLE",
 }
+# The python3 of the Command Line Tools adds these on macOS, whatever its caller passed.
+ADDED = (
+    {
+        "__CF_USER_TEXT_ENCODING",
+        "SDKROOT",
+        "CPATH",
+        "LIBRARY_PATH",
+        "MANPATH",
+    }
+    if sys.platform == "darwin"
+    else set()
+)
 
 
 def main() -> int:
@@ -28,7 +40,8 @@ def main() -> int:
     assert args[args.index("--proto") + 1] == ("=http" if local else "=https")
     assert args[-2] == "--url"
     assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["LC_ALL"] == "C"
-    assert set(os.environ) - (set() if local else PASSED) == {"PATH", "LC_ALL"}
+    seen = set(os.environ) - ADDED - (set() if local else PASSED)
+    assert seen == {"PATH", "LC_ALL"}
     scenario = args[-1].rsplit("/", 1)[1]
     if "--output" in args:
         assert "--location" in args and "--silent" in args

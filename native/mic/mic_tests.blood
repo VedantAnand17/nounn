@@ -98,17 +98,19 @@ test "the mic service handles open failure, duplicate start, stop and scope exit
     }
 }
 
+/// A virtual Mac wakes a sleeping thread up to 80 ms late, so there the same tolerance covers a longer recording.
 test "null capture delivers about 4000 mono frames in 250 ms and rejects injection" {
     provide { VxMic } {
-        let out: Vec<f32> = Vec.filled(8_000, 1.0)
+        let quarters: u64 = if std.os.target() is .MacOs { 4 } else { 1 }
+        let out: Vec<f32> = Vec.filled(8_000 * quarters, 1.0)
         let m = NativeMic.open("null")?
         defer NativeMic.close(move m)
         assert VxMic.test_push(m.handle, [1.0]) == 0
         let timer = std.sync.WaitFlag.new()
         defer std.sync.WaitFlag.close(move timer)
-        assert !timer.wait_timeout(250_000_000)
+        assert !timer.wait_timeout(250_000_000 * quarters)
         let n = m.read(mut out)?
-        assert n >= 3_200 && n <= 4_800
+        assert n >= 3_200 * quarters && n <= 4_800 * quarters
         for i in 0..n { assert out[i] == 0.0 }
         assert out[n] == 1.0
         assert m.dropped() == 0

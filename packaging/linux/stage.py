@@ -42,20 +42,39 @@ def pinned(path, sha256):
     return data
 
 
+def notices(root):
+    """Map every license and notice, also those for the macOS app, to its verified bytes."""
+    native = root / "vendor/native"
+    pins = json.loads(read(root / "tools/native-pins.json"))
+    third_party = read(root / "THIRD_PARTY.md")
+    onnx = "ThirdPartyNotices.txt"
+    files = {
+        "LICENSE": read(root / "LICENSE"),
+        "THIRD_PARTY.md": third_party,
+        f"onnxruntime/{onnx}": pinned(native / onnx, pins["ci"][onnx]["sha256"]),
+    }
+    for path in sorted((root / "docs/licenses").iterdir()):
+        files[f"docs/licenses/{path.name}"] = read(path)
+    for name in BLOOD_NOTICES:
+        data = read(native / "blood" / name)
+        row = f"| `{name}` | `{hashlib.sha256(data).hexdigest()}` |"
+        if row.encode() not in third_party:
+            raise ValueError(f"blood/{name} does not match its hash in THIRD_PARTY.md")
+        files[f"blood/{name}"] = data
+    return files
+
+
 def assets(root):
     """Map every installed path except the programs to its verified bytes."""
     native = root / "vendor/native"
     pins = json.loads(read(root / "tools/native-pins.json"))
-    third_party = read(root / "THIRD_PARTY.md")
     zip_path = native / WGPU_ZIP
     pinned(zip_path, pins["ci"][WGPU_ZIP]["sha256"])
     with zipfile.ZipFile(zip_path) as archive:
         wgpu = archive.read("lib/libwgpu_native.so")
 
     silero = "fixtures/silero_vad.onnx"
-    notices = "ThirdPartyNotices.txt"
     share = "usr/share/nounn"
-    licenses = "usr/share/licenses/nounn"
     files = {
         "usr/lib/nounn/libwgpu_native.so": wgpu,
         f"{share}/silero_vad.onnx": pinned(
@@ -69,22 +88,11 @@ def assets(root):
         "usr/share/applications/nounn.desktop": read(HERE / "nounn.desktop"),
         "usr/share/icons/hicolor/scalable/apps/nounn.svg": read(HERE / "nounn.svg"),
         "usr/lib/systemd/user/nounn.service": read(HERE / "nounn.service"),
-        f"{licenses}/LICENSE": read(root / "LICENSE"),
-        f"{licenses}/THIRD_PARTY.md": third_party,
-        f"{licenses}/onnxruntime/{notices}": pinned(
-            native / notices, pins["ci"][notices]["sha256"]
-        ),
     }
-    for path in sorted((root / "docs/licenses").iterdir()):
-        files[f"{licenses}/docs/licenses/{path.name}"] = read(path)
+    for name, data in notices(root).items():
+        files[f"usr/share/licenses/nounn/{name}"] = data
     for path in sorted((root / "ui/fonts").glob("*.ttf")):
         files[f"{share}/fonts/{path.name}"] = read(path)
-    for name in BLOOD_NOTICES:
-        data = read(native / "blood" / name)
-        row = f"| `{name}` | `{hashlib.sha256(data).hexdigest()}` |"
-        if row.encode() not in third_party:
-            raise ValueError(f"blood/{name} does not match its hash in THIRD_PARTY.md")
-        files[f"{licenses}/blood/{name}"] = data
     return files
 
 

@@ -42,3 +42,13 @@ test "the native library accepts the silence of a warmup" {
         assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
     }
 }
+
+@target(os: "macos")
+@tag("model")
+test "a Mac decodes on its GPU" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let r = Recognizer.open(whisper(1, "whisper-base-en-q5_1"))?
+        defer Recognizer.close(move r)
+        assert r.device()? != "CPU"
+    }
+}

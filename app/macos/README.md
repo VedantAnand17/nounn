@@ -27,36 +27,62 @@ It is a red key that is held down, with a pen that writes your voice.
 
 ## What exists today
 
-The Blood code is checked on Linux and generates code for `aarch64-apple-darwin` there.
-**The C and Objective-C files have never been compiled, and nothing has been linked or run on a Mac.**
+The [macOS workflow](../../.github/workflows/build-macos.yml) runs the full gate on `macos-15`, then builds, packages, starts and quits the app.
+**Nobody has dictated with it on a Mac yet.**
+The shortcut, the microphone and pasting need permissions that only a person can give.
 
 | Part | State |
 | --- | --- |
 | [`app/macos`](.) | The `nounn` program: wiring, first key and file locations |
-| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux and macOS share. Its tests pass on Linux. |
-| [`os/macos/hotkeys`](../../os/macos/hotkeys) | Active event tap for one key. State and binding tests pass on Linux. |
-| [`os/macos/inject`](../../os/macos/inject) | Pasteboard, Cmd+V, then the old pasteboard comes back. Its rules are tested on Linux against a fake pasteboard. |
-| [`os/macos/tray`](../../os/macos/tray) | Menu bar icon, notifications and the wait of the main loop. Only its number mapping is tested on Linux. |
-| [`os/macos/permissions`](../../os/macos/permissions) | Microphone, Input Monitoring and Accessibility. Only its number mapping is tested on Linux. |
-| [`ui/app`](../../ui/app) (`nounn-ui`) | Runs on Linux. Not yet linked or run on a Mac. |
-| App bundle, signing and notarization | Missing. See card A2 in [`TASK_CARDS.md`](../../TASK_CARDS.md). |
+| [`app/shell`](../shell) | The main loop, settings, history, models and command line that Linux and macOS share. Its tests pass on both. |
+| [`os/macos/hotkeys`](../../os/macos/hotkeys) | Active event tap for one key. State and binding tests pass on both. |
+| [`os/macos/inject`](../../os/macos/inject) | Pasteboard, Cmd+V, then the old pasteboard comes back. Its rules are tested against a fake pasteboard, and on macOS against a private one. |
+| [`os/macos/tray`](../../os/macos/tray) | Menu bar icon, notifications and the wait of the main loop. Tested on macOS. |
+| [`os/macos/permissions`](../../os/macos/permissions) | Microphone, Input Monitoring and Accessibility. Tested on macOS. |
+| [`ui/app`](../../ui/app) (`nounn-ui`) | Linked on macOS, where it lays out the pill. Its window has not been looked at there. |
+| [`packaging/macos`](../../packaging/macos) | `Nounn.app`, the `.dmg` and the `.zip`, signed ad hoc. A Developer ID signature and notarization are missing. |
 
-On a Mac, start here:
+## Install
+
+Nounn needs macOS 15 or later on Apple Silicon.
+It is signed ad hoc and not notarized, so macOS blocks the first start.
+
+1. Open the `.dmg`, or unpack the `.zip`, and drag `Nounn.app` to Applications.
+2. Open Nounn, and close the warning with Done.
+3. In System Settings, Privacy & Security, scroll down and press Open Anyway.
+4. Open Nounn from its menu bar icon, then Settings, Advanced, and allow Accessibility for the shortcut and for pasting.
+5. Allow the microphone when macOS asks.
+
+After an update, remove Nounn from the Accessibility list and add it again.
+An ad hoc signature changes with every build, so macOS takes the new version for another app.
+
+## Build
+
+You need Xcode 16.3 or later, whose Metal compiler is not in the Command Line Tools.
+Xcode 26 downloads it with `xcodebuild -downloadComponent MetalToolchain`.
 
 ```sh
 blood pkg fetch
 python3 tools/fetch-native
+python3 os/net/build-native
+python3 native/whisper/build-native
 python3 tools/boundaries.py
 blood check
 blood test os/macos app/macos app/shell
 blood build nounn.app.macos.main --release -o dist/macos-arm64/nounn
+GGML_METAL_PATH_RESOURCES="$PWD/native/whisper/lib" blood test native/whisper --skip-tag model
 ```
+
+To package the app, follow the `package` job of the workflow.
+
+`nounn-whisper` looks for `default.metallib`, its compiled Metal shaders, in `Contents/Resources`, then beside itself, then in `GGML_METAL_PATH_RESOURCES`.
+`tools/gate` sets that variable.
 
 | Where | What |
 | --- | --- |
 | `~/Library/Application Support/Nounn` | Database, models and command socket |
 | `secrets.kv` in that folder | The polish key, readable by its owner only. It is not in the Keychain yet. |
-| `Contents/Resources` | Must hold `models.json`, `archive-policy.json` and `silero_vad.onnx` |
+| `Contents/Resources` | Must hold `models.json`, `archive-policy.json`, `silero_vad.onnx` and `default.metallib` |
 
 ## Preferred: launch `nounn-ui`
 
@@ -74,7 +100,6 @@ blood pkg fetch
 blood build nounn.ui.app.main --release -o dist/macos-arm64/nounn-ui
 ```
 
-Use macOS 15 or later on Apple Silicon with Xcode Command Line Tools 16.3 or later.
 Sign `nounn-ui` and the other helpers first and the app last, all with the same identity.
 
 ### Frames
@@ -442,7 +467,7 @@ The adapter already handles these cases, so do not write another tap:
       The meter is `clamp((20*log10(rms) + 50) / 40, 0, 1)` over the last 200 ms.
 - [ ] Add `NSMicrophoneUsageDescription` and the `com.apple.security.device.audio-input` entitlement to the app that records.
 - [ ] Measure Parakeet on the CPU before any work on Metal.
-      The Whisper libraries in this repository are built for Linux.
+      Whisper uses Metal.
 
 ## Before you call it done
 

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Fetch pinned libarchive and build the static library that `nounn` links on macOS.
+
+Nounn reads .tar.bz2 only, so bzip2 is the one dependency, and macOS has it.
+Needs cmake and the Xcode Command Line Tools. Linux links the system's libarchive.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+LIB = PACKAGE / "lib"
+OFF = (
+    *("ACL", "BSDXML", "CAT", "CPIO", "EXPAT", "ICONV", "INSTALL", "LIBB2"),
+    *("LIBXML2", "LZ4", "LZMA", "OPENSSL", "PCRE2POSIX", "PCREPOSIX", "TAR"),
+    *("TEST", "UNZIP", "XATTR", "ZLIB", "ZSTD"),
+)
+OPTIONS = (
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DENABLE_WERROR=OFF",
+    "-DENABLE_BZip2=ON",
+    *(f"-DENABLE_{name}=OFF" for name in OFF),
+)
+
+
+def shared_fetch():
+    """The bounded, digest-checked download that already serves the other natives."""
+    path = PACKAGE.parents[1] / "tools/fetch-native"
+    loader = SourceFileLoader("fetch_native", str(path))
+    spec = spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise ImportError(f"Cannot load {path}")
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module.fetch
+
+
+def run(*command):
+    subprocess.run([str(part) for part in command], check=True)
+
+
+def main():
+    pin = json.loads((PACKAGE / "pins.json").read_text())["libarchive"]
+    archive = LIB / "cache/libarchive.tar.gz"
+    shared_fetch()(archive, pin)
+    with tempfile.TemporaryDirectory(prefix="nounn-libarchive-") as tmp:
+        work = Path(tmp)
+        with tarfile.open(archive) as tar:
+            tar.extractall(work / "source", filter="data")
+        (source,) = (work / "source").iterdir()
+        out = work / "out"
+        flags = f"-DCMAKE_C_FLAGS=-ffile-prefix-map={work}=."
+        run("cmake", "-S", source, "-B", out, flags, *OPTIONS)
+        jobs = os.cpu_count() or 1
+        run("cmake", "--build", out, "--target", "archive_static", "--parallel", jobs)
+        shutil.copyfile(out / "libarchive/libarchive.a", LIB / "libarchive.a")
+        include = LIB / "include"
+        include.mkdir(exist_ok=True)
+        for name in ("archive.h", "archive_entry.h"):
+            shutil.copyfile(source / "libarchive" / name, include / name)
+    print(f"built {LIB / 'libarchive.a'}")
+
+
+if __name__ == "__main__":
+    if sys.platform != "darwin":
+        sys.exit("build-native: only macOS builds its own libarchive")
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"build-native: {error}")

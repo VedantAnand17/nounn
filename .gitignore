@@ -5,6 +5,7 @@
 /native/asr/csrc/c-api.h
 /native/mic/csrc/miniaudio.h
 /native/whisper/lib/
+/os/net/lib/
 /fixtures/silero_vad.onnx
 *.tar.bz2
 *.tar.gz

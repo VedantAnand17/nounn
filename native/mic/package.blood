@@ -14,5 +14,10 @@ Package {
         linux: Link {
             libs: ["m", "dl", "pthread"]
         }
+        // miniaudio links these frameworks instead of using dlopen, and sees the version macros that _POSIX_C_SOURCE hides.
+        macos: Link {
+            c_flags: ["-DMA_NO_RUNTIME_LINKING", "-D_DARWIN_C_SOURCE"]
+            frameworks: ["CoreFoundation", "CoreAudio", "AudioToolbox"]
+        }
     }
 }

@@ -44,8 +44,16 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
 ## Windows and macOS
 
 Neither app is finished yet.
-The macOS app is written but has not been built or run on a Mac.
+CI builds, tests and packages the macOS app on Apple Silicon, but nobody has dictated with it on a Mac yet.
 Windows has only its key adapter.
+
+To try the macOS app on macOS 15 (Apple Silicon):
+
+1. Drag `Nounn.app` from the `.dmg` or `.zip` to Applications and open it.
+   macOS blocks it, because it is not notarized.
+2. Press Open Anyway in System Settings, Privacy & Security.
+3. Allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
+
 If you build or update one, start with its guide:
 
 | | Guide | Default key | Key adapter |
@@ -263,7 +271,7 @@ If the request fails or times out after four seconds, Nounn uses the raw transcr
 | GNOME Wayland | Tested live on Ubuntu 26.04.1 |
 | X11 | Automated tests under Xvfb |
 | KDE, Sway and Hyprland | No live verification yet |
-| macOS | App and system adapters written. Shared code is tested on Linux, nothing has run on a Mac yet. |
+| macOS | Built, tested, packaged and started in CI on macOS 15 (Apple Silicon). Nobody has dictated with it yet. |
 | Windows | Hotkey adapter in development |
 
 **On Wayland, clipboard delivery replaces your clipboard with the transcript.**

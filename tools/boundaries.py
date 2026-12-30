@@ -155,7 +155,7 @@ NAMES = {item for row in GRAPH.values() for item in row.split()}
 C_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm", ".s"}
 VENDORED = {"native/mic/csrc/miniaudio.h", "native/asr/csrc/c-api.h"}
 # What build-native and a model download leave behind, out of Git.
-FETCHED = ("native/whisper/lib/", "native/qwen_asr/build/")
+FETCHED = ("native/whisper/lib/", "native/qwen_asr/build/", "os/net/lib/")
 
 
 def check():
@@ -250,7 +250,7 @@ def check():
 def audit(product, inputs, symbols, dynamic):
     """Check the pre-GC inputs, linked symbol table and runtime library closure."""
     common = r"nounn[._-]fakes|fake(?:mic|asrlink|injector|hotkeys|tray|notify|permissions|net|secrets|archive)\b"
-    renderer = r"wgpu|nounn[._-]ui|blood\$ui[._]|libui(?:\.|_)"
+    renderer = r"wgpu|blood_(?:mac|win)_|nounn[._-]ui|blood\$ui[._]|libui(?:\.|_)"
     sherpa = (
         r"sherpa|onnx[_-]?runtime|vx_(?:asr|vad)_\w+|voice_asr|nounn[._-]asr(?!_client)"
     )
@@ -291,23 +291,31 @@ def audit(product, inputs, symbols, dynamic):
         raise ValueError("missing worker symbol")
     if product == "nounn-keys" and not re.search(r"\bvx_keys_supervise\b", symbols):
         raise ValueError("missing keyboard supervisor")
-    if product == "nounn-qwen-asr" and not re.search(r"\bvx_qwen_\w+", symbols):
+    if product == "nounn-qwen-asr" and not re.search(r"\b_?vx_qwen_\w+", symbols):
         raise ValueError("missing Qwen symbol")
-    # A build without Vulkan would still work, but many times slower.
-    if (
-        product == "nounn-whisper"
-        and sys.platform == "linux"
-        and not (
-            re.search(r"\bggml_backend_vk_init\b", symbols)
-            and re.search(r"\blibvulkan\.so", dynamic)
-        )
-    ):
-        raise ValueError("missing Vulkan backend")
+    # A build without its GPU backend would still work, but many times slower.
+    backend = {
+        "linux": ("Vulkan", r"\bggml_backend_vk_init\b", r"\blibvulkan\.so"),
+        "darwin": ("Metal", r"\b_?ggml_backend_metal_init\b", r"\bMetal\.framework\b"),
+    }.get(sys.platform)
+    if product == "nounn-whisper" and backend:
+        gpu, symbol, library = backend
+        if not (re.search(symbol, symbols) and re.search(library, dynamic)):
+            raise ValueError(f"missing {gpu} backend")
     if (
         product == "nounn-ui"
         and hashlib.sha256(Path("ui/app/main.blood").read_bytes()).hexdigest()
         != "ad8ad39617ab9627d9a2c2da13297b4a4938f7eb902bf4ed994d1efcb16ff6de"
-        and not re.search("wgpu", symbols + dynamic, re.IGNORECASE)
+        and not re.search(
+            {
+                "linux": r"wgpu",
+                # The manifest links Metal.framework, so only its use proves a renderer.
+                "darwin": r"\b_MTLCreateSystemDefaultDevice\b",
+                "win32": r"d3d12|blood_win_",
+            }[sys.platform],
+            symbols + dynamic,
+            re.IGNORECASE,
+        )
     ):
         raise ValueError("missing renderer")
 

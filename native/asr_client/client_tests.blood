@@ -119,7 +119,15 @@ test "overflow counts a partially written chunk and aborts the session" {
             nounn.contracts.AsrLink.warm(id, model("partial"))?
             nounn.contracts.AsrLink.feed(id, full)?
             if id == 2 { assert next_event()? is .Ready { .. } }
-            assert try { nounn.contracts.AsrLink.feed(id, [0.5])?; false } catch { nounn.contracts.HostError.Failed { code: -5 } => true, _ => ? }
+            // The peer cannot shrink a pipe of macOS. It takes at most three whole chunks, and the fourth in part.
+            let wide = id == 2 && std.os.target() is .MacOs
+            let more: Vec<f32> = Vec.filled(if wide { nounn.contracts.PCM_CHUNK } else { 1 }, 0.5)
+            let limit: u64 = if wide { 4 } else { 1 }
+            let taken: u64 = 0
+            while taken < limit && (try { nounn.contracts.AsrLink.feed(id, more)?; true } catch {
+                nounn.contracts.HostError.Failed { code: -5 } => false, _ => ?
+            }) { taken += 1 }
+            assert taken < limit
             assert nounn.contracts.AsrLink.poll()? is .None
         }
     }

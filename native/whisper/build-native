@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fetch pinned whisper.cpp and build the static libraries `nounn-whisper` links.
 
-Needs cmake, a C++17 compiler, glslc and the Vulkan headers and loader:
+Linux gets the Vulkan backend. It needs cmake, a C++17 compiler, glslc and the Vulkan headers and loader:
     apt install cmake g++ glslc libvulkan-dev
+macOS gets Metal and Accelerate. It needs cmake and Xcode, whose Metal compiler is not in the Command Line Tools.
 """
 
 import json
@@ -19,14 +20,30 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 LIB = PACKAGE / "lib"
 CACHE = LIB / "cache"
-LIBRARIES = ("whisper", "ggml", "ggml-vulkan", "ggml-cpu", "ggml-base")
+MACOS = sys.platform == "darwin"
+BACKENDS = ("ggml-metal", "ggml-blas") if MACOS else ("ggml-vulkan",)
+LIBRARIES = ("whisper", "ggml", *BACKENDS, "ggml-cpu", "ggml-base")
 HEADERS = ("ggml.h", "ggml-alloc.h", "ggml-backend.h", "ggml-cpu.h")
-# Portable x86-64-v3 code instead of this machine's, and no libgomp at run time.
+BACKEND_OPTIONS = (
+    (
+        "-DGGML_METAL=ON",
+        # Embedded shaders are source, which every process may compile again for 20 s.
+        "-DGGML_METAL_EMBED_LIBRARY=OFF",
+        "-DGGML_METAL_MACOSX_VERSION_MIN=15.0",
+        "-DGGML_VULKAN=OFF",
+        "-DGGML_BLAS=ON",
+        "-DGGML_BLAS_VENDOR=Apple",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
+    )
+    if MACOS
+    else ("-DGGML_VULKAN=ON",)
+)
+# Portable code (x86-64-v3 or Apple M1) instead of this machine's, and no libgomp at run time.
 OPTIONS = (
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
     "-DBUILD_SHARED_LIBS=OFF",
-    "-DGGML_VULKAN=ON",
+    *BACKEND_OPTIONS,
     "-DGGML_NATIVE=OFF",
     "-DGGML_OPENMP=OFF",
     "-DGGML_CCACHE=OFF",
@@ -35,13 +52,37 @@ OPTIONS = (
     "-DWHISPER_BUILD_TESTS=OFF",
 )
 # The detector is part of the program: a worker without it would transcribe silence.
-SILERO = """
+SILERO_MACHO = """
+.section __TEXT,__const
+.globl _vw_silero, _vw_silero_end
+.p2align 4
+_vw_silero: .incbin "{path}"
+_vw_silero_end:
+"""
+SILERO_ELF = """
 .section .rodata
 .global vw_silero, vw_silero_end
 .balign 16
 vw_silero: .incbin "{path}"
 vw_silero_end:
 .section .note.GNU-stack,"",%progbits
+"""
+
+
+# ggml looks for its shaders in the app bundle and beside the program. A test has neither.
+METAL = "ggml/src/ggml-metal/ggml-metal-device.m"
+METAL_FOUND = """
+        path_lib = path_lib_default;
+    }
+"""
+METAL_ELSEWHERE = """
+    NSString * dir = [[NSProcessInfo processInfo].environment objectForKey:@"GGML_METAL_PATH_RESOURCES"];
+    if (path_lib == nil && dir != nil) {
+        NSString * path = [dir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"metallib"]];
+        if ([[NSFileManager defaultManager] isReadableFileAtPath:path]) {
+            path_lib = path;
+        }
+    }
 """
 
 
@@ -68,17 +109,30 @@ def unpack(archive, target):
     return root
 
 
-def build(work, whisper, spirv):
+def find_shaders_elsewhere(whisper):
+    path = whisper / METAL
+    source = path.read_text()
+    if source.count(METAL_FOUND) != 1:
+        raise ValueError(f"{METAL} looks its shaders up in another way")
+    path.write_text(source.replace(METAL_FOUND, METAL_FOUND + METAL_ELSEWHERE))
+
+
+def build(work, whisper, spirv=None):
     stage, out = work / "stage", work / "out"
-    run("cmake", "-S", spirv, "-B", work / "spirv", f"-DCMAKE_INSTALL_PREFIX={stage}")
-    run("cmake", "--install", work / "spirv")
+    if spirv:
+        run(
+            *("cmake", "-S", spirv, "-B", work / "spirv"),
+            f"-DCMAKE_INSTALL_PREFIX={stage}",
+        )
+        run("cmake", "--install", work / "spirv")
     # ggml looks the headers up but never adds their directory.
     flags = f"-I{stage}/include -ffile-prefix-map={work}=."
     run(
         *("cmake", "-S", whisper, "-B", out, f"-DCMAKE_PREFIX_PATH={stage}"),
         *(f"-DCMAKE_CXX_FLAGS={flags}", *OPTIONS),
     )
-    jobs = max(1, (os.cpu_count() or 2) - 4)
+    # Leave room for other work, except on the few cores of a macOS runner.
+    jobs = max(1, (os.cpu_count() or 2) - (0 if MACOS else 4))
     run("cmake", "--build", out, "--parallel", jobs)
     return out
 
@@ -86,7 +140,9 @@ def build(work, whisper, spirv):
 def main():
     pins = json.loads((PACKAGE / "pins.json").read_text())
     fetch = shared_fetch()
-    archives = {name: CACHE / f"{name}.tar.gz" for name in pins["archives"]}
+    # Only the Vulkan backend needs the SPIR-V headers.
+    names = ("whisper",) if MACOS else ("whisper", "spirv-headers")
+    archives = {name: CACHE / f"{name}.tar.gz" for name in names}
     for name, path in archives.items():
         fetch(path, pins["archives"][name])
     silero = CACHE / "ggml-silero.bin"
@@ -94,11 +150,17 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="nounn-whisper-") as tmp:
         work = Path(tmp)
-        source = unpack(archives["whisper"], work / "whisper")
-        out = build(work, source, unpack(archives["spirv-headers"], work / "headers"))
+        roots = {name: unpack(path, work / name) for name, path in archives.items()}
+        source = roots["whisper"]
+        if MACOS:
+            find_shaders_elsewhere(source)
+        out = build(work, source, roots.get("spirv-headers"))
         for name in LIBRARIES:
             (found,) = out.rglob(f"lib{name}.a")
             shutil.copyfile(found, LIB / found.name)
+        if MACOS:
+            (shaders,) = out.rglob("default.metallib")
+            shutil.copyfile(shaders, LIB / shaders.name)
         include = LIB / "include"
         include.mkdir(exist_ok=True)
         shutil.copyfile(source / "include/whisper.h", include / "whisper.h")
@@ -107,8 +169,9 @@ def main():
         shutil.copyfile(source / "LICENSE", LIB / "LICENSE.whisper.cpp")
 
         assembly = work / "silero.s"
-        assembly.write_text(SILERO.format(path=silero))
-        run("cc", "-c", assembly, "-o", work / "silero.o")
+        assembly.write_text((SILERO_MACHO if MACOS else SILERO_ELF).format(path=silero))
+        target = ["-mmacosx-version-min=15.0"] if MACOS else []
+        run("cc", *target, "-c", assembly, "-o", work / "silero.o")
         (LIB / "libvw-silero.a").unlink(missing_ok=True)
         run("ar", "rcs", LIB / "libvw-silero.a", work / "silero.o")
     print(f"built {len(LIBRARIES) + 1} static libraries in {LIB}")

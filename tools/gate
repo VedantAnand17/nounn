@@ -90,6 +90,9 @@ def test_command(selected, args, asan=False):
             prefix += ["dbus-run-session", "--"]
         if not args or "os/linux/x11" in selected:
             prefix += ["xvfb-run", "-a"]
+    if HOST == "macos":
+        # Tests run outside an app bundle, where ggml does not find its compiled Metal shaders.
+        env["GGML_METAL_PATH_RESOURCES"] = str(Path("native/whisper/lib").resolve())
     return [
         *prefix,
         *BLOOD,
@@ -103,7 +106,9 @@ def test_command(selected, args, asan=False):
 
 def tests(args, packages):
     selected = selection(args, packages)
-    cmd, env = test_command(selected, args)
+    # Linux also covers the pure parts of the other systems. Its own bridges link nowhere else.
+    targets = args or ([] if HOST == "linux" else sorted(selected))
+    cmd, env = test_command(selected, targets)
     print("+", *cmd, flush=True)
     run(*cmd, env=env)
     candidates = {
@@ -122,7 +127,7 @@ def tests(args, packages):
         if any(n.startswith(packages[k]["name"] + ".") for n in names)
     )
     if not targets:
-        if not args and HOST == "linux":
+        if not args and HOST in ("linux", "macos"):
             raise ValueError("missing mandatory ASan tests")
         return
     cmd, env = test_command(selected, targets, True)
@@ -219,7 +224,7 @@ def imports(exe):
 def archives(trace):
     seen = set()
     for line in trace.splitlines():
-        match = re.search(r"(?i)(?:^|\s)([^()]*?\.(?:a|lib))(?:$|\()", line.strip())
+        match = re.search(r"(?i)(?:^|\s)([^()]*?\.(?:a|lib))(?:\[\d+\])?(?:$|\()", line.strip())
         if match:
             archive = Path(match[1])
             if archive not in seen:
@@ -227,10 +232,23 @@ def archives(trace):
                 yield archive
 
 
+def without_literals(linkmap):
+    """Drop the text constants, which only Apple's linker lists among the symbols."""
+    # A constant with a line break continues on lines that look like no entry of the map.
+    return "\n".join(
+        line
+        for line in linkmap.splitlines()
+        if re.match(r"#|\[|0x|<<dead", line) and "] literal string: " not in line
+    )
+
+
 def audit_link(product, evidence, symbols, dynamic):
     boundaries.audit(product, "\n".join(evidence), symbols, dynamic)
     # Linker traces include whole archives even if no member survived dead stripping.
-    for archive in archives(evidence[1]):
+    seen = list(archives(evidence[1]))
+    if HOST == "macos" and not seen:
+        raise ValueError(f"no archive in the link trace of {product}")
+    for archive in seen:
         archive_symbols = subprocess.run(
             ["llvm-nm" if HOST == "windows" else "nm", "-g", archive],
             check=True,
@@ -264,6 +282,8 @@ def build(folder, product, entry):
         (folder / f).read_text(errors="replace")
         for f in ("link.map", "trace", "inputs", "objects")
     ]
+    if HOST == "macos":
+        evidence[0] = without_literals(evidence[0])
     if not all(s.strip() for s in [*evidence, symbols]) or not re.search(
         r"\.(?:o|obj)\b", evidence[0]
     ):

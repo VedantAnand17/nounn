@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "libarchive": {
+    "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.gz",
+    "bytes": 9412264,
+    "sha256": "6f7a14d9988277aa115ef9b6c83a4aaae8e0ff0aa5861ed1e743dbd81f4d7454"
+  }
+}

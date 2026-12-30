@@ -1,0 +1,95 @@
+name: macOS
+on:
+  push:
+    branches: [main, ci/macos-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The oldest macOS the app runs on, for everything that clang compiles or links.
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
+
+jobs:
+  gate:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/macos-toolchain
+      - name: Test the tools
+        run: python3 -m unittest discover -s tools
+      - name: Run the full gate
+        run: |
+          BASE_SHA=$(git merge-base origin/main HEAD) NOUNN_CARD=Main python3 tools/gate
+      - name: Transcribe a recording on the GPU
+        env:
+          GGML_METAL_PATH_RESOURCES: ${{ github.workspace }}/native/whisper/lib
+        run: |
+          id=whisper-base-en-q5_1
+          model() { jq -r --arg id "$id" ".models[] | select(.id == \$id) | $1" core/models/models.json; }
+          file="native/whisper/lib/models/$id/$(model '.files[0]')"
+          curl -fsSL --create-dirs -o "$file" "$(model .download.url)"
+          echo "$(model .download.sha256)  $file" | shasum -a 256 -c -
+          blood test native/whisper --tag model -k "GPU" -k "framed worker" --timeout=300
+
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      VERSION: 0.1.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/macos-toolchain
+      - name: Build the release programs
+        run: |
+          mkdir -p dist/macos-arm64
+          while read -r program entry; do
+            blood build "$entry" --release -o "dist/macos-arm64/$program"
+          done <<'EOF'
+          nounn nounn.app.macos.main
+          nounn-ui nounn.ui.app.main
+          nounn-asr nounn.asr.main
+          nounn-whisper nounn.whisper.main
+          nounn-qwen-asr nounn.qwen_asr.main
+          EOF
+          cp native/whisper/lib/default.metallib dist/macos-arm64/
+      - name: Check the pill and the linked libraries
+        run: |
+          pill=$(./dist/macos-arm64/nounn-ui --headless-pill)
+          echo "$pill"
+          [ "$pill" = "pill 220x40 pen 118x32" ]
+          for program in dist/macos-arm64/nounn*; do otool -L "$program"; done | tee "$RUNNER_TEMP/links"
+          # Lines without a tab name the programs.
+          if grep "$(printf '\t')" "$RUNNER_TEMP/links" | grep -vE "$(printf '\t')(/usr/lib/|/System/Library/)"; then
+            echo "::error::a program links a library that macOS does not have"
+            exit 1
+          fi
+      - name: Test the packager
+        run: python3 packaging/macos/test_packaging.py
+      - name: Package the app
+        run: |
+          python3 packaging/macos/bundle.py "$VERSION" dist/macos-arm64 dist/package
+          (cd dist/package && shasum -a 256 nounn-*)
+      - name: Install, start and quit the packaged app
+        run: |
+          for kind in dmg zip; do
+            sh packaging/macos/verify.sh "dist/package/nounn-$VERSION-macos-arm64.$kind" "$VERSION"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nounn-${{ env.VERSION }}-macos-arm64
+          path: |
+            dist/package/*.dmg
+            dist/package/*.zip
+          if-no-files-found: error

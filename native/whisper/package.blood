@@ -20,5 +20,12 @@ Package {
                 "vulkan", "stdc++", "m", "dl", "pthread"
             ]
         }
+        macos: Link {
+            lib_dirs: ["lib"]
+            libs: [
+                "whisper", "ggml", "ggml-metal", "ggml-blas", "ggml-cpu", "ggml-base", "vw-silero", "c++"
+            ]
+            frameworks: ["Accelerate", "Foundation", "Metal", "MetalKit"]
+        }
     }
 }

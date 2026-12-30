@@ -285,8 +285,46 @@ class PrivateCopy(unittest.TestCase):
         boundaries.audit("nounn-qwen-asr", "", "T vx_qwen_create", "libc.so.6")
 
     @patch.object(sys, "platform", "darwin")
-    def test_whisper_on_macos_needs_no_linux_vulkan_library(self):
-        boundaries.audit("nounn-whisper", "", "T whisper_full", "Metal.framework")
+    def test_macos_needs_metal_and_no_linux_library(self):
+        whisper, metal = "T _whisper_full", "T _ggml_backend_metal_init"
+        framework = "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"
+        device = "U _MTLCreateSystemDefaultDevice"
+        for product, symbols, imports, reason in [
+            ("nounn-whisper", whisper, framework, "Metal"),
+            ("nounn-whisper", f"{whisper}\n{metal}", "libSystem.B.dylib", "Metal"),
+            ("nounn-ui", "T _main", framework, "renderer"),
+            ("nounn", "T _blood_mac_nswindow", framework, "forbidden"),
+        ]:
+            with (
+                self.subTest(product=product, symbols=symbols),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                boundaries.audit(product, "", symbols, imports)
+        boundaries.audit("nounn-whisper", "", f"{whisper}\n{metal}", framework)
+        boundaries.audit("nounn-ui", "", device, framework)
+        boundaries.audit("nounn-qwen-asr", "", "T _vx_qwen_create", "libc++.1.dylib")
+
+    def test_literals_of_an_apple_link_map(self):
+        kept = """# Object files:
+[  1] /tmp/nounn.o
+# Symbols:
+0x100004000\t0x00000010\t[  1] _vx_asr_decode
+<<dead>> \t0x00000008\t[  1] _whisper_full"""
+        literal = "0x100004010\t0x00000010\t[  1] literal string: "
+        text = f"{kept}\n{literal}nounn-whisper\n{literal}first line\nsherpa\n"
+        self.assertEqual(gate["without_literals"](text), kept)
+
+    def test_archives_of_every_linker(self):
+        trace = "/a/libone.a(x.o)\n/b/libtwo.a[2](y.o)\n/b/libtwo.a[3](z.o)\n/c/libthree.a\n/d/four.o"
+        self.assertEqual(
+            [p.name for p in gate["archives"](trace)],
+            ["libone.a", "libtwo.a", "libthree.a"],
+        )
+        with (
+            patch.dict(gate["audit_link"].__globals__, HOST="macos"),
+            self.assertRaisesRegex(ValueError, "no archive"),
+        ):
+            gate["audit_link"]("nounn", ["map", "/d/four.o"], "main", "libSystem")
 
     def test_unused_static_member(self):
         # A neutral library filename hides a forbidden symbol even from a linker map.
@@ -337,14 +375,19 @@ class PrivateCopy(unittest.TestCase):
             )
             gate["tests"](["os/linux"], packages)
             self.assertEqual(invoked[-1][-1], "os/linux/x11")
-        for listing in ("", "nounn.mic.test"):
+        for host, listing in [
+            ("linux", ""),
+            ("linux", "nounn.mic.test"),
+            ("macos", ""),
+            ("macos", "nounn.mic.test"),
+        ]:
             with (
                 patch.dict(
                     gate["tests"].__globals__,
                     run=lambda *a, listing=listing, **kw: (
                         listing if "--list" in a else "executed=0"
                     ),
-                    HOST="linux",
+                    HOST=host,
                 ),
                 self.assertRaisesRegex(ValueError, "ASan"),
             ):

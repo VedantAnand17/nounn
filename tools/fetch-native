@@ -20,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "vendor/native"
 LIB = ROOT / "native/asr/lib"
 CHUNK = 256 * 1024
+WGPU = "wgpu-linux-x86_64-release.zip"
+CI_BLOOD = {
+    "linux-x64": "blood-0.0.25-linux-x86_64.tar.gz",
+    "macos-arm64": "blood-0.0.25-macos-arm64.tar.gz",
+}
 
 
 def require(condition, message):
@@ -243,17 +248,18 @@ def install_sdk(path, pin):
     print(f"SHA-256 OK {len(libraries)} static libraries in {LIB}")
 
 
-def prepare_ci(pins):
-    archive = "blood-0.0.25-linux-x86_64.tar.gz"
+def write_sums(pins, archive):
     sums = CACHE / "SHA256SUMS.txt"
     sums.unlink(missing_ok=True)
     with sums.open("x", encoding="ascii") as output:
         output.write(f"{pins[archive]['sha256']}  {archive}\n")
-    name = "wgpu-linux-x86_64-release.zip"
-    files = pins[name]["files"]
-    expected = {**files, **pins[name]["skip"]}
+
+
+def unpack_wgpu(pin):
+    files = pin["files"]
+    expected = {**files, **pin["skip"]}
     with (
-        zipfile.ZipFile(CACHE / name) as bundle,
+        zipfile.ZipFile(CACHE / WGPU) as bundle,
         tempfile.TemporaryDirectory(dir=CACHE) as tmp,
     ):
         for item in bundle.infolist():
@@ -274,7 +280,7 @@ def prepare_ci(pins):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--ci-assets", action="store_true", help="also stage Linux x64 CI inputs"
+        "--ci-assets", action="store_true", help="also stage the CI inputs"
     )
     args = parser.parse_args()
     pins = json.loads((ROOT / "tools/native-pins.json").read_text())
@@ -298,15 +304,15 @@ def main():
         fetch(ROOT / filename, pins["files"][filename])
     fetch(archive, sdk)
     if args.ci_assets:
-        require(target == "linux-x64", "CI requires linux-x64")
-        for name in (
-            "install.sh",
-            "blood-0.0.25-linux-x86_64.tar.gz",
-            "wgpu-linux-x86_64-release.zip",
-            "ThirdPartyNotices.txt",
-        ):
+        require(target in CI_BLOOD, f"CI requires one of {', '.join(CI_BLOOD)}")
+        blood = CI_BLOOD[target]
+        # Blood draws with Metal on macOS.
+        wgpu = [WGPU] if target == "linux-x64" else []
+        for name in ("install.sh", blood, *wgpu, "ThirdPartyNotices.txt"):
             fetch(CACHE / name, pins["ci"][name])
-        prepare_ci(pins["ci"])
+        write_sums(pins["ci"], blood)
+        if wgpu:
+            unpack_wgpu(pins["ci"][WGPU])
     install_sdk(archive, sdk)
 
 

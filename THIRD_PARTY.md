@@ -3,7 +3,7 @@
 Ship this file, [the license texts](docs/licenses/), the three Blood distribution notices and ONNX Runtime's third-party notices with releases.
 The [native pins](tools/native-pins.json) identify the build inputs and the SHA-256 of every extracted static library on each target.
 Run `python3 tools/fetch-native` with Python 3.10+, curl 7.84+ and libarchive with bzip2 support.
-The Ubuntu workflow uses `--ci-assets` to stage additional release inputs under `vendor/native/`.
+The Ubuntu and macOS workflows use `--ci-assets` to stage additional release inputs under `vendor/native/`.
 
 ## Build inputs
 
@@ -18,9 +18,11 @@ The Ubuntu workflow uses `--ci-assets` to stage additional release inputs under 
 | [sherpa-onnx 2.0.4 windows-x64](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2) | Apache-2.0 | `c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07` |
 | [Blood 0.0.25 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh) | MIT | `274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3` |
 | [Blood 0.0.25 Linux x64](https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz) | MIT | `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84` |
+| [Blood 0.0.25 macOS arm64](https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz) | MIT | `d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566` |
 | [wgpu-native 29.0.1.1 Linux x64](https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip) | MIT or Apache-2.0 | `95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a` |
 | [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz) | MIT | `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445` |
 | [SPIRV-Headers, Vulkan SDK 1.4.341.0](https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.341.0.tar.gz) | [MIT, Khronos wording](docs/licenses/spirv-headers.txt) | `cab0a654c4917e16367483296b44cdb1d614e3120c721beafcd37e3a8580486c` |
+| [libarchive 3.8.12, macOS](https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.gz) | [BSD-2-Clause and component terms](docs/licenses/libarchive.txt) | `6f7a14d9988277aa115ef9b6c83a4aaae8e0ff0aa5861ed1e743dbd81f4d7454` |
 | [Silero VAD 6.2.0, ggml](https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin) | MIT | `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |
 | [ONNX Runtime 1.28.2 notices](https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt) | Per component | `0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2` |
 
@@ -29,8 +31,9 @@ Nounn uses the MIT No Attribution option.
 The sherpa-onnx C API is copyright (c) 2023 Xiaomi Corporation.
 The [Apache License 2.0](docs/licenses/Apache-2.0.txt) covers sherpa-onnx and the Apache-licensed components below.
 The C++ API and PortAudio archives are skipped.
-The [Whisper pins](native/whisper/pins.json) fix the inputs of `native/whisper/build-native`, which builds whisper.cpp with its Vulkan backend from source.
-It takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the build system, and the finished program loads the system's Vulkan loader.
+The [Whisper pins](native/whisper/pins.json) fix the inputs of `native/whisper/build-native`, which builds whisper.cpp from source, with its Vulkan backend on Linux and its Metal backend on macOS.
+On Linux it takes the Vulkan headers (Apache-2.0 or MIT) and the shader compiler from the build system, and the finished program loads the system's Vulkan loader.
+On macOS it also patches where ggml looks for its compiled shaders, which `Nounn.app` carries as `default.metallib`.
 
 ## Models
 
@@ -97,6 +100,9 @@ Ship `vendor/native/ThirdPartyNotices.txt` from ONNX Runtime in addition to the 
 
 OpenFst is copyright 2005-2026 Google LLC.
 Individual Kaldi contributors or their employers own their contributions as recorded in the upstream Git histories.
+
+On macOS `os/net/build-native` builds libarchive from its [pin](os/net/pins.json) with bzip2 support only.
+The app contains that static library and links macOS for everything else.
 
 The following system libraries were present on the Ubuntu x64 inventory host.
 Distribution builds must audit their actual link inputs, including transitive libraries and any bundled C or C++ runtime, and ship the corresponding notices.
