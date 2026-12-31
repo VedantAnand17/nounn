@@ -404,7 +404,7 @@ footer span { margin-right: auto; }
       <li><span>Build all six</span><code>mkdir -p dist/linux-x64
 blood build nounn.app.linux.main --release -o dist/linux-x64/nounn
 blood build nounn.linux.keys.main --release -o dist/linux-x64/nounn-keys
-blood build nounn.asr.main --release -o dist/linux-x64/nounn-asr
+blood build nounn.asr_worker.main --release -o dist/linux-x64/nounn-asr
 blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
 blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
 blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui</code><button class="key" type="button" aria-label="Copy build commands">Copy</button></li>
@@ -536,6 +536,7 @@ function release() {
   if (!down) return
   const words = Math.floor((performance.now() - down - 220) / WORD_MS)
   down = 0
+  talkKey = null
   later.forEach(clearTimeout); later = []
   cancelAnimationFrame(frame)
   talk.classList.remove('down')
@@ -555,11 +556,21 @@ function release() {
 }
 
 let mine = false // the visitor has pressed the key
-const take = event => { event.preventDefault(); if (!mine) { mine = true; if (down) { release(); later.forEach(clearTimeout) } } press() }
+let talkKey = null
+function take(event) {
+  event.preventDefault()
+  if (!mine) { mine = true; if (down) release() }
+  if (down) return
+  talkKey = event.code ?? null
+  press()
+}
 talk.addEventListener('pointerdown', event => { talk.setPointerCapture(event.pointerId); take(event) })
-for (const end of ['pointerup', 'pointercancel']) talk.addEventListener(end, release)
+for (const end of ['pointerup', 'pointercancel']) talk.addEventListener(end, () => { if (!talkKey) release() })
 talk.addEventListener('contextmenu', event => event.preventDefault())
-addEventListener('blur', release)
+addEventListener('blur', () => {
+  release()
+  for (const key of document.querySelectorAll('[data-code].down')) key.classList.remove('down')
+})
 
 const onKey = event => event.code === 'AltRight' || document.activeElement === talk && (event.code === 'Space' || event.code === 'Enter')
 addEventListener('keydown', event => {
@@ -568,7 +579,7 @@ addEventListener('keydown', event => {
 })
 addEventListener('keyup', event => {
   document.querySelector(`[data-code="${event.code}"]`)?.classList.remove('down')
-  if (onKey(event)) { event.preventDefault(); release() }
+  if (event.code === talkKey) { event.preventDefault(); release() }
 })
 
 // One press by itself, so the page explains itself before anyone touches it.
