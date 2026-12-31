@@ -6,6 +6,7 @@ const PAGE: u32 = 50
 const PREVIEW: u64 = 280
 
 pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
+    note(mut v, "privacy", "History is stored on this computer. When Polish is on, Nounn sends transcripts to your configured provider.", INK_3)
     let rows = s.snapshot.history
     let older = s.history_older
     if rows.is_empty() && !older {
@@ -36,9 +37,9 @@ pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
 
 /// What to do with the key, which depends on how it starts. Without a key there is nothing to press yet.
 fn how_to_fill(now: nounn.contracts.Settings) -> str {
-    if now.chord == "" { return "Pick a key in General, then talk. What you say stays on this computer." }
+    if now.chord == "" { return "Pick a key in General, then talk." }
     let how = match now.mode { .Hold | .Lock => "Hold", .Toggle => "Tap" }
-    "$how this key anywhere and talk. What you say stays on this computer."
+    "$how this key anywhere and talk."
 }
 
 fn draw_history_row(r: nounn.contracts.HistoryRow, offset_min: i64, mut v: ui.View<TabMsg>) {

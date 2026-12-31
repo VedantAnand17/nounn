@@ -132,7 +132,7 @@ fn draw_main(s: Shell, mut v: ui.View<Msg>) {
 fn update(mut s: Shell, move msg: Msg) {
     match move msg {
         .Tick => {}
-        .CloseMain => s.main_open = false
+        .CloseMain => { s.main.secret.set(""); s.main_open = false }
         .Main { msg: inner } => s.act(move inner)
     }
 }

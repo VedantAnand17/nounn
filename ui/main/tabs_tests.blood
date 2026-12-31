@@ -306,14 +306,21 @@ test "polish saves its endpoint and model, and sends a key only once" {
     let (save, save_key) = (polish.child("provider").child("save"), polish.child("secret").child("save"))
     for id in [save, save_key] { tap(mut g, mut p, id); assert p.sent.is_empty() }
     let texts = [" https://api.example.com/v1/chat/completions ", "small-1", " sk-1 "]
-    for i in 0..3u64 { assert on(mut p.s, .Permissions { msg: .Edit { field: i, text: texts[i].clone() } }) is .None }
+    for i in 0..2u64 { assert on(mut p.s, .Permissions { msg: .Edit { field: i, text: texts[i].clone() } }) is .None }
+    paste_key(mut p.s, texts[2])
     show(mut g, p)
     let want = edited(p.s, |mut n| { n.polish_endpoint = "https://api.example.com/v1/chat/completions"; n.polish_model = "small-1" })
     tap(mut g, mut p, save)
-    assert p.sent == [want] && p.s.drafts[2] == " sk-1 "
+    assert p.sent == [want] && p.s.secret.value == " sk-1 "
     assert g.w.rect_of(polish.child("stored").child("controls").child("remove")) is .None
     tap(mut g, mut p, save_key)
-    assert p.sent == [nounn.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.drafts[2] == ""
+    assert p.sent.is_empty() && p.s.secret.value == " sk-1 "
+    let saved = p.s.snapshot.clone()
+    saved.revision += 1
+    take_snapshot(mut p.s, move saved)
+    show(mut g, p)
+    tap(mut g, mut p, save_key)
+    assert p.sent == [nounn.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.secret.value == ""
 
     let next = p.s.snapshot.clone()
     next.revision += 1
@@ -329,11 +336,11 @@ test "a half-typed key survives a snapshot, and saved polish settings replace un
     let next = s.snapshot.clone()
     next.settings.polish_model = "small-1"
     take_snapshot(mut s, next.clone())
-    assert s.drafts == ["", "small-1", ""]
-    assert on(mut s, .Permissions { msg: .Edit { field: 2, text: "sk" } }) is .None
+    assert s.drafts == ["", "small-1"] && s.secret.value == ""
+    paste_key(mut s, "sk")
     next.settings.polish_model = "small-2"
     take_snapshot(mut s, move next)
-    assert s.drafts == ["", "small-1", "sk"]
+    assert s.drafts == ["", "small-1"] && s.secret.value == "sk"
 }
 
 test "general paste mode updates paste chord and keycap labels format cleanly" {

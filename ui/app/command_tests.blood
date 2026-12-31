@@ -135,3 +135,48 @@ test "a full queue refuses navigation and either deletion step without a deferre
         assert drain(mut s, 3)?.len() == 1
     }
 }
+
+test "the key stays local through a refused endpoint edit and is forgotten on close" {
+    let s = Shell.new()
+    feed(mut s, snapshot(1, "F8"))?
+    feed(mut s, .OpenMain(nounn.contracts.OpenMain { tab: .Permissions }))?
+    let settings = s.main.snapshot.settings.clone()
+    settings.polish_endpoint = "https://api.example.com"
+    s.act(.Permissions { msg: .Edit { field: 0, text: settings.polish_endpoint.clone() } })
+    s.act(.Permissions { msg: .Submit { action: .SetSettings { settings } } })
+    assert drain(mut s, 5)?.len() == 1
+    let _ = s.main.secret.paste("sk-key")
+    s.act(.Permissions { msg: .SaveKey })
+    assert s.unsent().is_empty() && s.main.secret.value == "sk-key"
+    feed(mut s, failed(1))?
+    s.act(.Permissions { msg: .SaveKey })
+    assert s.unsent().is_empty() && s.main.secret.value == "sk-key"
+    update(mut s, .CloseMain)
+    assert !s.main_open && s.main.secret.value == ""
+    let _ = s.main.secret.apply_change(ui.FieldChange { operation: .Undo, selection: s.main.secret.selection })
+    assert s.main.secret.value == ""
+}
+
+test "saving a key waits for the persisted provider and its matching acknowledgement" {
+    for reply_first in [true, false] {
+        let s = Shell.new()
+        feed(mut s, snapshot(1, "F8"))?
+        feed(mut s, .OpenMain(nounn.contracts.OpenMain { tab: .Permissions }))?
+        let next = s.main.snapshot.clone()
+        next.revision += 1
+        next.settings.polish_endpoint = "https://api.example.com"
+        s.act(.Permissions { msg: .Edit { field: 0, text: next.settings.polish_endpoint.clone() } })
+        s.act(.Permissions { msg: .Submit { action: .SetSettings { settings: next.settings.clone() } } })
+        assert drain(mut s, 2)?.len() == 1
+        let _ = s.main.secret.paste("sk-raw")
+        if reply_first { feed(mut s, ok(1))? } else { feed(mut s, .Snapshot(next.clone()))? }
+        s.act(.Permissions { msg: .SaveKey })
+        assert s.unsent().is_empty() && s.main.secret.value == "sk-raw"
+        if reply_first { feed(mut s, .Snapshot(next.clone()))? } else { feed(mut s, ok(1))? }
+        s.act(.Permissions { msg: .SaveKey })
+        s.act(.Permissions { msg: .SaveKey })
+        let sent = drain(mut s, 1)?
+        assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 2 && c.action == .SetPolishKey { key: "sk-raw" }
+        assert s.main.secret.value == ""
+    }
+}

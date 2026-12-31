@@ -18,8 +18,6 @@ pub struct Shell {
     cancelled: u64 = 0
     deactivation: Option<Deactivation> = .None
     page: Option<(u64, bool)> = .None
-    /// Settings `nounn` last confirmed, restored when it refuses a change.
-    confirmed: nounn.contracts.Settings
     inbox: Vec<u8> = []
     outbox: std.VecDeque<Vec<u8>>
     /// Bytes of the front frame already written.
@@ -34,7 +32,7 @@ pub fn Shell.new() -> Shell {
     let pill = nounn.ui.pill.Pill {}
     nounn.ui.pill.reset(mut pill)
     let main = nounn.ui.main.new_state()
-    Shell { confirmed: main.snapshot.settings.clone(), main, pill, outbox: std.VecDeque.new() }
+    Shell { main, pill, outbox: std.VecDeque.new() }
 }
 
 /// Takes whatever bytes arrived. A failure means the stream lost sync and must close.
@@ -50,7 +48,6 @@ pub fn Shell.receive(mut s: Shell, bytes: [u8]) fails { std.Malformed } {
             }
             .Snapshot(next) => {
                 if next.revision >= s.main.snapshot.revision {
-                    s.confirmed = next.settings.clone()
                     nounn.ui.main.take_snapshot(mut s.main, next.clone())
                     s.finish_deactivation()
                 }
@@ -81,6 +78,7 @@ fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
     for id in s.waiting { if id == reply.command_id { known = true } else { rest.push(id) } }
     if !known { return }
     s.waiting = rest
+    if s.main.provider_pending == .Some(reply.command_id) { s.main.provider_pending = .None }
     if s.page is .Some(page) && page.0 == reply.command_id {
         if reply.error is .None { s.main.history_older = page.1 }
         s.page = .None
@@ -95,7 +93,7 @@ fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
 fn Shell.finish_deactivation(mut s: Shell) {
     let .Some(d) = s.deactivation else { return }
     if s.main.snapshot.revision <= d.revision { return }
-    if s.confirmed.active_model is .Some(active) {
+    if s.main.confirmed.active_model is .Some(active) {
         if active != d.target { s.deactivation = .None }
         return
     }
@@ -107,7 +105,7 @@ fn Shell.finish_deactivation(mut s: Shell) {
 
 fn Shell.refuse(mut s: Shell, message: str) {
     s.main.error = message.clone()
-    s.main.snapshot.settings = s.confirmed.clone()
+    s.main.snapshot.settings = s.main.confirmed.clone()
 }
 
 /// Runs one message from the main window and queues the command it asks for.
@@ -116,7 +114,7 @@ pub fn Shell.act(mut s: Shell, move msg: nounn.ui.main.UiMsg) {
     let .Some(action) = nounn.ui.main.on(mut s.main, move msg) else { return }
     if action is .DeleteModel { id } {
         if s.deactivation is .Some(_) { return }
-        if s.confirmed.active_model is .Some(active) && active == id {
+        if s.main.confirmed.active_model is .Some(active) && active == id {
             let settings = s.main.snapshot.settings.clone()
             settings.active_model = .None
             if s.send(.SetSettings { settings }) is .Some(command_id) {
@@ -141,6 +139,9 @@ fn Shell.send(mut s: Shell, action: nounn.contracts.CommandAction) -> Option<u64
     if !s.queue(.Command(nounn.contracts.Command { command_id: id, action: action.clone() })) {
         s.refuse("That is too long for Nounn to accept.")
         return .None
+    }
+    if action is .SetSettings { settings } && settings.polish_endpoint != s.main.confirmed.polish_endpoint {
+        s.main.provider_pending = .Some(id)
     }
     s.last_id = id
     s.waiting.push(id)
