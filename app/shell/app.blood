@@ -32,7 +32,7 @@ pub enum Outcome { Quit, Listen }
 
 /// A command whose answer has to wait for the clipboard helper.
 @derive(Copy)
-struct Copying { command_id: u64, job: u64, until: u64 }
+struct Copying { pending: PendingReply, job: u64, until: u64 }
 
 /// Brings the exclusive shortcut back after a loss that passes. The user's own retry starts a new one.
 @derive(Copy)
@@ -67,7 +67,7 @@ pub struct App {
     rearm: Rearm = Rearm {}
     work: Option<Work> = .None
     /// The deletion to answer once `work` is done.
-    erasing: u64 = 0
+    erasing: Option<PendingReply> = .None
     copying: Option<Copying> = .None
     progress_at: u64 = 0
     /// Something in the snapshot has changed.

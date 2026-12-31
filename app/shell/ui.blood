@@ -7,6 +7,11 @@ const UI_GRACE_MS: u64 = 10_000
 const UI_LOST_MS: u64 = 1_000
 /// Bound on the work of one tick.
 const UI_TURNS: u64 = 16
+/// Always leave one slot each for an in-flight frame, OpenMain, Snapshot and Pill.
+const REPLY_SLOTS: u64 = nounn.contracts.CONTROL_QUEUE - 4
+
+@derive(Copy)
+struct PendingReply { generation: u64, command_id: u64 }
 
 @derive(Copy, Eq)
 pub enum PillBackend { Native, XWayland, Disabled }
@@ -22,6 +27,10 @@ struct Ui {
     program: str
     backend: PillBackend
     window: Option<Window> = .None
+    /// Zero belongs to local callers before the first connection.
+    generation: u64 = 0
+    /// Accepted commands that have yet to produce a reply, including async work.
+    reserved: u64 = 0
     /// The frame being written. Nothing may be spliced into it.
     frame: Vec<u8> = []
     written: u64 = 0
@@ -66,6 +75,7 @@ fn Ui.start(mut u: Ui, now: u64) -> bool needs { std.sys.Env, std.sys.Process, n
     }
     let io = std.sys.spawn_io(cmd, options) ?? return false
     if std.mem.replace(mut u.window, .Some(Window { io: move io, since: now })) is .Some(old) { retire(move old, false) }
+    u.generation += 1
     u.fresh = true
     true
 }
@@ -98,7 +108,13 @@ fn Ui.show_pill(mut u: Ui, pill: nounn.contracts.Pill, now: u64) -> bool needs {
     u.alive()
 }
 
+fn Ui.complete(mut u: Ui, pending: PendingReply, move error: Option<nounn.contracts.ReplyError>) {
+    if pending.generation != u.generation || (pending.generation != 0 && !u.alive()) { return }
+    u.reply(pending.command_id, move error)
+}
+
 fn Ui.reply(mut u: Ui, command_id: u64, move error: Option<nounn.contracts.ReplyError>) {
+    if u.reserved > 0 { u.reserved -= 1 }
     u.replies.push_back(nounn.contracts.Reply { command_id, error })
 }
 
@@ -136,15 +152,18 @@ fn Ui.starting(mut u: Ui, session_id: u64, now: u64) needs { std.sys.Env, std.sy
 fn Ui.turn(mut u: Ui, now: u64, receive: bool = true) -> Vec<nounn.contracts.UiRequest> needs { std.sys.Env, std.sys.Process, nounn.asr_client.Reaper } {
     let .Some(w) = u.window.take() else { return [] }
     let got: Vec<nounn.contracts.UiRequest> = []
-    let ok = u.replies.len() <= nounn.contracts.CONTROL_QUEUE && u.send(mut w, now) && (!receive || w.receive(mut got))
+    let sent = u.send(mut w, now)
+    let available = std.u64.saturating_sub(REPLY_SLOTS, u.replies.len() + u.reserved)
+    let ok = sent && (!receive || w.receive(mut got, available))
     if ok {
         if std.mem.replace(mut u.window, .Some(move w)) is .Some(old) { retire(move old, false) }
+        for r in got { if r is .Command(_) { u.reserved += 1 } }
         return got
     }
     let age = now - w.since
     retire(move w, false)
     u.lost(age, now)
-    got
+    []
 }
 
 fn Ui.send(mut u: Ui, mut w: Window, now: u64) -> bool {
@@ -160,25 +179,29 @@ fn Ui.send(mut u: Ui, mut w: Window, now: u64) -> bool {
 }
 
 /// False once the child is gone or no longer makes sense.
-fn Window.receive(mut w: Window, mut got: Vec<nounn.contracts.UiRequest>) -> bool {
-    let bytes = std.bytes.Bytes.new()
-    let n = try { w.io.read_stdout_within(mut bytes, 0)? } catch {
-        std.sys.IoError { kind: .TimedOut, .. } => return true
-        std.sys.IoError { .. } => return false
-    }
-    if n == 0 { return false }
-    w.inbox.push_bytes(bytes.view_of())
-    try {
-        while nounn.contracts.take_frame(mut w.inbox)? is .Some(frame) {
-            let request = nounn.contracts.read_ui_request(frame)?
+fn Window.receive(mut w: Window, mut got: Vec<nounn.contracts.UiRequest>, available: u64) -> bool {
+    // Consume complete buffered frames first. At capacity the rest stay in
+    // the inbox or kernel pipe, including requests already read in a burst.
+    for _ in 0..UI_TURNS {
+        while got.len() < available {
+            let .Some(frame) = (nounn.contracts.take_frame(mut w.inbox) ?? return false) else { break }
+            let request = nounn.contracts.read_ui_request(frame) ?? return false
             if request is .Command(c) {
                 if !c.is_after(w.last_id) { continue }
                 w.last_id = c.command_id
             }
             got.push(request)
         }
-        true
-    } catch { std.Malformed { .. } => false }
+        if got.len() >= available { return true }
+        let bytes = std.bytes.Bytes.new()
+        let n = try { w.io.read_stdout_within(mut bytes, 0)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return true
+            std.sys.IoError { .. } => return false
+        }
+        if n == 0 { return false }
+        w.inbox.push_bytes(bytes.view_of())
+    }
+    true
 }
 
 /// A child that leaves after its grace period may take a message with it. Then the next one shows it.
@@ -188,6 +211,7 @@ fn Ui.lost(mut u: Ui, age: u64, now: u64) needs { std.sys.Env, std.sys.Process, 
     u.snapshot = .None
     u.recovery = false
     u.replies.clear()
+    u.reserved = 0
     if u.open is .None && now <= u.opened_at + UI_LOST_MS { u.open = u.opened }
     u.opened = .None
     u.pill = u.face

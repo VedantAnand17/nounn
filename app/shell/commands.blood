@@ -78,7 +78,7 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
                 .DeleteModel { id: model } => {
                     let refused = app.delete_model(shelf, model)
                     if refused is .None {
-                        app.erasing = id
+                        app.erasing = .Some(PendingReply { generation: app.ui.generation, command_id: id })
                         return
                     }
                     refused
@@ -228,7 +228,9 @@ fn App.finish_work(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>
     if !ok { std.sys.Stdio.eprintln("nounn: $id: $wrong") }
     if !download {
         if ok { shelf.with_mutex { mut l => l.inventory.forget(id) ?? () } }
-        app.ui.reply(app.erasing, if ok { .None } else { refusal(.Failed, "Could not delete the model.") })
+        if app.erasing.take() is .Some(pending) {
+            app.ui.complete(pending, if ok { .None } else { refusal(.Failed, "Could not delete the model.") })
+        }
         app.dirty = true
     } else if ok {
         let dir = shelf.with_mutex { mut l => l.on_gpu(id) }
@@ -257,7 +259,11 @@ fn App.copy_history(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
     let .Some(i) = shown.rows.find_index({ r => r.id == row }) else { return refusal(.Invalid, "That entry is already gone.") }
     let text = if shown.rows[i].final == "" { shown.rows[i].raw.clone() } else { shown.rows[i].final.clone() }
     match Desk.copy(text) {
-        .Began { job } => { app.copying = .Some(Copying { command_id, job, until: now + COPY_MS }); .None }
+        .Began { job } => {
+            let pending = PendingReply { generation: app.ui.generation, command_id }
+            app.copying = .Some(Copying { pending, job, until: now + COPY_MS })
+            .None
+        }
         .Refused { why } => refusal(.Unavailable, why)
     }
 }
@@ -272,5 +278,5 @@ fn App.finish_copy(mut app: App, now: u64) needs { Desk } {
         Desk.drop_copy(c.job)
         false
     }
-    app.ui.reply(c.command_id, if ok { .None } else { refusal(.Failed, "Could not copy the text.") })
+    app.ui.complete(c.pending, if ok { .None } else { refusal(.Failed, "Could not copy the text.") })
 }

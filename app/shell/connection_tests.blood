@@ -1,0 +1,106 @@
+namespace nounn.app.shell
+
+fn command_one(action: nounn.contracts.CommandAction) -> nounn.contracts.UiRequest {
+    .Command(nounn.contracts.Command { command_id: 1, action: action.clone() })
+}
+
+test "a malformed suffix discards every command in the received batch" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let program = put_peer(tmp.path())?
+        let u = Ui.new(program)
+        defer Ui.close(move u)
+        u.show_window(.History, 0)
+        let out = std.bytes.Bytes.new()
+        nounn.contracts.put_ui_request(mut out, command_one(.DeleteHistory { id: 5 }))?
+        out.push_str("bad frame")
+        std.sys.Fs.write("$program.new", std.bytes.Bytes.into_vec(move out))?
+        std.sys.Fs.rename("$program.new", "$program.say")?
+        assert u.until(0, { child, _ => !child.alive() })?.is_empty()
+    }
+}
+
+/// Drive real pipes while holding the completion of the previous command.
+fn App.from_child(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, action: nounn.contracts.CommandAction)
+    needs { Machine, Services } fails { std.sys.IoError, std.Malformed } {
+    let request = command_one(action)
+    say_to_nounn(app.ui.program, [request.clone()])?
+    let requests = app.ui.until(0, { _, batch => !batch.is_empty() })?
+    assert requests == [request]
+    for r in requests { app.answer(shelf, r, 0) }
+}
+
+fn Ui.reconnect(mut u: Ui) needs { Machine, nounn.asr_client.Reaper } fails { std.sys.IoError, std.Malformed } {
+    let old = u.generation
+    std.sys.write_text("${u.program}.die", "")?
+    let _ = u.until(0, { child, _ => !child.alive() })?
+    std.sys.Fs.remove("${u.program}.die")?
+    u.show_window(.History, 0)
+    assert u.alive() && u.generation == old + 1 && u.reserved == 0
+}
+
+test "a failed copy from the old child cannot answer the new child's first command" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            nounn.session.Store.record("hello", "hello", TINY, 7)?
+            let id = nounn.session.Store.snapshot()?.history[0].id
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let program = put_peer(tmp.path())?
+            app.ui.program = program.clone()
+            app.ui.show_window(.History, 0)
+            app.from_child(shelf, .CopyHistory { id })?
+            assert app.copying is .Some(_) && app.ui.reserved == 1
+            app.ui.reconnect()?
+            app.from_child(shelf, .ListHistory { limit: 1, before: .None })?
+            app.finish_copy(COPY_MS)
+            assert app.copying is .None && Stage.scene().killed == 1 && app.ui.replies.len() == 1
+            let _ = app.ui.until(COPY_MS, { _, _ => got(program).len() >= 3 })?
+            assert kinds(program) == ["open", "open", "reply"]
+            assert got(program)[2] == .Reply(nounn.contracts.Reply { command_id: 1, error: .None })
+            app.ui.reconnect()?
+            app.from_child(shelf, .CopyHistory { id })?
+            Stage.change({ mut s => s.end = .Some(true) })
+            app.finish_copy(1)
+            assert app.ui.reserved == 0 && app.ui.replies.len() == 1
+            let _ = app.ui.until(1, { _, _ => got(program).len() >= 5 })?
+            assert got(program)[4] == .Reply(nounn.contracts.Reply { command_id: 1, error: .None })
+        }
+    }
+}
+
+test "deletion reconciles inventory across reconnect without replying to a reused ID" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        put_model("${tmp.path()}/models")?
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let doors = doors_in(tmp.path())?
+            defer Doors.close(move doors)
+            let program = put_peer(tmp.path())?
+            app.ui.program = program.clone()
+            app.ui.show_window(.Models, 0)
+            app.from_child(shelf, .DeleteModel { id: TINY })?
+            assert app.work is .Some(_) && app.ui.reserved == 1
+            app.ui.reconnect()?
+            app.from_child(shelf, .ListHistory { limit: 0, before: .None })?
+            app.settle(mut doors, shelf)
+            assert app.work is .None && nounn.session.Store.snapshot()?.models[0].state is .Absent
+            assert app.ui.replies.is_empty() && app.ui.reserved == 0
+            let _ = app.ui.until(2_000, { _, _ => kinds(program).contains("reply") })?
+            let replies = got(program).filter { m => m is .Reply(_) }
+            assert replies.len() == 1
+            let .Reply(reply) = replies[0] else { assert false; return }
+            assert reply.command_id == 1 && reply.error is .Some(err) && err.code is .Invalid
+        }
+    }
+}

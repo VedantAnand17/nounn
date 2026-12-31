@@ -3,13 +3,15 @@ namespace nounn.app.shell
 
 /// Copies stdin to `<me>.got`, and `<me>.say` to stdout. Leaves when `<me>.die` appears.
 const PEER: str = r#"#!/usr/bin/env python3
-import os, select, sys
+import os, select, sys, time
 me = sys.argv[0]
 with open(me + ".display", "w") as display:
     display.write(os.getenv("WAYLAND_DISPLAY", "unset") + "|" + os.getenv("DISPLAY", "unset"))
 got = open(me + ".got", "ab", buffering=0)
 while not os.path.exists(me + ".die"):
-    if select.select([0], [], [], .005)[0]:
+    if os.path.exists(me + ".stall"):
+        time.sleep(.005)
+    elif select.select([0], [], [], .005)[0]:
         part = os.read(0, 65536)
         if not part:
             break
@@ -186,5 +188,79 @@ test "a Windows child gets a hidden console instead of a window" {
             Ui.close(move u)
         }
         assert std.sys.Fs.read_text("$program.console")? == "1 0"
+    }
+}
+
+fn Ui.obligations(u: Ui) -> u64 {
+    let count = u.replies.len() + u.reserved
+    if u.written < u.frame.len() { count += 1 }
+    if u.open is .Some(_) { count += 1 }
+    if u.snapshot is .Some(_) { count += 1 }
+    if u.pill is .Some(_) { count += 1 }
+    count
+}
+
+/// The POSIX peer can stop reading stdin while still writing requests.
+@target(os: "linux")
+test "a stalled reader never exceeds 32 outbound frames and all 100 replies resume in order" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.asr_client.BackgroundReaper } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let program = put_peer(tmp.path())?
+        std.sys.write_text("$program.stall", "")?
+        let u = Ui.new(program)
+        defer Ui.close(move u)
+        assert u.start(0)
+        u.snapshot = .Some(fit(wide(10, "a".repeat(45_000))).bytes)
+        assert u.turn(0).is_empty()
+        assert u.written > 0 && u.written < u.frame.len()
+        u.show_window(.Settings, 0)
+        u.snapshot = .Some(fit(wide(1, "small")).bytes)
+        assert u.show_pill(nounn.contracts.Pill { session_id: 1, face: .Listening, level: 0.2 }, 0)
+        let requests: Vec<nounn.contracts.UiRequest> = []
+        for id in 1..=100 {
+            requests.push(.Command(nounn.contracts.Command { command_id: id, action: .ListHistory { before: .None, limit: 1 } }))
+        }
+        say_to_nounn(program, requests)?
+        let initial = u.until(1, { child, _ =>
+            assert child.obligations() <= nounn.contracts.CONTROL_QUEUE
+            child.obligations() == nounn.contracts.CONTROL_QUEUE
+        })?
+        assert initial.len() == 28 && u.reserved == 28
+        // Two completions are still pending when the next intake is attempted.
+        for id in 1..=26 { u.reply(id, .None) }
+        assert u.reserved == 2 && u.replies.len() == 26
+        for _ in 0..10 { assert u.turn(2).is_empty() && u.obligations() == 32 }
+        for id in 27..=28 { u.complete(PendingReply { generation: u.generation, command_id: id }, .None) }
+        std.sys.Fs.remove("$program.stall")?
+        let accepted = initial.len()
+        while accepted < 100 {
+            let batch = u.until(3, { child, batch =>
+                assert child.alive() && child.obligations() <= 32
+                !batch.is_empty()
+            })?
+            for request in batch {
+                assert request == requests[accepted]
+                accepted += 1
+                u.reply(accepted, .None)
+                assert u.obligations() <= 32
+            }
+        }
+        let _ = u.until(4, { child, _ =>
+            assert child.obligations() <= 32
+            child.obligations() == 0 && got(program).len() >= 104
+        })?
+        assert accepted == 100
+        let messages = got(program)
+        assert messages.len() == 104
+        assert messages[0] is .Snapshot(_) && messages[1] is .OpenMain(_) && messages[2] is .Snapshot(_)
+        let replies: u64 = 0
+        for m in messages {
+            if m is .Reply(r) {
+                replies += 1
+                assert r.command_id == replies && r.error is .None
+            }
+        }
+        assert replies == 100 && messages[103] is .Pill(_)
     }
 }
