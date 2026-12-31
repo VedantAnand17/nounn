@@ -92,7 +92,7 @@ test "a sidecar that blocks the database is named" {
             for suffix in ["-wal", "-shm", "-journal"] {
                 let path = "${r.path}$suffix"
                 if prepared { std.sys.Fs.create_dir_mode(path, 0o700)? } else { std.sys.write_text(path, "left")? }
-                assert (try check_database(tmp.path())) == .Err(std.sys.IoError { path: path.clone(), kind })
+                assert (try check_database(tmp.path())) == .Err(std.sys.IoError { path: path.clone(), kind }) && in_the_way(path).contains(path)
                 assert (try r.prepare()).is_err() && std.sys.Fs.exists(r.path)? == prepared
                 std.sys.Fs.remove(path)?
             }

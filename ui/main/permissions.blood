@@ -105,7 +105,8 @@ fn draw_provider(s: UiState, mut v: ui.View<TabMsg>) {
     v.row("provider", ui.Box { gap: 8.0, align: .End }) { mut v =>
         captioned(mut v, "endpoint", "Address", "https://api.example.com/v1/chat/completions", s, 0, .Fill)
         captioned(mut v, "model", "Model", "gpt-4o-mini", s, 1, .Fixed(120.0))
-        let same = endpoint == now.polish_endpoint && model == now.polish_model
+        // After an error, saving the same address once more confirms it, which a key may wait for.
+        let same = endpoint == now.polish_endpoint && model == now.polish_model && s.error == ""
         btn(mut v, "save", "Save", .Primary, same,
             changed(s, |mut n| { n.polish_endpoint = endpoint.clone(); n.polish_model = model.clone() }), .Fixed(ACTION_W))
     }

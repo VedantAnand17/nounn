@@ -83,7 +83,7 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
                 .Activate { id: model } => {
                     let next = shelf.with_mutex { mut l => l.settings.clone() }
                     next.active_model = .Some(model.clone())
-                    app.set_settings(shelf, next, now)
+                    app.change_settings(shelf, next, now)
                 }
                 .Download { id: model } => app.download(shelf, model)
                 .CancelDownload { id: model } => app.cancel_download(model)

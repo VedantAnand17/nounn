@@ -151,6 +151,11 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     app.finish_work(shelf, now)
     app.finish_copy(now)
     let session = drive(mut app.session, mut app.ui, now, .None)
+    // The keyring may answer now although it did not at the start.
+    if std.mem.replace(mut app.session.key_found, false) {
+        let shown = shelf.with_mutex { mut l => std.mem.replace(mut l.keyed, true) }
+        app.dirty = app.dirty || !shown
+    }
     Gpu.turn(app.session.phase() is .Idle, now)
     // Only then is there no worker left that could still use the files of a model.
     if session is .None { shelf.with_mutex { mut l => l.inventory.unload() } }

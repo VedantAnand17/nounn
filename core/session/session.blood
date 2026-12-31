@@ -58,8 +58,10 @@ pub struct Session {
     priv tray: Option<nounn.contracts.TrayFace> = .None
     priv shown: Option<nounn.contracts.Pill> = .None
     priv quitting: bool = false
-    /// The address of the provider last asked for was refused, while the window may still show it.
+    /// The last change of the provider's address was not confirmed, so no key may be saved yet.
     pub provider_refused: bool = false
+    /// Polish has read a stored key, whichever address it is for. The owner clears it.
+    pub key_found: bool = false
     pub pill: Option<nounn.contracts.Pill> = .None
     pub open: Option<nounn.contracts.OpenMain> = .None
     pub snapshot: Option<nounn.contracts.Snapshot> = .None

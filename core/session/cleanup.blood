@@ -45,6 +45,7 @@ fn Session.start_polish(mut s: Session, session_id: u64, text: str, now: u64) ->
     let token = ""
     if !nounn.polish.local_endpoint(endpoint) {
         let stored = (nounn.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
+        if stored != "" { s.key_found = true }
         let .Some(key) = nounn.polish.bound_key(stored, endpoint) else { return .Some(.NoKey) }
         token = move key
     }

@@ -3,6 +3,10 @@ namespace nounn.app.shell
 
 /// The longest key that the network layer sends.
 const KEY_BYTES: u64 = 2_000
+/// Longer than the name of any model.
+const MODEL_BYTES: u64 = 256
+
+const UNCONFIRMED: str = "The last change of address was not confirmed, so the key was not saved. Save the address again, then the key."
 
 /// Whether any key is stored, even one for another address: the window offers to remove what is there.
 /// `key_fits` decides who may use it.
@@ -35,11 +39,8 @@ fn App.set_key(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, te
     let endpoint = shelf.with_mutex { mut l => l.settings.polish_endpoint.clone() }
     if nounn.polish.local_endpoint(endpoint) { return refusal(.Invalid, "A model on this computer needs no API key.") }
     let .Some(bound) = nounn.polish.bind_key(endpoint, key) else { return refusal(.Invalid, "Save the address of your provider first.") }
-    if std.mem.replace(mut app.session.provider_refused, false) {
-        // The window still shows the address that was refused, and the key may be meant for that one.
-        let saved = nounn.polish.origin(endpoint) ?? ""
-        return refusal(.Invalid, "The new address was not saved, so neither was the key. To use the key with $saved, save it again.")
-    }
+    // The window may show another address than the saved one, and the key may be meant for that one.
+    if app.session.provider_refused { return refusal(.Invalid, UNCONFIRMED) }
     nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, bound) ?? { return refusal(.Failed, "Could not store the API key.") }
     shelf.with_mutex { mut l => l.keyed = true }
     .None
@@ -61,6 +62,10 @@ priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Set
     if next.polish && (next.polish_endpoint == "" || next.polish_model.trim().is_empty()) {
         return refusal(.Invalid, "Polish needs an endpoint and a model first.")
     }
+    // One from an older version does not block other changes.
+    if next.polish_model.len() > MODEL_BYTES && next.polish_model != old.polish_model {
+        return refusal(.TooLarge, "The name of the model is too long.")
+    }
     // A key that went missing does not block other changes. Each new address still needs one, unless it is local.
     if fresh_provider(next, old) && !fits && !nounn.polish.local_endpoint(next.polish_endpoint) {
         return refusal(.Invalid, "Polish needs an API key for this address. Turn polish off, save the address, then save its key.")
@@ -69,15 +74,17 @@ priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Set
     if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
 }
 
+/// A change of address that got no `ok` may be saved or not. Only the next `ok` tells which one a key is for.
 fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
     needs { Machine, Services } {
+    let moved = shelf.with_mutex { mut l => l.settings.polish_endpoint != next.polish_endpoint }
     let refused = app.change_settings(shelf, next, now)
-    let saved = shelf.with_mutex { mut l => l.settings.polish_endpoint == next.polish_endpoint }
-    if refused is .None { app.session.provider_refused = false } else if !saved { app.session.provider_refused = true }
+    if refused is .None { app.session.provider_refused = false } else if moved { app.session.provider_refused = true }
     refused
 }
 
-priv fn App.change_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
+/// Use `set_settings` for what the window shows. This one confirms no address.
+fn App.change_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
     needs { Machine, Services } {
     let (old, devices, keyed) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone(), l.keyed) }
     if !keyed && next.polish_endpoint != "" && next.polish_endpoint != old.polish_endpoint {
@@ -92,6 +99,9 @@ priv fn App.change_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<
     if app.work is .Some(w) && w.download is .None && next.active_model == .Some(w.id.clone()) {
         return refusal(.Busy, "That model is being deleted.")
     }
+    let fitting = shelf.with_mutex { mut l => try l.takes(next) }
+    let .Ok(room) = fitting else { return refusal(.Failed, "Could not save the settings.") }
+    if !room { return refusal(.TooLarge, "The settings are too large. Shorten or delete a rule in the dictionary first.") }
     // A pending cancel must win over the stop that a new chord or mode implies.
     if Desk.cancelled() { app.session.shortcut_lost(now) }
     let to = Desk.listener(next.chord)

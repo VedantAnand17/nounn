@@ -236,9 +236,10 @@ test "a key is not saved for the old server while the window shows a refused one
             assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied)
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == no(.Invalid)
             assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
-            // The refusal names the old server. Saving the key once more confirms it.
-            assert ask(mut app, shelf, .SetPolishKey { key: "sk-3" }) == ok() && key_fits(HOME)
-            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied)
+            // Neither another try nor another model confirms an address. Saving one does, even the old one.
+            assert ask(mut app, shelf, .Activate { id: MODEL }) == ok()
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-3" }) == no(.Invalid)
+            assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
             assert ask(mut app, shelf, .SetSettings { settings: good.clone() }) == ok()
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-4" }) == ok()
             // A model on this computer has no use for a key.
@@ -247,6 +248,129 @@ test "a key is not saved for the old server while the window shows a refused one
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-5" }) == no(.Invalid)
             nounn.fakes.SecretsCtl.fail_next(.DeviceLost)
             assert ask(mut app, shelf, .SetPolishKey { key: "" }) == no(.Failed) && nounn.session.Store.snapshot()?.polish_key
+        }
+    }
+}
+
+test "an address that was saved but not confirmed takes no key until it is saved again" {
+    for revert in [false, true] {
+        provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let shelf = stocked(tmp.path())?
+            defer std.sync.Shared.release_mutex(move shelf)
+            provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                let next = app.provided(shelf)
+                next.polish = false
+                let old = next.clone()
+                next.polish_endpoint = "https://two.example/v1"
+                // The second time nothing changes any more, but the window has still not heard an `ok`.
+                for _ in 0u64..2 {
+                    provide { BlindStore } { assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Failed) }
+                    assert shelf.with_mutex { mut l => l.settings.polish_endpoint.clone() } == next.polish_endpoint
+                    assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == no(.Invalid)
+                }
+                assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
+                let last = if revert { old } else { next }
+                assert ask(mut app, shelf, .SetSettings { settings: last.clone() }) == ok()
+                assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == ok() && key_fits(last.polish_endpoint)
+            }
+        }
+    }
+}
+
+test "settings too large for a snapshot change neither SQL nor the shortcut" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.bind(shelf)
+            let old = shelf.with_mutex { mut l => l.settings.clone() }
+            let next = old.clone()
+            next.chord = "F9"
+            for bytes in [MODEL_BYTES + 1, nounn.contracts.MAX_FRAME] {
+                next.polish_model = "m".repeat(bytes)
+                assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.TooLarge)
+            }
+            // A dictionary that leaves 100 bytes, which only the new name exceeds.
+            let rule = nounn.contracts.Rule { id: 0, from_text: "big", to_text: "", enabled: true }
+            let used = shelf.with_mutex { mut l =>
+                let s = l.base_snapshot([nounn.store.Rule { id: std.i64.MAX, from_text: "big", to_text: "", enabled: true }])
+                s.revision = std.u64.MAX
+                encode_snapshot(s)
+            } ?? []
+            rule.to_text = "a".repeat(nounn.contracts.MAX_FRAME + 5 - used.len() - 100)
+            assert ask(mut app, shelf, .SaveRule { rule }) == ok()
+            next.polish_model = "m".repeat(MODEL_BYTES)
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.TooLarge)
+            assert nounn.fakes.HotkeysCtl.chords() == ["F8"] && Desk.listener("F9") == app.listener
+            assert shelf.with_mutex { mut l => l.records.settings()? } == .Some(std.json.encode(old))
+            assert shelf.with_mutex { mut l => l.settings.clone() } == old
+            next.polish_model = "m".repeat(50)
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+            assert nounn.fakes.HotkeysCtl.chords() == ["F8", "F9"]
+            // A dictionary that was already too large must not keep polish on.
+            records(shelf).save_rule(nounn.store.Rule { id: 0, from_text: "more", to_text: "a".repeat(1_000), enabled: true })?
+            next.chord = "Ctrl+F10"
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+        }
+    }
+}
+
+test "a keyring that answers only during a dictation tells the window that there is a key" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let (tool, file) = faulty(dir)?
+        std.sys.write_text("$tool.nounn", "v1 https://one.example:443 sk-1")?
+        fault(tool, "locked-nounn", true)?
+        for name in ["models.json", "archive-policy.json"] { std.sys.write_text("$dir/$name", std.sys.Fs.read_text("core/models/$name")?)? }
+        let settings = first_settings()
+        settings.polish = true
+        settings.polish_endpoint = HOME
+        settings.polish_model = "small"
+        settings.active_model = .Some(MODEL)
+        let r = Records { path: "$dir/nounn.db" }
+        r.prepare()?
+        r.save_settings(std.json.encode(settings))?
+        provide { std.sys.Clock.Test, SecretStore(tool, file) } {
+            let .Some(shelf) = open_shelf(Places { programs: "", shares: [dir.clone()], data: dir.clone(), socket: "" }, "F8") else { assert false; return }
+            defer std.sync.Shared.release_mutex(move shelf)
+            shelf.with_mutex { mut l =>
+                l.inventory.update(MODEL, .Installed)?
+                l.save(settings)?
+            }
+            let doors = doors_in(dir)?
+            defer Doors.close(move doors)
+            // Only the key store lives by the test clock. No thread may use that one.
+            provide { std.sys.Clock.Live, AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+                let app = new_app(.X11)?
+                defer App.close(move app)
+                app.ui.program = put_peer(dir)?
+                app.ui.show_window(.Permissions, 0)
+                app.show(shelf, 0)
+                let .Some(first) = app.ui.snapshot else { assert false; return }
+                let .Snapshot(before) = shown(first)? else { assert false; return }
+                assert !before.polish_key && before.settings.polish
+                fault(tool, "locked-nounn", false)?
+                std.sys.Clock.Test.advance(std.time.Duration { ns: RETRY_NS.to_i64() })
+                app.speak(1_000)
+                app.session.control(.Stop, 2_000)
+                nounn.fakes.AsrLinkCtl.reply(.Text { session_id: app.session.id(), text: "um text" })
+                let _ = app.turn(mut doors, shelf, 2_100)
+                assert app.session.phase() is .PostProcessing && shelf.with_mutex { mut l => l.keyed }
+                let .Some(bytes) = app.ui.snapshot else { assert false; return }
+                let .Snapshot(after) = shown(bytes)? else { assert false; return }
+                assert after.polish_key && after.revision > before.revision
+                app.session.control(.Cancel, 2_200)
+            }
         }
     }
 }

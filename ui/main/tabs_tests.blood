@@ -330,7 +330,7 @@ test "polish saves its endpoint and model, and sends a key only once" {
     show(mut g, p)
     let want = edited(p.s, |mut n| { n.polish_endpoint = "https://api.example.com/v1/chat/completions"; n.polish_model = "small-1" })
     tap(mut g, mut p, save)
-    assert p.sent == [want] && p.s.secret.value == " sk-1 "
+    assert p.sent == [want.clone()] && p.s.secret.value == " sk-1 "
     assert g.w.rect_of(polish.child("stored").child("controls").child("remove")) is .None
     tap(mut g, mut p, save_key)
     assert p.sent.is_empty() && p.s.secret.value == " sk-1 "
@@ -340,6 +340,16 @@ test "polish saves its endpoint and model, and sends a key only once" {
     show(mut g, p)
     tap(mut g, mut p, save_key)
     assert p.sent == [nounn.contracts.CommandAction.SetPolishKey { key: "sk-1" }] && p.s.secret.value == ""
+
+    // The same address again is worth saving only after an error, for `nounn` may want it confirmed.
+    p.sent = []
+    show(mut g, p)
+    tap(mut g, mut p, save)
+    assert p.sent.is_empty()
+    p.s.error = "Save the address again, then the key."
+    show(mut g, p)
+    tap(mut g, mut p, save)
+    assert p.sent == [want] && p.s.error == ""
 
     let next = p.s.snapshot.clone()
     next.revision += 1

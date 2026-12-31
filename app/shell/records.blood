@@ -13,6 +13,11 @@ pub fn check_database(data: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     let _ = Records { path: "$data/nounn.db" }.check()?
 }
 
+/// For the systems where Vox left nothing to migrate.
+pub fn in_the_way(path: str) -> str {
+    "nounn: $path is in the way of the database. Back up the data folder before retrying. Move that file aside only if it is not part of your history."
+}
+
 /// True if there is a database. `.Exists` names a sidecar without one: SQLite could replay it into a new file.
 fn Records.check(r: Records) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let exists = std.sys.Fs.exists(r.path)?

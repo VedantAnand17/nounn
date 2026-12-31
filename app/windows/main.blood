@@ -19,6 +19,10 @@ pub fn main() -> u8 {
         }
         defer nounn.app.shell.Doors.close(move doors)
         try {
+            try { nounn.app.shell.check_database(places.data)? } catch {
+                std.sys.IoError { path, kind: .Exists } => return alert(nounn.app.shell.in_the_way(path))
+                _ => ?
+            }
             provide {
                 nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
                 nounn.windows.tray.VxWinTray, nounn.windows.tray.WinTray, nounn.windows.tray.WinNotify
