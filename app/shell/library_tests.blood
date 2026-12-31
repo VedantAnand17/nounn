@@ -328,6 +328,29 @@ test "rule saves use the escaped wire byte boundary including future IDs and rev
     }
 }
 
+test "polish can be turned off even if the snapshot has no byte left" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/nounn.db" })?
+        let next = first_settings()
+        next.polish = true
+        l.save(next)?
+        let rule = nounn.store.Rule { id: 1, from_text: "big", to_text: "", enabled: true }
+        let full = l.base_snapshot([rule.clone()])
+        full.revision = std.u64.MAX
+        rule.to_text = "a".repeat(nounn.contracts.MAX_FRAME + 5 - (encode_snapshot(full) ?? []).len())
+        rule.id = 0
+        l.records.save_rule(rule)?
+        assert l.takes(next)?
+        next.polish_model = "m"
+        assert !l.takes(next)?
+        next.polish = false
+        assert l.takes(next)?
+    }
+}
+
 test "an oversized recent rule stays reachable behind hundreds of smaller rules" {
     let s = wide(0, "")
     for id in 1..=600 {

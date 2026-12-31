@@ -254,12 +254,12 @@ fn App.finish_work(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>
     }
 }
 
-/// The first model that arrives is the one to use.
+/// The first model that arrives is the one to use. No window asked for this, so it confirms no address.
 fn App.adopt(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str, now: u64) needs { Machine, Services } {
     let next = shelf.with_mutex { mut l => l.settings.clone() }
     if next.active_model is .Some(_) { return }
     next.active_model = .Some(id.clone())
-    if app.set_settings(shelf, next, now) is .None { say("Ready. Use ${Desk.label(next.chord)} to dictate.") }
+    if app.change_settings(shelf, next, now) is .None { say("Ready. Use ${Desk.label(next.chord)} to dictate.") }
 }
 
 /// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.

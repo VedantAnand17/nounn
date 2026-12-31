@@ -116,8 +116,10 @@ fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.
 }
 
 /// Whether a snapshot can still carry the whole dictionary beside `next`. One that is already too large for
-/// the old settings says nothing about the new ones, and must not keep the user from turning polish off.
+/// the old settings says nothing about the new ones. Nothing may keep the user from turning polish off,
+/// not even the one byte that `false` is longer than `true`.
 fn Library.takes(l: Library, next: nounn.contracts.Settings) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
+    if l.settings.polish && !next.polish { return true }
     let now = l.base_snapshot(l.records.rules()?)
     now.revision = std.u64.MAX
     let proposed = now.clone()

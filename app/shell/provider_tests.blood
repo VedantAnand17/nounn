@@ -236,7 +236,14 @@ test "a key is not saved for the old server while the window shows a refused one
             assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied)
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == no(.Invalid)
             assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
-            // Neither another try nor another model confirms an address. Saving one does, even the old one.
+            // Neither another try nor another model confirms an address, not even one whose download just ended.
+            // Saving one does, even the old one.
+            let idle = good.clone()
+            idle.active_model = .None
+            shelf.with_mutex { mut l => l.save(idle)? }
+            app.adopt(shelf, MODEL, 0)
+            assert shelf.with_mutex { mut l => l.settings.active_model == .Some(MODEL) }
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-3" }) == no(.Invalid)
             assert ask(mut app, shelf, .Activate { id: MODEL }) == ok()
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-3" }) == no(.Invalid)
             assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
