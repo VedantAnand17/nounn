@@ -54,8 +54,9 @@ fn shares(programs: str) -> Vec<str> {
 
 const INTENT: str = ".vox-migration.json"
 
+/// Never store the device number: Linux may assign another one at the next boot.
 @derive(std.Json, Copy, Eq) @std.Json(deny_unknown_fields)
-struct Identity { device: u64, low: u64, high: u64 }
+struct Identity { low: u64, high: u64, len: u64, modified_ns: i64 }
 
 /// An absent sidecar must stay absent at both ends, even across restarts.
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -66,12 +67,24 @@ struct Migration {
     journal: Option<Identity>
 }
 
+/// Fails for a file on another device than its folder, such as one mounted over the name.
 fn identity(path: str) -> Option<Identity> needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { return .None }
     let st = std.sys.Fs.lstat(path)?
     if st.kind != .File || st.nlink != 1 { fail std.sys.IoError { path: path.clone(), kind: .Invalid } }
+    let folder = std.sys.Fs.lstat(std.path.parent(path) ?? "/")?
     let .Some(id) = st.file_id() else { fail std.sys.IoError { path: path.clone(), kind: .Invalid } }
-    .Some(Identity { device: id.dev, low: id.low, high: id.high })
+    if id.dev != folder.dev { fail std.sys.IoError { path: path.clone(), kind: .Invalid } }
+    .Some(Identity { low: id.low, high: id.high, len: st.len, modified_ns: st.modified.ns })
+}
+
+/// SQLite leaves recent sizes and times in memory. A power loss must not undo what the plan records.
+fn settled(path: str) -> Option<Identity> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if identity(path)? is .None { return .None }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+    identity(path)?
 }
 
 /// True when the verified file still needs to move. Never adopt a second copy.
@@ -90,9 +103,9 @@ fn plan_migration(source: str, db: str, marker: str) -> Migration needs { std.sy
         let text = std.sys.Fs.read_text(marker) ?? fail invalid
         return std.json.decode<Migration>(text) ?? fail invalid
     }
-    let .Some(main) = identity(source)? else { fail std.sys.IoError { path: source.clone(), kind: .NotFound } }
+    let .Some(main) = settled(source)? else { fail std.sys.IoError { path: source.clone(), kind: .NotFound } }
     let plan = Migration {
-        db: main, wal: identity("$source-wal")?, shm: identity("$source-shm")?, journal: identity("$source-journal")?
+        db: main, wal: settled("$source-wal")?, shm: settled("$source-shm")?, journal: settled("$source-journal")?
     }
     for suffix in ["", "-wal", "-shm", "-journal"] {
         if std.sys.Fs.exists("$db$suffix")? { fail std.sys.IoError { path: "$db$suffix", kind: .Exists } }
@@ -117,10 +130,13 @@ fn migrate_vox(data: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { std.
             return false
         }
     }
-    for dir in [old.clone(), data.clone()] {
+    // Only a resumed migration gets here without the old folder. Then every planned file must have arrived.
+    let folders: Vec<str> = [data.clone()]
+    if std.sys.Fs.exists(old)? { folders.push(old.clone()) }
+    for dir in folders {
         if std.sys.Fs.lstat(dir)?.kind != .Dir { fail std.sys.IoError { path: dir.clone(), kind: .Invalid } }
     }
-    let runtime = nounn.app.shell.folder("XDG_RUNTIME_DIR") ?? old.clone()
+    let runtime = nounn.app.shell.folder("XDG_RUNTIME_DIR") ?? folders[folders.len() - 1].clone()
     let .Some(lock) = std.sys.Fs.try_lock_path("$runtime/vox.sock")? else {
         fail std.sys.IoError { path: "$runtime/vox.sock", kind: .WouldBlock }
     }
@@ -134,8 +150,7 @@ fn migrate_vox(data: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { std.
             std.sys.Fs.rename("$source$suffix", "$db$suffix")?
         }
         // Persist both directory entries before publishing the next file.
-        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(data))?
-        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(old))?
+        for dir in folders { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
     }
     for (suffix, expected) in files {
         if remaining("$source$suffix", "$db$suffix", expected)? {

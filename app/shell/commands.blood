@@ -7,6 +7,8 @@ const TOO_LARGE: str = "That entry is too large to show."
 
 const RECOVERY: str = "The dictionary is too large. Only previews are shown. Delete rules to restore editing and history."
 
+const CLIPPED: str = "That was only a preview of the rule, so nothing was saved. Open the rule again to edit its full text."
+
 struct Fitted { bytes: Vec<u8>, rows: u64, recovery: bool = false }
 
 fn encode_snapshot(s: nounn.contracts.Snapshot) -> Option<Vec<u8>> {
@@ -18,6 +20,16 @@ fn encode_snapshot(s: nounn.contracts.Snapshot) -> Option<Vec<u8>> {
 fn preview(text: str) -> str {
     if text.len() <= 64 { return text.clone() }
     "${text[0..text.floor_char_boundary(64)]}…"
+}
+
+/// True if `next` still carries the cut that `preview` made in `old`, even after edits around it.
+fn clipped(old: str, next: str) -> bool {
+    let cut = preview(old)
+    if cut == old { return false }
+    if next.trim() == cut.trim() { return true }
+    let end = cut.len() - "…".len()
+    let seam = cut[cut.floor_char_boundary(end - 16)..cut.len()]
+    next.contains(seam) && !old.contains(seam)
 }
 
 /// Drops the oldest rows first. Only the UI copy may lose rule text.
@@ -117,8 +129,11 @@ fn App.save_rule(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, 
     if app.ui.recovery { return refusal(.TooLarge, RECOVERY) }
     let result = shelf.with_mutex { mut l => try l.save_rule(rule) }
     let .Ok(saved) = result else { return refusal(.Failed, "Could not save the replacement.") }
-    if !saved { return refusal(.TooLarge, "The dictionary is too large. Shorten or delete a rule.") }
-    app.changed_rules(shelf, true, now)
+    match saved {
+        .Saved => app.changed_rules(shelf, true, now)
+        .TooLarge => refusal(.TooLarge, "The dictionary is too large. Shorten or delete a rule.")
+        .Clipped => refusal(.Invalid, CLIPPED)
+    }
 }
 
 fn App.changed_rules(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, ok: bool, now: u64) -> Option<nounn.contracts.ReplyError>

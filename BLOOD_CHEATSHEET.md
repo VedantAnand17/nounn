@@ -37,6 +37,10 @@ See [PLAN.md](PLAN.md) for the design and [TASK_CARDS.md](TASK_CARDS.md) for the
 The other commands above need a `workspace.blood` or `package.blood` in the current folder or above it.
 Without one they fail with `no Blood workspace or package found` or `manifest missing`.
 
+`blood run nounn.app.linux.main` from a source checkout needs `NOUNN_DATA_DIR`.
+Set it to the absolute path of a folder that holds the catalog (`models.json` and `archive-policy.json`) and the speech detector (`silero_vad.onnx`).
+Nounn ignores a relative path and never searches the working directory or the source tree.
+
 ---
 
 ## Rust to Blood

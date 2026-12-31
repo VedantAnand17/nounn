@@ -259,3 +259,47 @@ test "oversized inserts and edits leave SQL, the prompt and the session untouche
         }
     }
 }
+
+test "a preview opened in recovery cannot replace the full rule once recovery ends" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let long = "a long signature, ".repeat(20).trim().clone()
+        let huge = provide { sql.sqlite.Open("$dir/nounn.db", .{}) } {
+            nounn.store.migrate()?
+            let _ = nounn.store.save_rule(nounn.store.Rule { id: 0, from_text: "sign", to_text: long.clone(), enabled: true })?
+            nounn.store.save_rule(nounn.store.Rule { id: 0, from_text: "large", to_text: "字".repeat(350_000), enabled: true })?
+        }
+        let shelf = open_in(dir)?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.ui.program = put_peer(dir)?
+            app.ui.show_window(.Dictionary, 0)
+            app.show(shelf, 0)
+            let .Some(bytes) = app.ui.snapshot else { assert false; return }
+            let .Snapshot(seen) = shown(bytes)? else { assert false; return }
+            let draft = seen.rules[0].clone()
+            assert app.ui.recovery && draft.to_text == preview(long) && draft.to_text != long
+            assert ask(mut app, shelf, .SaveRule { rule: draft.clone() }) == no(.TooLarge)
+            assert ask(mut app, shelf, .DeleteRule { id: huge }) == ok()
+            app.show(shelf, 1)
+            assert !app.ui.recovery
+            // Save sends the old draft, and a switch from the old list sends the same text.
+            for enabled in [true, false] {
+                draft.enabled = enabled
+                app.answer(shelf, .Command(nounn.contracts.Command { command_id: 7, action: .SaveRule { rule: draft.clone() } }), 2)
+                let .Some(reply) = app.ui.replies.pop_front() else { assert false; return }
+                assert reply.error == refusal(.Invalid, CLIPPED)
+                let rules = nounn.session.Store.snapshot()?.rules
+                assert rules.len() == 1 && rules[0].to_text == long && rules[0].enabled
+            }
+            let full = nounn.session.Store.snapshot()?.rules[0].clone()
+            full.enabled = false
+            assert ask(mut app, shelf, .SaveRule { rule: full.clone() }) == ok()
+            assert nounn.session.Store.snapshot()?.rules == [full]
+        }
+    }
+}

@@ -16,9 +16,13 @@ pub fn main() -> u8 {
         let .Some(doors) = move opened else { return nounn.app.shell.report(nounn.app.shell.tell(places.socket, .Open)) }
         defer nounn.app.shell.Doors.close(move doors)
         try {
-            let migrated = try { migrate_vox(places.data)? } catch {
+            let migrated = try {
+                let moved = migrate_vox(places.data)?
+                nounn.app.shell.check_database(places.data)?
+                moved
+            } catch {
                 std.sys.IoError { path, kind: .Exists } => return nounn.app.shell.complain(
-                    "nounn: migration conflict at $path. Back up both data folders and move the unrelated file aside before retrying.", 1)
+                    "nounn: $path is in the way of the database. Back up both data folders before retrying. Move that file aside only if it is not part of your Vox history.", 1)
                 _ => ?
             }
             // C services can be provided nowhere but here.

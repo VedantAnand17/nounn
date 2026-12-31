@@ -1,5 +1,30 @@
 namespace nounn.app.linux
 
+/// After a reboot the same disk may have another device number.
+layer Rebooted: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let st = std.sys.Fs.stat(path)?
+        st.dev += 1
+        st
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        let st = std.sys.Fs.stat_fd(fd)?
+        st.dev += 1
+        st
+    }
+    ..
+}
+
+/// Another file system mounted over one name, with the same inode number, size and time.
+layer Mounted(over: str): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let st = std.sys.Fs.stat(path)?
+        if path == over { st.dev += 1 }
+        st
+    }
+    ..
+}
+
 /// Stop without closing the connection. The second row exists only in the WAL.
 const LEGACY_WRITER: str = r#"
 import os, sqlite3, sys
@@ -118,6 +143,95 @@ test "unsafe migration sources and corrupted intent leave all files in place" {
             assert std.sys.Fs.read_text("$data/$INTENT")? == "{"
             assert std.sys.Fs.read_text(source)? == "history" && std.sys.Fs.read_text("$old/secrets.key")? == "private"
             assert !std.sys.Fs.exists("$data/nounn.db")?
+        }
+    }
+}
+
+/// A legacy folder in `root` whose newest row exists only in the WAL.
+fn legacy_history(root: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.create_dir_mode("$root/nounn", 0o700)?
+    std.sys.Fs.create_dir_mode("$root/vox", 0o700)?
+    try {
+        provide { sql.sqlite.Open("$root/vox/vox.db", .{}) } {
+            nounn.store.migrate()?
+            let _ = nounn.store.add_history(nounn.store.NewHistory { at_ms: 1, raw: "first", final: "first", app: "", model: "tiny", ms: 2 })?
+        }
+    } catch { _ => fail std.sys.IoError { path: root.clone(), kind: .Invalid } }
+    let cmd = std.sys.command("python3")
+    cmd.args = ["-c", LEGACY_WRITER, "$root/vox/vox.db"]
+    let _ = std.sys.Process.run(cmd)?
+}
+
+fn saved_history(db: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    try {
+        provide { sql.sqlite.Open(db, .{}) } { nounn.store.list_history(5, .None)?.rows.map({ r => r.raw.clone() }) }
+    } catch { _ => fail std.sys.IoError { path: db.clone(), kind: .Invalid } }
+}
+
+test "migration resumes when the device number changes across a reboot" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            for moved in 0..=3 {
+                let tmp = scratch()?
+                defer std.r#test.TempDir.close_quiet(move tmp)
+                let root = tmp.path()
+                let source = "$root/vox/vox.db"
+                let db = "$root/nounn/nounn.db"
+                let marker = "$root/nounn/$INTENT"
+                legacy_history(root)?
+                let _ = plan_migration(source, db, marker)?
+                let files = ["-wal", "-shm", ""]
+                for i in 0..moved { std.sys.Fs.rename("$source${files[i]}", "$db${files[i]}")? }
+                // One file on another device than its folder is still a stranger.
+                provide { Mounted(if moved == 0 { "$source-wal" } else { "$db-wal" }) } {
+                    assert (try migrate_vox("$root/nounn")).is_err() && std.sys.Fs.exists(marker)?
+                }
+                provide { Rebooted } { assert migrate_vox("$root/nounn")? }
+                assert !std.sys.Fs.exists(marker)? && !std.sys.Fs.exists(source)?
+                assert saved_history(db)? == ["latest", "first"]
+            }
+        }
+    }
+}
+
+test "a planned file that changed its size or time is refused on resume" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let source = "${tmp.path()}/vox/vox.db"
+            legacy_history(tmp.path())?
+            let plan = plan_migration(source, "${tmp.path()}/nounn/nounn.db", "${tmp.path()}/nounn/$INTENT")?
+            let fd = std.sys.Fs.open("$source-wal", .Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, std.bytes.of_str("x"))?
+            let .Some(now) = identity("$source-wal")? else { assert false; return }
+            let .Some(before) = plan.wal else { assert false; return }
+            assert now.low == before.low && now.len == before.len + 1
+            assert (try migrate_vox("${tmp.path()}/nounn")).is_err()
+            assert std.sys.Fs.exists("$source-wal")? && !std.sys.Fs.exists("${tmp.path()}/nounn/nounn.db")?
+        }
+    }
+}
+
+test "a missing legacy folder is accepted only once every planned file has arrived" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let root = tmp.path()
+            let source = "$root/vox/vox.db"
+            let db = "$root/nounn/nounn.db"
+            let marker = "$root/nounn/$INTENT"
+            legacy_history(root)?
+            let _ = plan_migration(source, db, marker)?
+            for suffix in ["-wal", "-shm", ""] { std.sys.Fs.rename("$source$suffix", "$db$suffix")? }
+            std.sys.Fs.remove("$root/vox")?
+            std.sys.Fs.rename("$db-wal", "$root/hidden")?
+            assert (try migrate_vox("$root/nounn")).is_err() && std.sys.Fs.exists(marker)?
+            std.sys.Fs.rename("$root/hidden", "$db-wal")?
+            assert migrate_vox("$root/nounn")? && !std.sys.Fs.exists(marker)? && !std.sys.Fs.exists("$root/vox")?
+            assert !migrate_vox("$root/nounn")? && saved_history(db)? == ["latest", "first"]
         }
     }
 }

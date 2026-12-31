@@ -318,13 +318,13 @@ test "rule saves use the escaped wire byte boundary including future IDs and rev
         rule.to_text.push("a".repeat(room))
         let over = rule.clone()
         over.to_text.push("b")
-        assert !l.save_rule(over)? && l.snapshot()?.rules.is_empty()
-        assert l.save_rule(rule)?
+        assert l.save_rule(over)? is .TooLarge && l.snapshot()?.rules.is_empty()
+        assert l.save_rule(rule)? is .Saved
         let saved = l.snapshot()?.rules
         assert saved.len() == 1 && saved[0].to_text == rule.to_text
         over.id = saved[0].id
         over.to_text.push("🙂".repeat(5))
-        assert !l.save_rule(over)? && l.snapshot()?.rules == saved
+        assert l.save_rule(over)? is .TooLarge && l.snapshot()?.rules == saved
     }
 }
 
@@ -338,4 +338,36 @@ test "an oversized recent rule stays reachable behind hundreds of smaller rules"
     let .Snapshot(preview) = shown(fitted.bytes)? else { assert false; return }
     assert fitted.recovery && preview.rules.len() == 512 && preview.rules[0].id == 601
     assert preview.rules[0].to_text.ends_with("…") && s.rules[600].to_text.len() == 1_050_000
+}
+
+test "a save that still carries the cut of a preview is refused and the full rule stays" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/nounn.db" })?
+        let long = "語".repeat(110)
+        assert l.save_rule(nounn.contracts.Rule { id: 0, from_text: "$long in", to_text: "$long out", enabled: true })? is .Saved
+        let full = l.snapshot()?.rules[0].clone()
+        for (from_text, to_text) in [
+            (preview(full.from_text), full.to_text.clone()), (full.from_text.clone(), preview(full.to_text))
+            ("new", "new ${preview(full.to_text)} words")
+        ] {
+            for enabled in [true, false] {
+                let stale = nounn.contracts.Rule { id: full.id, from_text: from_text.clone(), to_text: to_text.clone(), enabled }
+                assert l.save_rule(stale)? is .Clipped && l.snapshot()?.rules == [full.clone()]
+            }
+        }
+        // Real edits still pass: a switch, an own ellipsis, and text that was never cut.
+        let next = full.clone()
+        next.enabled = false
+        assert l.save_rule(next)? is .Saved
+        next.from_text = "$long in…"
+        next.to_text = "short…"
+        assert l.save_rule(next)? is .Saved && l.snapshot()?.rules == [next.clone()]
+        next.to_text = "shorter…"
+        assert l.save_rule(next)? is .Saved
+        let own = "${"a".repeat(64)}…${"b".repeat(9)}"
+        assert clipped(own, preview(own)) && !clipped(own, "$own!") && !clipped("a".repeat(64), "a".repeat(64))
+    }
 }

@@ -82,6 +82,24 @@ test "no database or recovery file may be a link or special file" {
     }
 }
 
+test "a sidecar that blocks the database is named" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let r = Records { path: "${tmp.path()}/nounn.db" }
+        for (kind, prepared) in [(std.sys.IoKind.Exists, false), (.Invalid, true)] {
+            if prepared { r.prepare()? }
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let path = "${r.path}$suffix"
+                if prepared { std.sys.Fs.create_dir_mode(path, 0o700)? } else { std.sys.write_text(path, "left")? }
+                assert (try check_database(tmp.path())) == .Err(std.sys.IoError { path: path.clone(), kind })
+                assert (try r.prepare()).is_err() && std.sys.Fs.exists(r.path)? == prepared
+                std.sys.Fs.remove(path)?
+            }
+        }
+    }
+}
+
 test "a complete catalog in the working directory and source tree is untrusted" {
     provide { std.sys.Host } {
         let catalog = std.sys.Fs.read("core/models/models.json")?
