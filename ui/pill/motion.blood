@@ -9,7 +9,7 @@ pub const QUIET_MS: u64 = 180
 const FADE_MS: u64 = 220
 const STEP_MS: u64 = 4
 
-/// How a session leaves the screen. `Done` needs proof that text was saved.
+/// How a session leaves the screen. `Done` needs proof that text was typed or pasted.
 @derive(Copy, Eq, Show) pub enum End { Done, Quiet }
 
 pub struct Motion {

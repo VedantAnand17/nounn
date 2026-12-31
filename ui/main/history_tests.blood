@@ -51,3 +51,21 @@ test "local time moves a late row to the next day" {
     show(mut g, p)
     assert g.w.rect_of(earlier) is .Some(_) && g.w.rect_of(page("history").child("day-2")) is .Some(_)
 }
+
+test "an empty older page still offers Newest after Models and another snapshot" {
+    let g = stage(1.0)
+    let p = Peer { s: sample(.History) }
+    p.s.history_older = true
+    select(mut p.s, .Models)
+    let next = p.s.snapshot.clone()
+    next.revision += 1
+    next.history = []
+    next.next = .None
+    take_snapshot(mut p.s, move next)
+    select(mut p.s, .History)
+    show(mut g, p)
+    let at = page("history")
+    assert g.w.rect_of(at.child("empty")) is .None && g.w.rect_of(at.child("pages").child("older")) is .None
+    tap(mut g, mut p, at.child("pages").child("newest"))
+    assert p.sent == [nounn.contracts.CommandAction.ListHistory { before: .None, limit: PAGE }]
+}

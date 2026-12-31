@@ -1,0 +1,137 @@
+namespace nounn.ui.app
+
+fn models(mut s: Shell, revision: u64, active: Option<str>) fails { std.Malformed } {
+    let next = nounn.ui.main.new_state().snapshot
+    next.revision = revision
+    next.settings.active_model = active.clone()
+    feed(mut s, .Snapshot(next))?
+}
+
+fn ok(id: u64) -> nounn.contracts.UiMessage {
+    .Reply(nounn.contracts.Reply { command_id: id, error: .None })
+}
+
+fn remove_active(mut s: Shell) fails { std.Malformed } {
+    models(mut s, 1, .Some("a"))?
+    s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
+    let sent = drain(mut s, 3)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 1 && c.action is .SetSettings { settings } && settings.active_model is .None
+}
+
+test "active deletion needs both confirmation frames in either order" {
+    for reply_first in [true, false] {
+        let s = Shell.new()
+        remove_active(mut s)?
+        feed(mut s, ok(2))?
+        if reply_first { feed(mut s, ok(1))? } else { models(mut s, 2, .None)? }
+        assert s.unsent().is_empty()
+        if reply_first { models(mut s, 2, .None)? } else { feed(mut s, ok(1))? }
+        let sent = drain(mut s, 1)?
+        assert sent == [nounn.contracts.UiRequest.Command(nounn.contracts.Command { command_id: 2, action: .DeleteModel { id: "a" } })]
+    }
+}
+
+fn list_page(older: bool) -> nounn.ui.main.UiMsg {
+    let before: Option<nounn.contracts.Cursor> = if older { .Some(nounn.contracts.Cursor { id: 1, at_ms: 2 }) } else { .None }
+    .History { msg: .Submit { action: .ListHistory { before, limit: 50 } } }
+}
+
+test "rapid page clicks send only one request" {
+    let s = Shell.new()
+    s.act(list_page(true))
+    s.act(list_page(true))
+    assert drain(mut s, 3)?.len() == 1
+}
+
+test "a refusal or conflicting selection retires the exact deletion" {
+    for conflict in 0..3 {
+        let s = Shell.new()
+        remove_active(mut s)?
+        if conflict == 0 {
+            feed(mut s, failed(1))?
+            assert s.main.error == "No." && s.main.snapshot.settings.active_model == .Some("a")
+        } else if conflict == 1 {
+            s.act(.Models { msg: .Submit { action: .Activate { id: "b" } } })
+            let sent = drain(mut s, 1)?
+            assert sent.len() == 1 && sent[0] is .Command(c) && c.action == .Activate { id: "b" }
+        } else { models(mut s, 2, .Some("b"))? }
+        models(mut s, 3, .None)?
+        feed(mut s, ok(1))?
+        assert s.unsent().is_empty()
+    }
+}
+
+test "a stale snapshot and duplicate intent cannot release a deletion" {
+    let s = Shell.new()
+    remove_active(mut s)?
+    feed(mut s, ok(1))?
+    models(mut s, 0, .None)?
+    s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
+    assert s.unsent().is_empty()
+    // A different pipe starts a new Shell, even if the command numbers repeat.
+    let fresh = Shell.new()
+    models(mut fresh, 2, .None)?
+    feed(mut fresh, ok(1))?
+    assert fresh.unsent().is_empty()
+}
+
+test "busy worker explains how to retry and never repeats a deletion" {
+    let s = Shell.new()
+    remove_active(mut s)?
+    models(mut s, 2, .None)?
+    feed(mut s, ok(1))?
+    assert drain(mut s, 3)?.len() == 1
+    let message = "That model is still being prepared. Try again."
+    feed(mut s, .Reply(nounn.contracts.Reply { command_id: 2, error: .Some(nounn.contracts.ReplyError { code: .Busy, message: message.clone() }) }))?
+    feed(mut s, ok(1))?
+    models(mut s, 3, .None)?
+    assert s.main.error == message && s.unsent().is_empty()
+    s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
+    let sent = drain(mut s, 1)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 3 && c.action == .DeleteModel { id: "a" }
+}
+
+test "only the matching page success commits navigation in either direction" {
+    let s = Shell.new()
+    for older in [true, false] {
+        s.act(list_page(older))
+        let id = s.last_id
+        feed(mut s, failed(id))?
+        assert s.main.history_older != older && s.main.error == "No."
+        s.act(list_page(older))
+        s.main.error = "Another error"
+        s.act(list_page(!older))
+        assert s.main.error == "Another error" && s.last_id == id + 1
+        s.act(chord("F8"))
+        feed(mut s, ok(id + 2))?
+        feed(mut s, ok(id))?
+        feed(mut s, with_rows(id, []))?
+        assert s.main.history_older != older
+        feed(mut s, ok(id + 1))?
+        assert s.main.history_older == older
+        feed(mut s, failed(id + 1))?
+        assert s.main.history_older == older
+    }
+    assert !Shell.new().main.history_older
+}
+
+test "a full queue refuses navigation and either deletion step without a deferred retry" {
+    for started in [true, false] {
+        let s = Shell.new()
+        if started { remove_active(mut s)?; feed(mut s, ok(1))? } else { models(mut s, 1, .Some("a"))? }
+        for _ in 0..(nounn.contracts.CONTROL_QUEUE - 1) {
+            s.act(.History { msg: .Submit { action: .CopyHistory { id: 7 } } })
+        }
+        s.act(list_page(true))
+        assert s.main.error.contains("busy") && !s.main.history_older && s.page is .None
+        s.main.error = ""
+        if started { models(mut s, 2, .None)? } else { s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } }) }
+        assert s.main.error.contains("busy") && s.deactivation is .None
+        for frame in drain(mut s, 5)? { assert frame is .Command(c) && c.action is .CopyHistory { .. } }
+        feed(mut s, ok(s.last_id))?
+        models(mut s, 3, .None)?
+        assert s.unsent().is_empty()
+        s.act(list_page(true))
+        assert drain(mut s, 3)?.len() == 1
+    }
+}

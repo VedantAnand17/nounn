@@ -7,7 +7,7 @@ const PREVIEW: u64 = 280
 
 pub fn draw_history(s: UiState, mut v: ui.View<TabMsg>) {
     let rows = s.snapshot.history
-    let older = !s.drafts.is_empty() && s.drafts[0] != ""
+    let older = s.history_older
     if rows.is_empty() && !older {
         empty(mut v, "empty", "Nothing said yet", how_to_fill(s.snapshot.settings), if s.snapshot.settings.chord == "" { .None } else { .Some(chord_label(s.snapshot.settings.chord)) })
         return
@@ -59,9 +59,6 @@ fn draw_history_row(r: nounn.contracts.HistoryRow, offset_min: i64, mut v: ui.Vi
 }
 
 pub fn on_history(mut s: UiState, move msg: TabMsg) -> Option<nounn.contracts.CommandAction> {
-    if msg is .Submit { action } && action is .ListHistory { before, .. } {
-        s.drafts = [if before is .Some(_) { "older" } else { "" }]
-    }
     on_tab(mut s, move msg)
 }
 

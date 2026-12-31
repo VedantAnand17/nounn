@@ -6,6 +6,8 @@ pub const GRACE_MS: u64 = 10_000
 /// A pipe that polls writable takes this many bytes without blocking.
 pub const CHUNK: u64 = 4_096
 
+struct Deactivation { target: str, command_id: u64, revision: u64 }
+
 pub struct Shell {
     pub main: nounn.ui.main.UiState
     pub main_open: bool = false
@@ -14,9 +16,8 @@ pub struct Shell {
     pub session: u64 = 0
     session_over: bool = true
     cancelled: u64 = 0
-    /// Highest history row seen, and whether this session added one.
-    newest: Option<i64> = .None
-    saved: bool = false
+    deactivation: Option<Deactivation> = .None
+    page: Option<(u64, bool)> = .None
     /// Settings `nounn` last confirmed, restored when it refuses a change.
     confirmed: nounn.contracts.Settings
     inbox: Vec<u8> = []
@@ -50,8 +51,8 @@ pub fn Shell.receive(mut s: Shell, bytes: [u8]) fails { std.Malformed } {
             .Snapshot(next) => {
                 if next.revision >= s.main.snapshot.revision {
                     s.confirmed = next.settings.clone()
-                    s.note_history(next.history)
                     nounn.ui.main.take_snapshot(mut s.main, next.clone())
+                    s.finish_deactivation()
                 }
             }
             .Reply(reply) => s.settle(reply)
@@ -67,20 +68,11 @@ fn Shell.show_pill(mut s: Shell, p: nounn.contracts.Pill) {
         if hidden { return }
         nounn.ui.pill.reset(mut s.pill)
         s.session = p.session_id
-        s.saved = false
     }
     s.session_over = hidden
-    let done = s.saved && s.pill.face is .Working
+    let done = p.delivery is .Some(.Typed) | .Some(.Pasted)
     nounn.ui.pill.apply(mut s.pill, p.face, p.level)
     if hidden { nounn.ui.pill.leave(mut s.pill, if done { .Done } else { .Quiet }) }
-}
-
-/// A row that arrives while the pill says Transcribing is this session's text, safely stored.
-fn Shell.note_history(mut s: Shell, rows: [nounn.contracts.HistoryRow]) {
-    let top: i64 = s.newest ?? 0
-    for row in rows { top = std.num.max(top, row.id) }
-    if s.newest is .Some(before) && top > before && s.pill.face is .Working { s.saved = true }
-    s.newest = .Some(top)
 }
 
 fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
@@ -89,7 +81,28 @@ fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
     for id in s.waiting { if id == reply.command_id { known = true } else { rest.push(id) } }
     if !known { return }
     s.waiting = rest
+    if s.page is .Some(page) && page.0 == reply.command_id {
+        if reply.error is .None { s.main.history_older = page.1 }
+        s.page = .None
+    }
+    if s.deactivation is .Some(d) && d.command_id == reply.command_id {
+        if reply.error is .Some(_) { s.deactivation = .None } else { s.finish_deactivation() }
+    }
     if reply.error is .Some(e) { s.refuse(e.message) }
+}
+
+/// Either frame can arrive first. Only a newer authoritative snapshot can clear the model.
+fn Shell.finish_deactivation(mut s: Shell) {
+    let .Some(d) = s.deactivation else { return }
+    if s.main.snapshot.revision <= d.revision { return }
+    if s.confirmed.active_model is .Some(active) {
+        if active != d.target { s.deactivation = .None }
+        return
+    }
+    if s.waiting.contains(d.command_id) { return }
+    let id = d.target.clone()
+    s.deactivation = .None
+    let _ = s.send(.DeleteModel { id })
 }
 
 fn Shell.refuse(mut s: Shell, message: str) {
@@ -99,17 +112,39 @@ fn Shell.refuse(mut s: Shell, message: str) {
 
 /// Runs one message from the main window and queues the command it asks for.
 pub fn Shell.act(mut s: Shell, move msg: nounn.ui.main.UiMsg) {
+    if s.page is .Some(_) && msg is .History { msg: .Submit { action: .ListHistory { .. } } } { return }
     let .Some(action) = nounn.ui.main.on(mut s.main, move msg) else { return }
+    if action is .DeleteModel { id } {
+        if s.deactivation is .Some(_) { return }
+        if s.confirmed.active_model is .Some(active) && active == id {
+            let settings = s.main.snapshot.settings.clone()
+            settings.active_model = .None
+            if s.send(.SetSettings { settings }) is .Some(command_id) {
+                s.deactivation = .Some(Deactivation { target: id.clone(), command_id, revision: s.main.snapshot.revision })
+            }
+            return
+        }
+    }
+    if action is .Activate { .. } | .SetSettings { .. } { s.deactivation = .None }
+    if s.send(action) is .Some(id) && action is .ListHistory { before, .. } {
+        s.page = .Some((id, before.is_some()))
+    }
+}
+
+fn Shell.send(mut s: Shell, action: nounn.contracts.CommandAction) -> Option<u64> {
     // One slot stays free for a Cancel.
     if s.waiting.len() >= nounn.contracts.CONTROL_QUEUE - 1 || s.outbox.len() >= nounn.contracts.CONTROL_QUEUE - 1 {
         s.refuse("Nounn is busy. Try again in a moment.")
-        return
+        return .None
     }
     let id = s.last_id + 1
-    if s.queue(.Command(nounn.contracts.Command { command_id: id, action: action.clone() })) {
-        s.last_id = id
-        s.waiting.push(id)
-    } else { s.refuse("That is too long for Nounn to accept.") }
+    if !s.queue(.Command(nounn.contracts.Command { command_id: id, action: action.clone() })) {
+        s.refuse("That is too long for Nounn to accept.")
+        return .None
+    }
+    s.last_id = id
+    s.waiting.push(id)
+    .Some(id)
 }
 
 /// True when a frame arrived since the last call, so the windows must redraw.

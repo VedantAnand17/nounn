@@ -210,20 +210,26 @@ fn with_rows(revision: u64, ids: [i64]) -> nounn.contracts.UiMessage {
     .Snapshot(next)
 }
 
-fn ending(ids: [i64]) -> Option<nounn.ui.pill.End> fails { std.Malformed } {
+fn ending(ids: [i64], delivery: Option<nounn.contracts.Delivery>) -> Option<nounn.ui.pill.End> fails { std.Malformed } {
     let s = Shell.new()
     feed(mut s, with_rows(1, [7]))?
     feed(mut s, pill(1, .Working, 0.0))?
     nounn.ui.pill.tick(mut s.pill, 1_000)
     feed(mut s, with_rows(2, ids))?
-    feed(mut s, pill(1, .Hidden, 0.0))?
+    feed(mut s, .Pill(nounn.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0, delivery }))?
     s.pill.motion.leaving
 }
 
-test "Done needs a new history row, so silence and Cancel leave quietly" {
-    assert ending([8, 7])? == .Some(nounn.ui.pill.End.Done)
-    assert ending([7])? == .Some(nounn.ui.pill.End.Quiet)
-    assert ending([])? == .Some(nounn.ui.pill.End.Quiet)
+test "only explicit delivery to the destination earns Done" {
+    let done = Option.Some(nounn.ui.pill.End.Done)
+    let quiet = Option.Some(nounn.ui.pill.End.Quiet)
+    assert ending([8, 7], .None)? == quiet
+    assert ending([7], .None)? == quiet
+    assert ending([], .None)? == quiet
+    assert ending([], .Some(.Typed))? == done
+    assert ending([], .Some(.Pasted))? == done
+    assert ending([3, 2], .Some(.Typed))? == done
+    assert ending([8, 7], .Some(.ClipboardOnly))? == quiet
 }
 
 test "a refused pill ends the process unless the window is open" {
@@ -276,4 +282,21 @@ layer Kolkata: std.sys.Clock {
 test "the window learns its time zone from the clock" {
     provide { Kolkata } { assert utc_offset_min() == 330 }
     provide { std.sys.Clock.Test } { assert utc_offset_min() == 0 }
+}
+
+test "stale, unseen and repeated terminal deliveries never change the farewell" {
+    let s = Shell.new()
+    feed(mut s, pill(4, .Working, 0.0))?
+    let terminal = nounn.contracts.Pill { session_id: 4, face: .Hidden, level: 0.0, delivery: .Some(.Typed) }
+    feed(mut s, .Pill(terminal))?
+    assert s.pill.motion.leaving is .None
+    feed(mut s, pill(6, .Working, 0.0))?
+    nounn.ui.pill.tick(mut s.pill, 1_000)
+    for id in [4u64, 7] {
+        feed(mut s, .Pill(nounn.contracts.Pill { session_id: id, ..terminal }))?
+        assert s.pill.face is .Working && s.pill.motion.leaving is .None
+    }
+    feed(mut s, pill(6, .Hidden, 0.0))?
+    feed(mut s, .Pill(nounn.contracts.Pill { session_id: 6, ..terminal }))?
+    assert s.pill.motion.leaving is .Some(.Quiet)
 }

@@ -220,8 +220,13 @@ test "history is newest first, pages, copies and deletes" {
     assert g.w.rect_of(at.child("pages").child("newest")) is .None
     tap(mut g, mut p, at.child("pages").child("older"))
     assert p.sent == [nounn.contracts.CommandAction.ListHistory { before: p.s.snapshot.next, limit: PAGE }]
+    assert !p.s.history_older && g.w.rect_of(at.child("pages").child("newest")) is .None
+    p.s.history_older = true
+    show(mut g, p)
     tap(mut g, mut p, at.child("pages").child("newest"))
     assert p.sent == [nounn.contracts.CommandAction.ListHistory { before: .None, limit: PAGE }]
+    assert p.s.history_older
+    p.s.history_older = false
     p.s.snapshot.history = []
     show(mut g, p)
     assert g.w.rect_of(at.child("empty")) is .Some(_)

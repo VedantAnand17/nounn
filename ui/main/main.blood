@@ -15,6 +15,7 @@ pub struct UiState {
     pub tab: nounn.contracts.Tab
     /// The open tab's text fields. `load_drafts` lists what each index holds.
     pub drafts: Vec<str> = []
+    pub history_older: bool = false
     pub error: str = ""
     /// Minutes east of UTC. A view has no time zone service, so the shell sets it. 0 shows UTC.
     pub utc_offset_min: i64 = 0
@@ -58,12 +59,12 @@ pub fn select(mut s: UiState, tab: nounn.contracts.Tab) {
     load_drafts(mut s)
 }
 
-/// General: shortcut. Models: the one in use that is about to be deleted. History: "older" while past the first page. Dictionary: from, to, rule id.
+/// General: shortcut. Models: the one in use that is about to be deleted. Dictionary: from, to, rule id.
 /// Advanced: polish endpoint, polish model, new API key.
 fn load_drafts(mut s: UiState) {
     s.drafts = match s.tab {
         .Settings => [s.snapshot.settings.chord.clone()]
-        .History => [""]
+        .History => []
         .Dictionary => ["", "", "0"]
         .Models => [""]
         .Permissions => [s.snapshot.settings.polish_endpoint.clone(), s.snapshot.settings.polish_model.clone(), ""]
