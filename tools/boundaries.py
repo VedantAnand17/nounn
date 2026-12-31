@@ -67,7 +67,11 @@ for system, services in {
 REQUIRED.update(k for k in GRAPH if k.startswith(("app/linux", "os/linux/")))
 
 # Strings and comments cannot introduce fields, even inside a multiline Dep.
-TOKEN = re.compile(r'//[^\n]*|r(#+)".*?"\1|"(?:\\.|[^"\\])*"|\w+|[^\s]', re.DOTALL)
+TOKEN = re.compile(
+    r'//[^\n]*|r(#+)".*?"\1|""".*?"""|"(?:\\.|[^"\\])*"|'
+    r"'(?:\\.|[^'\\])'|\w+|[^\s]",
+    re.DOTALL,
+)
 
 
 def tokens(text):
@@ -113,6 +117,104 @@ def packages():
     return {path: manifest(Path(path) / "package.blood", "Package") for path in members}
 
 
+def exhaustive_matches(path, text):
+    # This is lexical inference, not type checking. Aliases and arbitrary function
+    # results need an explicit binding type or qualified variant to be recognizable.
+    words = tokens(text)
+    if "match" not in words or "_" not in words:
+        return
+    protected = {"Phase", "Event", "Action"}
+    pairs = {}
+    stack = []
+    for i, word in enumerate(words):
+        if word in ("(", "{", "["):
+            stack.append(i)
+        elif word in (")", "}", "]") and stack:
+            pairs[stack.pop()] = i
+
+    def top_level(start, end):
+        while start < end:
+            yield start
+            start = pairs.get(start, start) + 1
+
+    def qualified(i):
+        return words[i] in protected and words[i + 1 : i + 2] == ["."]
+
+    def variant_pattern(i):
+        if not qualified(i):
+            return False
+        after = i + 3
+        if after in pairs:
+            after = pairs[after] + 1
+        return words[after : after + 1] in (["|"], ["if"]) or words[
+            after : after + 2
+        ] == ["=", ">"]
+
+    def path_end(i):
+        while words[i + 1 : i + 2] == ["."]:
+            i += 2
+        return i
+
+    def protected_subject(start, end):
+        while start < end:
+            if words[start] == "move":
+                start += 1
+            elif words[start] == "(" and pairs.get(start) == end - 1:
+                start += 1
+                end -= 1
+            else:
+                break
+        if end == start + 1:
+            return words[start] in bindings
+        if words[end - 2 : end] == ["(", ")"]:
+            end -= 2
+        return words[end - 2 : end] == [".", "phase"] or any(
+            qualified(k) for k in top_level(start, end)
+        )
+
+    bindings = set()
+    scopes = []
+    for i, word in enumerate(words):
+        if word in ("fn", "test") and not scopes:
+            bindings.clear()
+        elif word == "{":
+            scopes.append(bindings.copy())
+        elif word == "}" and scopes:
+            bindings = scopes.pop()
+        elif word == ":" and i + 1 < len(words):
+            end = path_end(i + 1)
+            if end < len(words) and words[end] in protected:
+                bindings.add(words[i - 1])
+            elif words[i - 2 : i - 1] == ["let"]:
+                bindings.discard(words[i - 1])
+        elif word == "let" and i + 3 < len(words) and words[i + 2] == "=":
+            start = i + 3
+            end = path_end(start)
+            if protected_subject(start, end + 1):
+                bindings.add(words[i + 1])
+            else:
+                bindings.discard(words[i + 1])
+        elif word == "for" and words[i + 2 : i + 3] == ["in"]:
+            end = path_end(i + 3)
+            if words[end - 2 : end + 1] == ["engine", ".", "step"]:
+                bindings.add(words[i + 1])
+        elif word == "match":
+            start = i + 1
+            body = next(
+                (k for k in top_level(start, len(words)) if words[k] == "{"), None
+            )
+            if body not in pairs:
+                continue
+            arms = list(top_level(body + 1, pairs[body]))
+            if not any(
+                words[k : k + 3] == ["_", "=", ">"] or words[k : k + 2] == ["_", "if"]
+                for k in arms
+            ):
+                continue
+            if protected_subject(start, body) or any(variant_pattern(k) for k in arms):
+                raise ValueError(f"{path}: wildcard in Phase, Event or Action match")
+
+
 def references(path, name, allowed, ffi):
     text = path.read_text()
 
@@ -142,6 +244,7 @@ def references(path, name, allowed, ffi):
                 stack.append(token.startswith("catch"))
             elif not (stack and stack[-1] and token.endswith("?")):
                 raise ValueError(f"{path}: engine wildcard")
+    exhaustive_matches(path, text)
     for ns in re.findall(r"\bnamespace\s+([\w.]+)", source):
         if ns != name and not ns.startswith(name + "."):
             raise ValueError(f"{path}: foreign namespace {ns}")

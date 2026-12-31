@@ -25,24 +25,62 @@ def git(*args):
 
 
 def revision(ref):
-    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    return git(
+        "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"
+    )
+
+
+def policy_for(card, hint):
+    policy = json.loads(Path(__file__).with_name("cards.json").read_text())
+    if not card:
+        raise ValueError(f"missing card assignment. {hint}")
+    if card not in policy["cards"]:
+        raise ValueError(f"unknown card {card!r}. {hint}")
+    return policy
 
 
 def assignment():
     if os.getenv("CI"):
-        return os.environ["NOUNN_CARD"], os.environ["BASE_SHA"], os.getenv("NOUNN_PREP")
-    branch = git("symbolic-ref", "--short", "HEAD")
+        missing = [key for key in ("NOUNN_CARD", "BASE_SHA") if not os.getenv(key)]
+        if missing:
+            raise ValueError(f"missing CI assignment. Set {', '.join(missing)} in CI")
+        card = os.environ["NOUNN_CARD"]
+        policy_for(card, "Set NOUNN_CARD to a card from tools/cards.json")
+        return card, os.environ["BASE_SHA"], os.getenv("NOUNN_PREP")
+
+    branch = git("branch", "--show-current")
+    if not branch:
+        raise ValueError(
+            "detached HEAD. Run git switch <branch> then "
+            "git config branch.<branch>.nounn-card <CARD>"
+        )
 
     def setting(key):
         return git("config", "--default", "", "--get", f"branch.{branch}.nounn-{key}")
 
-    return setting("card"), setting("target") or "@{upstream}", setting("prep")
+    card = setting("card")
+    policy_for(
+        card, f"Run git config branch.{branch}.nounn-card <CARD> using tools/cards.json"
+    )
+    return card, setting("target") or "@{upstream}", setting("prep")
 
 
 def merge_base(target):
     if git("rev-parse", "--is-shallow-repository") == "true":
         git("fetch", "--unshallow", "origin")
-    return git("merge-base", "HEAD", revision(target))
+    try:
+        commit = revision(target)
+    except subprocess.CalledProcessError as error:
+        if os.getenv("CI"):
+            raise ValueError(
+                f"invalid BASE_SHA {target!r}. Fetch the CI base commit or correct BASE_SHA"
+            ) from error
+        branch = git("branch", "--show-current")
+        raise ValueError(
+            f"missing target or upstream {target!r}. "
+            f"Run git config branch.{branch}.nounn-target <REF> or set the branch upstream"
+        ) from error
+    return git("merge-base", "HEAD", commit)
 
 
 @lru_cache(None)
@@ -95,7 +133,7 @@ def verify(paths, allow, deny=()):
 
 
 def check(base, card_id, prep):
-    policy = json.loads(Path(__file__).with_name("cards.json").read_text())
+    policy = policy_for(card_id, "Choose the assigned card from tools/cards.json")
     card = policy["cards"][card_id]
     deny = [] if card_id == "F1" else ["**/abi_tests.blood", "**/voice_bridge.h"]
     prepared = set()
@@ -152,8 +190,10 @@ def check(base, card_id, prep):
 
 if __name__ == "__main__":
     try:
-        base, card_id = sys.argv[1:]
         assigned, target, prep = assignment()
+        if len(sys.argv) != 3:
+            raise ValueError("usage: python3 tools/owns.py <merge-base> <card-id>")
+        base, card_id = sys.argv[1:]
         if assigned != card_id or base != merge_base(target):
             raise ValueError("card or base does not match assignment")
         check(base, card_id, prep)

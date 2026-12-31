@@ -107,6 +107,102 @@ class PrivateCopy(unittest.TestCase):
         """)
         boundaries.check()
 
+    def test_exhaustive_dispatch_outside_engine(self):
+        path = Path("core/session/check.blood")
+        for snippet in [
+            "fn f(move a: nounn.engine.Action) { match move a { .KillWorker => {} _ => {} } }",
+            "fn f(e: Event) { match e { .Tick => { if x { y() } } _ \n => {} } }",
+            "let p: nounn.contracts.Phase = .Idle match (p) { _ => 0 }",
+            "match state.engine.phase { .Idle => 0 _ => 1 }",
+            "match s . phase( ) { .Idle => f() _ // hidden\n => g() }",
+            "match other { .One => match s.phase() { _ => 1 } _ => 0 }",
+            "match move a { nounn.engine.Action.StartMic { .. } => () _ => () }",
+            "match x { Event.KeyDown => () _ => () }",
+            "let current = s.phase() match current { _ => 0 }",
+            "for a in s.engine.step(move e, now) { match a { _ => () } }",
+        ]:
+            with self.subTest(snippet=snippet):
+                path.write_text(snippet)
+                with self.assertRaisesRegex(ValueError, "wildcard"):
+                    boundaries.references(
+                        path,
+                        "nounn.session",
+                        {"nounn.engine", "nounn.contracts"},
+                        False,
+                    )
+        path.write_text("""
+            fn dispatch(action: Action) {
+                match action {
+                    .StartMic { session_id: _ } => match x { .Other => {} _ => {} }
+                    .KillWorker => try {} catch { _ => ? }
+                }
+                let message = "match s.phase() { _ => 42 }"
+                // match move action { _ => f() }
+            }
+            fn convert(edge: Edge) {
+                match edge { .Down => Event.KeyDown _ => Event.KeyUp }
+            }
+            fn unrelated(action: CommandAction, event: AsrEvent) {
+                match action { .Submit => {} _ => () }
+                match move event { .Ready { .. } => {} _ => () }
+            }
+        """)
+        boundaries.references(path, "nounn.session", set(), False)
+
+    def test_assignment_diagnostics(self):
+        git = owns.git
+        git("init", "-q", "-b", "worker")
+        git(
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "start",
+            "--allow-empty",
+        )
+        base = git("rev-parse", "HEAD")
+
+        def rejected(*messages):
+            for args in (["tools/gate"], ["tools/owns.py", base, "C3"]):
+                with self.subTest(args=args, messages=messages):
+                    result = subprocess.run(
+                        [sys.executable, *args],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertNotIn("fatal:", result.stderr)
+                    for message in messages:
+                        self.assertIn(message, result.stderr)
+
+        hint = "git config branch.worker.nounn-card <CARD>"
+        rejected("missing", hint)
+        git("config", "branch.worker.nounn-card", "Imaginary")
+        rejected("unknown", "Imaginary", hint)
+        git("config", "branch.worker.nounn-card", "C3")
+        rejected("upstream", "git config branch.worker.nounn-target <REF>")
+        git("config", "branch.worker.nounn-target", "bad-ref")
+        rejected("bad-ref", "git config branch.worker.nounn-target <REF>")
+        git("switch", "-q", "--detach")
+        rejected(
+            "detached HEAD",
+            "git switch",
+            "git config branch.<branch>.nounn-card <CARD>",
+        )
+        with patch.dict(os.environ, CI="1", NOUNN_CARD="", BASE_SHA=""):
+            del os.environ["NOUNN_CARD"], os.environ["BASE_SHA"]
+            rejected("NOUNN_CARD", "BASE_SHA")
+            os.environ["NOUNN_CARD"] = "C3"
+            rejected("BASE_SHA")
+            os.environ["BASE_SHA"] = "bad-target"
+            rejected("BASE_SHA", "bad-target")
+            os.environ["NOUNN_CARD"] = "Imaginary"
+            rejected("unknown", "Imaginary", "NOUNN_CARD")
+
     def test_exact_contract_inventory(self):
         p = Path("contracts/types.blood")
         original = p.read_bytes()
@@ -326,6 +422,33 @@ class PrivateCopy(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "no archive"),
         ):
             gate["audit_link"]("nounn", ["map", "/d/four.o"], "main", "libSystem")
+
+    def test_archive_paths_with_parentheses(self):
+        win = r"C:\Program Files (x86)\lib (amd64)\neutral.LIB"
+        unix = "/tmp/sdk (local)/more (a (b))/neutral.a"
+        trace = f"{win}(obj.obj)\n{win}\n{unix}[12](member.o)\n{unix}(x.o)\n"
+        trace += "/foo.a.d/demo.o\n/tmp/sdk (local)/x.obj\nexample.a.bak\n"
+        self.assertEqual(list(gate["archives"](trace)), [Path(win), Path(unix)])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "GNU linker trace")
+    def test_real_link_trace_with_parentheses(self):
+        folder = Path("sdk (local)").resolve()
+        folder.mkdir()
+        archive = folder / "neutral.a"
+        Path("unused.c").write_text("void vx_asr_decode(void) {}")
+        Path("main.c").write_text("int main(void) {return 0;}")
+        subprocess.run(["clang", "-c", "unused.c", "-o", "unused.o"], check=True)
+        subprocess.run(["ar", "rcs", archive, "unused.o"], check=True)
+        link = subprocess.run(
+            ["clang", "-Wl,-t", "main.c", archive, "-o", "linked"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.assertIn(archive, list(gate["archives"](link.stdout)))
+        with self.assertRaisesRegex(ValueError, "vx_asr_decode"):
+            gate["audit_link"]("nounn", ["map", link.stdout], "main", "libc")
 
     @patch.object(sys, "platform", "win32")
     def test_windows_renderer(self):
