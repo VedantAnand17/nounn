@@ -95,20 +95,42 @@ fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock, std.sys
     l.records.show(l.limit, before)?
 }
 
-fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
-    let Shown { page, rules } = l.shown()?
-    l.revision += 1
-    let next: Option<nounn.contracts.Cursor> = .None
-    if page.next is .Some(c) { next = .Some(nounn.contracts.Cursor { at_ms: c.at_ms, id: c.id }) }
+fn Library.base_snapshot(l: Library, rules: Vec<nounn.store.Rule>) -> nounn.contracts.Snapshot {
     nounn.contracts.Snapshot {
         revision: l.revision, settings: l.settings.clone(), devices: l.devices.clone(), permissions: l.permissions.clone()
-        models: l.inventory.rows(), next
-        history: page.rows.map({ r => nounn.contracts.HistoryRow { id: r.id, at_ms: r.at_ms, raw: r.raw.clone()
-            final: r.final.clone(), app: r.app.clone(), model: r.model.clone(), ms: r.ms } })
+        models: l.inventory.rows(), next: .None, history: []
         rules: rules.map({ r => nounn.contracts.Rule { id: r.id, from_text: r.from_text.clone()
             to_text: r.to_text.clone(), enabled: r.enabled } })
         polish_key: l.keyed
     }
+}
+
+fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
+    let Shown { page, rules } = l.shown()?
+    l.revision += 1
+    let s = l.base_snapshot(rules)
+    if page.next is .Some(c) { s.next = .Some(nounn.contracts.Cursor { at_ms: c.at_ms, id: c.id }) }
+    s.history = page.rows.map({ r => nounn.contracts.HistoryRow { id: r.id, at_ms: r.at_ms, raw: r.raw.clone()
+        final: r.final.clone(), app: r.app.clone(), model: r.model.clone(), ms: r.ms } })
+    s
+}
+
+/// Hold the library lock across the size check and the write. History is optional on the wire.
+fn Library.save_rule(l: Library, rule: nounn.contracts.Rule) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
+    let proposed = l.base_snapshot(l.records.rules()?)
+    proposed.revision = std.u64.MAX
+    if rule.id == 0 {
+        let added = rule.clone()
+        added.id = std.i64.MAX
+        proposed.rules.push(added)
+    } else {
+        let .Some(index) = proposed.rules.find_index({ r => r.id == rule.id }) else { fail NO_DATABASE }
+        proposed.rules[index] = rule.clone()
+    }
+    if encode_snapshot(proposed) is .None { return false }
+    l.records.save_rule(nounn.store.Rule { id: rule.id, from_text: rule.from_text.clone(), to_text: rule.to_text.clone(), enabled: rule.enabled })?
+    true
 }
 
 /// Never call these while holding the lock.

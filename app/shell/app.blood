@@ -325,7 +325,16 @@ fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: 
         app.dirty = false
         fresh = snapshot()
     }
-    if fresh is .Some(snapshot) { app.ui.snapshot = .Some(fit(snapshot).bytes) }
+    if fresh is .Some(snapshot) {
+        let fitted = fit(snapshot)
+        if fitted.bytes.is_empty() {
+            say("The settings are too large to display.")
+            return
+        }
+        if fitted.recovery && !app.ui.recovery { say(RECOVERY) }
+        app.ui.recovery = fitted.recovery
+        app.ui.snapshot = .Some(fitted.bytes)
+    }
 }
 
 /// Exclusive access is granted only after the helper has armed every selected keyboard.

@@ -228,3 +228,34 @@ test "a cancelled hold cannot submit a partial recording when settings rebind th
         }
     }
 }
+
+test "oversized inserts and edits leave SQL, the prompt and the session untouched" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let hint = "${tmp.path()}/$PROMPT_FILE"
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let huge = nounn.contracts.Rule { id: 0, from_text: "big", to_text: "字".repeat(350_000), enabled: true }
+            assert ask(mut app, shelf, .SaveRule { rule: huge }) == no(.TooLarge)
+            assert nounn.session.Store.snapshot()?.rules.is_empty() && !std.sys.Fs.exists(hint)?
+            let first = nounn.contracts.Rule { id: 0, from_text: "one", to_text: "a".repeat(540_000), enabled: true }
+            let second = nounn.contracts.Rule { id: 0, from_text: "two", to_text: "small", enabled: true }
+            assert ask(mut app, shelf, .SaveRule { rule: first }) == ok()
+            assert ask(mut app, shelf, .SaveRule { rule: second }) == ok()
+            let saved = nounn.session.Store.snapshot()?.rules
+            assert saved.len() == 2
+            let _ = app.session.snapshot.take()
+            std.sys.write_text(hint, "unchanged")?
+            for id in [0i64, saved[1].id] {
+                let rule = nounn.contracts.Rule { id, from_text: "two", to_text: "\"".repeat(260_000), enabled: true }
+                assert ask(mut app, shelf, .SaveRule { rule }) == no(.TooLarge)
+                assert app.session.snapshot is .None && nounn.session.Store.snapshot()?.rules == saved
+                assert std.sys.Fs.read_text(hint)? == "unchanged"
+            }
+        }
+    }
+}

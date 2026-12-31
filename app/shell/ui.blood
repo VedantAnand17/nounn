@@ -31,6 +31,7 @@ struct Ui {
     opened_at: u64 = 0
     /// Newest unsent snapshot and pill. An older one is not worth sending.
     snapshot: Option<Vec<u8>> = .None
+    recovery: bool = false
     pill: Option<nounn.contracts.Pill> = .None
     replies: std.VecDeque<nounn.contracts.Reply>
     /// What the pill shows, for a `nounn-ui` that has to start over.
@@ -185,6 +186,7 @@ fn Ui.lost(mut u: Ui, age: u64, now: u64) needs { std.sys.Env, std.sys.Process, 
     u.frame = []
     u.written = 0
     u.snapshot = .None
+    u.recovery = false
     u.replies.clear()
     if u.open is .None && now <= u.opened_at + UI_LOST_MS { u.open = u.opened }
     u.opened = .None

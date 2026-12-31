@@ -301,3 +301,41 @@ test "the hint for Whisper holds each enabled word once and never outgrows its w
     assert words.len() == 50 && words[49] == "word299." && words[0] == "Glossary: word250"
     assert tokens("日本") == 8
 }
+
+test "rule saves use the escaped wire byte boundary including future IDs and revisions" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/nounn.db" })?
+        let rule = nounn.contracts.Rule { id: std.i64.MAX, from_text: "通", to_text: "\"\\\n🙂", enabled: true }
+        let proposed = l.base_snapshot([])
+        proposed.revision = std.u64.MAX
+        proposed.rules.push(rule.clone())
+        let .Some(encoded) = encode_snapshot(proposed) else { assert false; return }
+        let room = nounn.contracts.MAX_FRAME + 5 - encoded.len()
+        rule.id = 0
+        rule.to_text.push("a".repeat(room))
+        let over = rule.clone()
+        over.to_text.push("b")
+        assert !l.save_rule(over)? && l.snapshot()?.rules.is_empty()
+        assert l.save_rule(rule)?
+        let saved = l.snapshot()?.rules
+        assert saved.len() == 1 && saved[0].to_text == rule.to_text
+        over.id = saved[0].id
+        over.to_text.push("🙂".repeat(5))
+        assert !l.save_rule(over)? && l.snapshot()?.rules == saved
+    }
+}
+
+test "an oversized recent rule stays reachable behind hundreds of smaller rules" {
+    let s = wide(0, "")
+    for id in 1..=600 {
+        s.rules.push(nounn.contracts.Rule { id: id.to_i64(), from_text: "word", to_text: "word", enabled: true })
+    }
+    s.rules.push(nounn.contracts.Rule { id: 601, from_text: "new", to_text: "語".repeat(350_000), enabled: false })
+    let fitted = fit(s)
+    let .Snapshot(preview) = shown(fitted.bytes)? else { assert false; return }
+    assert fitted.recovery && preview.rules.len() == 512 && preview.rules[0].id == 601
+    assert preview.rules[0].to_text.ends_with("…") && s.rules[600].to_text.len() == 1_050_000
+}

@@ -99,3 +99,63 @@ test "a complete catalog in the working directory and source tree is untrusted" 
         }
     }
 }
+
+test "reopening an oversized dictionary keeps full dictation rules and offers deletion in the UI" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let huge = "字".repeat(350_000)
+        let id = provide { sql.sqlite.Open("$dir/nounn.db", .{}) } {
+            nounn.store.migrate()?
+            let _ = nounn.store.save_rule(nounn.store.Rule { id: 0, from_text: "keep", to_text: "full", enabled: true })?
+            nounn.store.save_rule(nounn.store.Rule { id: 0, from_text: "large", to_text: huge.clone(), enabled: true })?
+        }
+        let shelf = open_in(dir)?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.ui.program = put_peer(dir)?
+            app.ui.show_window(.Dictionary, 0)
+            app.show(shelf, 0)
+            let .Some(bytes) = app.ui.snapshot else { assert false; return }
+            let .Snapshot(preview) = shown(bytes)? else { assert false; return }
+            assert preview.rules.len() == 2 && preview.rules[1].id == id && preview.rules[1].to_text.len() < 100
+            assert nounn.session.Store.snapshot()?.rules[1].to_text == huge
+            assert said().len() == 1 && said()[0].contains("Delete")
+            assert ask(mut app, shelf, .SaveRule { rule: preview.rules[1].clone() }) == no(.TooLarge)
+            assert nounn.session.Store.snapshot()?.rules[1].to_text == huge
+            assert ask(mut app, shelf, .DeleteRule { id }) == ok()
+            app.show(shelf, 1)
+            let .Some(normal) = app.ui.snapshot else { assert false; return }
+            let .Snapshot(restored) = shown(normal)? else { assert false; return }
+            assert restored.rules == nounn.session.Store.snapshot()?.rules && restored.rules.len() == 1
+            assert restored.rules[0].to_text == "full"
+        }
+    }
+}
+
+test "an unencodable settings snapshot never queues an empty frame or stalls a reply" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = open_in(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        shelf.with_mutex { mut l =>
+            l.devices = [nounn.contracts.Device { id: "mic", name: "d".repeat(nounn.contracts.MAX_FRAME), default: true }]
+        }
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let program = put_peer(tmp.path())?
+            app.ui.program = program.clone()
+            app.ui.show_window(.Settings, 0)
+            app.show(shelf, 0)
+            assert app.ui.snapshot is .None
+            app.ui.reply(1, .None)
+            let _ = app.ui.until(1, { _, _ => got(program).len() >= 2 })?
+            assert kinds(program) == ["open", "reply"]
+        }
+    }
+}
