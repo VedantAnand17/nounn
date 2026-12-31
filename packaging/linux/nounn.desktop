@@ -7,5 +7,6 @@ Exec=nounn
 Icon=nounn
 Terminal=false
 StartupNotify=false
+StartupWMClass=nounn-ui
 Categories=Utility;Accessibility;
 Keywords=dictation;speech;voice;microphone;transcribe;

@@ -102,6 +102,9 @@ class Packaging(unittest.TestCase):
             entry = (share / folder / "nounn.desktop").read_text().splitlines()
             for field in ("Name=Nounn", f"Exec={program}", "Icon=nounn"):
                 self.assertIn(field, entry)
+        # The window belongs to nounn-ui, so docks need this to find the launcher's icon.
+        launcher = (share / "applications/nounn.desktop").read_text().splitlines()
+        self.assertIn("StartupWMClass=nounn-ui", launcher)
         icon = share / "icons/hicolor/scalable/apps/nounn.svg"
         self.assertEqual(
             icon.read_bytes(), (stage.ROOT / "branding/app-icon.svg").read_bytes()
