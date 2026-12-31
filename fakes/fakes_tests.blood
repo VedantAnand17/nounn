@@ -105,6 +105,21 @@ test "permissions and keychain are scoped to the layer" {
     }
 }
 
+test "an empty secret forgets the old one, and a failed removal keeps it" {
+    provide { FakeSecrets } {
+        nounn.contracts.Secrets.set("key", "value")?
+        nounn.contracts.Secrets.set("other", "kept")?
+        SecretsCtl.fail_next(.DeviceLost)
+        assert try { nounn.contracts.Secrets.set("key", "")?; false } catch { nounn.contracts.HostError.DeviceLost => true, _ => ? }
+        assert nounn.contracts.Secrets.get("key")? == .Some("value")
+        for _ in 0u64..2 {
+            nounn.contracts.Secrets.set("key", "")?
+            assert nounn.contracts.Secrets.get("key")? is .None
+        }
+        assert nounn.contracts.Secrets.get("other")? == .Some("kept")
+    }
+}
+
 test "network operations complete independently and cancellation discards a reply" {
     provide { FakeNet } {
         nounn.contracts.Net.download("url", "part", 42)?
