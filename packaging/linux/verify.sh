@@ -50,8 +50,9 @@ render() {
     [ -f "$1" ] || { echo "verify: missing Lavapipe Vulkan driver" >&2; return 1; }
     runtime=$(mktemp -d) || return 1
     png=$runtime/listening.png
-    XDG_RUNTIME_DIR=$runtime VK_DRIVER_FILES=$1 timeout 60 "$prefix/usr/bin/nounn-ui" \
-        --headless-render "$png" --frames 2 || return 1
+    # listening.png shows the cancel button after Blood's input script, which 0.0.28 made optional.
+    BLOOD_UI_HEADLESS_SCRIPT=1 XDG_RUNTIME_DIR=$runtime VK_DRIVER_FILES=$1 timeout 60 \
+        "$prefix/usr/bin/nounn-ui" --headless-render "$png" --frames 2 || return 1
     python3 - /src/fixtures/ui/pill/listening.png "$png" <<'PY'
 import sys
 from PIL import Image, ImageChops
