@@ -4,26 +4,55 @@ namespace nounn.app.shell
 /// The longest key that the network layer sends.
 const KEY_BYTES: u64 = 2_000
 
-/// There is one key for every endpoint so far.
+/// Whether any key is stored, even one for another address: the window offers to remove what is there.
+/// `key_fits` decides who may use it.
 fn has_key(_endpoint: str) -> bool needs { nounn.contracts.Secrets } {
     (nounn.contracts.Secrets.get(nounn.session.POLISH_KEY) ?? Option.None) is .Some(_)
 }
 
-/// The key goes to the keyring only. The window learns that there is one, never which.
-fn App.set_key(app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, text: str) -> Option<nounn.contracts.ReplyError>
+/// Whether the stored key was saved for the server at `endpoint`.
+fn key_fits(endpoint: str) -> bool needs { nounn.contracts.Secrets } {
+    let stored = (nounn.contracts.Secrets.get(nounn.session.POLISH_KEY) ?? Option.None) ?? ""
+    nounn.polish.bound_key(stored, endpoint) is .Some(_)
+}
+
+/// The key goes to `Secrets` only, bound to the saved provider. The window learns that there is one, never which.
+fn App.set_key(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, text: str) -> Option<nounn.contracts.ReplyError>
     needs { nounn.contracts.Secrets } {
     if !V02 { return later() }
     // The keyring may take a moment that a recording does not have.
     if !(app.session.phase() is .Idle) { return refusal(.Busy, "Finish dictating first.") }
     let key = text.trim().clone()
-    if key != "" && (key.len() > KEY_BYTES || !nounn.polish.printable(key)) { return refusal(.Invalid, "That is not an API key.") }
-    nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, key) ?? { return refusal(.Failed, "Could not store the API key.") }
-    shelf.with_mutex { mut l => l.keyed = key != "" }
+    // Any key can be removed, whichever address it was for.
+    if key == "" {
+        nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, "") ?? {
+            return refusal(.Failed, "Could not remove the API key. Unlock the keyring and try again.")
+        }
+        shelf.with_mutex { mut l => l.keyed = false }
+        return .None
+    }
+    if key.len() > KEY_BYTES || !nounn.polish.printable(key) { return refusal(.Invalid, "That is not an API key.") }
+    let endpoint = shelf.with_mutex { mut l => l.settings.polish_endpoint.clone() }
+    if nounn.polish.local_endpoint(endpoint) { return refusal(.Invalid, "A model on this computer needs no API key.") }
+    let .Some(bound) = nounn.polish.bind_key(endpoint, key) else { return refusal(.Invalid, "Save the address of your provider first.") }
+    if std.mem.replace(mut app.session.provider_refused, false) {
+        // The window still shows the address that was refused, and the key may be meant for that one.
+        let saved = nounn.polish.origin(endpoint) ?? ""
+        return refusal(.Invalid, "The new address was not saved, so neither was the key. To use the key with $saved, save it again.")
+    }
+    nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, bound) ?? { return refusal(.Failed, "Could not store the API key.") }
+    shelf.with_mutex { mut l => l.keyed = true }
     .None
 }
 
+/// Polish is about to send to an address that it did not send to before.
+priv fn fresh_provider(next: nounn.contracts.Settings, old: nounn.contracts.Settings) -> bool {
+    next.polish && (!old.polish || next.polish_endpoint != old.polish_endpoint)
+}
+
 /// What V0.1 lacks is refused even if someone asks for it directly.
-priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Settings, devices: Vec<nounn.contracts.Device>, keyed: bool, v02: bool)
+/// `fits` says that the stored key belongs to the next address.
+priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Settings, devices: Vec<nounn.contracts.Device>, fits: bool, v02: bool)
     -> Option<nounn.contracts.ReplyError> {
     if !v02 && (next.mode is .Lock || next.polish || next.unload_ms != .Some(UNLOAD_MS)) { return later() }
     if next.polish_endpoint != "" && !nounn.polish.valid_endpoint(next.polish_endpoint) {
@@ -33,13 +62,22 @@ priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Set
         return refusal(.Invalid, "Polish needs an endpoint and a model first.")
     }
     // A key that went missing does not block other changes. Each new address still needs one, unless it is local.
-    let fresh = !old.polish || next.polish_endpoint != old.polish_endpoint
-    if next.polish && fresh && !keyed && !nounn.polish.local_endpoint(next.polish_endpoint) { return refusal(.Invalid, "Polish needs an API key first.") }
+    if fresh_provider(next, old) && !fits && !nounn.polish.local_endpoint(next.polish_endpoint) {
+        return refusal(.Invalid, "Polish needs an API key for this address. Turn polish off, save the address, then save its key.")
+    }
     let known = next.device_id == "" || next.device_id == old.device_id || devices.any({ d => d.id == next.device_id })
     if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
 }
 
 fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
+    needs { Machine, Services } {
+    let refused = app.change_settings(shelf, next, now)
+    let saved = shelf.with_mutex { mut l => l.settings.polish_endpoint == next.polish_endpoint }
+    if refused is .None { app.session.provider_refused = false } else if !saved { app.session.provider_refused = true }
+    refused
+}
+
+priv fn App.change_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
     needs { Machine, Services } {
     let (old, devices, keyed) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone(), l.keyed) }
     if !keyed && next.polish_endpoint != "" && next.polish_endpoint != old.polish_endpoint {
@@ -47,7 +85,9 @@ fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
         keyed = has_key(next.polish_endpoint)
         shelf.with_mutex { mut l => l.keyed = keyed }
     }
-    let refused = refuse_settings(next, old, devices, keyed, V02)
+    let fits = fresh_provider(next, old) && !nounn.polish.local_endpoint(next.polish_endpoint) && key_fits(next.polish_endpoint)
+    if fits { shelf.with_mutex { mut l => l.keyed = true } }
+    let refused = refuse_settings(next, old, devices, fits, V02)
     if refused is .Some(_) { return refused }
     if app.work is .Some(w) && w.download is .None && next.active_model == .Some(w.id.clone()) {
         return refusal(.Busy, "That model is being deleted.")
@@ -68,6 +108,8 @@ fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
             refusal(.Failed, "Could not save the settings.")
         }
     }
+    // Before anything else can end the recording and send its text to the old provider.
+    if !next.polish || next.polish_endpoint != old.polish_endpoint { app.session.revoke_polish(now) }
     if next.chord != old.chord {
         app.rearm = Rearm {}
         if to == app.listener { app.keys = .Waiting } else { app.relisten = true }

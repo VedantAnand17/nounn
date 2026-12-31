@@ -7,6 +7,7 @@ priv struct Shelf {
     rules: Vec<nounn.contracts.Rule> = []
     revision: u64 = 0
     broken: bool = false
+    unreadable: bool = false
 }
 
 service StoreCtl {
@@ -14,6 +15,7 @@ service StoreCtl {
     fn put_settings(settings: nounn.contracts.Settings)
     fn put_rule(from_text: str, to_text: str)
     fn break_writes()
+    fn break_reads(broken: bool)
 }
 
 fn settings(mode: nounn.contracts.ActivationMode) -> nounn.contracts.Settings {
@@ -44,6 +46,7 @@ layer FakeStore: Store, StoreCtl {
     }
     fn snapshot() -> nounn.contracts.Snapshot fails { nounn.contracts.HostError } {
         state.with_mutex { mut st =>
+            if st.unreadable { fail nounn.contracts.HostError.Failed { code: -1 } }
             st.revision += 1
             shelf_snapshot(st)
         }
@@ -57,6 +60,7 @@ layer FakeStore: Store, StoreCtl {
         }
     }
     fn break_writes() { state.with_mutex { mut st => st.broken = true } }
+    fn break_reads(broken: bool) { state.with_mutex { mut st => st.unreadable = broken } }
 }
 
 bundle Desk = {
@@ -67,8 +71,11 @@ bundle Play = { Effects, nounn.fakes.MicCtl, nounn.fakes.AsrLinkCtl, nounn.fakes
 
 fn session(v02: bool) -> Session needs { Store } fails { nounn.contracts.HostError } { Session.new(Store.snapshot()?, v02) }
 
+/// "key", bound to the provider in `settings`.
+const BOUND_KEY: str = "v1 https://example.org:443 key"
+
 fn polishing() -> Session needs { Store, nounn.fakes.SecretsCtl } fails { nounn.contracts.HostError } {
-    nounn.fakes.SecretsCtl.seed("polish", "key")
+    nounn.fakes.SecretsCtl.seed("polish", BOUND_KEY)
     session(true)?
 }
 
@@ -134,7 +141,7 @@ test "a spoken clip becomes injected text and a history row in the snapshot" {
         let row = shot.history[0].clone()
         assert row.raw == " hello   world" && row.final == "Hello world" && row.model == "tiny"
         assert row.ms == (now - 1_000).to_i64()
-        assert s.pill.take() == .Some(nounn.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0 })
+        assert s.pill.take() == .Some(nounn.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0, delivery: .Some(.Typed) })
         assert nounn.fakes.TrayCtl.faces() == [nounn.contracts.TrayFace.Listening, .Working, .Idle]
     }
 }
@@ -230,7 +237,7 @@ test "polish stays off without its switch, its key or V0.2" {
             let chosen = settings(.Hold)
             chosen.polish = off != 1
             StoreCtl.put_settings(chosen)
-            if off != 2 { nounn.fakes.SecretsCtl.seed("polish", "key") }
+            if off != 2 { nounn.fakes.SecretsCtl.seed("polish", BOUND_KEY) }
             let s = session(off != 0)?
             dictate(mut s, 1_000)
             answer(mut s, "raw", 2_100)

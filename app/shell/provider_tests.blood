@@ -73,10 +73,16 @@ test "the polish key goes to the keyring, and the window only hears that there i
             next.polish = true
             next.polish_endpoint = "https://host/v1/chat/completions"
             next.polish_model = "small"
+            // Neither a refused provider nor a missing one can own a key.
             assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Invalid)
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-secret-1" }) == no(.Invalid)
+            next.polish = false
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
             for key in ["two words", "tab\tbed", "x".repeat(2_001)] { assert ask(mut app, shelf, .SetPolishKey { key: key.clone() }) == no(.Invalid) }
+            assert !nounn.fakes.SecretsCtl.calls().contains("set")
             assert ask(mut app, shelf, .SetPolishKey { key: " sk-secret-1\n" }) == ok()
-            assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("sk-secret-1")
+            assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://host:443 sk-secret-1")
+            next.polish = true
             assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
             let shot = nounn.session.Store.snapshot()?
             assert shot.polish_key && shot.settings == next
@@ -89,6 +95,158 @@ test "the polish key goes to the keyring, and the window only hears that there i
             app.session.control(.Start, 0)
             assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == no(.Busy)
             app.session.control(.Cancel, 1)
+        }
+    }
+}
+
+const HOME: str = "https://one.example/v1/chat/completions"
+
+/// Polish through `HOME`, on, with a key.
+fn App.provided(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>) -> nounn.contracts.Settings needs { Machine, Services } {
+    let next = shelf.with_mutex { mut l => l.settings.clone() }
+    next.polish_endpoint = HOME
+    next.polish_model = "small"
+    assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+    assert ask(mut app, shelf, .SetPolishKey { key: "sk-1" }) == ok()
+    next.polish = true
+    assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+    next
+}
+
+/// Speaks for a second. The text has yet to arrive.
+fn App.speak(mut app: App, at: u64) needs { Services, nounn.fakes.MicCtl, nounn.fakes.AsrLinkCtl } {
+    app.session.control(.Start, at)
+    nounn.fakes.MicCtl.push([0.5])
+    nounn.fakes.AsrLinkCtl.reply(.Ready { session_id: app.session.id() })
+    let _ = app.session.tick(at + 20)
+    assert app.session.phase() is .Recording
+}
+
+fn App.hear(mut app: App, at: u64) needs { Services, nounn.fakes.AsrLinkCtl } {
+    nounn.fakes.AsrLinkCtl.reply(.Text { session_id: app.session.id(), text: "um text" })
+    let _ = app.session.tick(at)
+}
+
+/// Settings are saved, but nothing can be read back.
+layer BlindStore: nounn.session.Store needs { nounn.session.Store } {
+    fn snapshot() -> nounn.contracts.Snapshot fails { nounn.contracts.HostError } { fail .DeviceLost }
+    ..
+}
+
+test "switching polish off or to another server stops the current dictation from being sent" {
+    // Off, off while the database fails, another server.
+    for case in 0u64..3 {
+        for pending in [false, true] {
+            provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+                let tmp = scratch()?
+                defer std.r#test.TempDir.close_quiet(move tmp)
+                let shelf = stocked(tmp.path())?
+                defer std.sync.Shared.release_mutex(move shelf)
+                provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+                    let app = new_app(.X11)?
+                    defer App.close(move app)
+                    let next = app.provided(shelf)
+                    if case == 2 {
+                        next.polish_endpoint = "http://localhost:11434/v1"
+                    } else { next.polish = false }
+                    // Another shortcut also ends the recording, and that must not send it.
+                    next.chord = "F9"
+                    app.speak(1_000)
+                    if pending {
+                        app.session.control(.Stop, 2_000)
+                        app.hear(2_100)
+                        assert app.session.phase() is .PostProcessing
+                    }
+                    if case == 1 {
+                        provide { BlindStore } { assert ask(mut app, shelf, .SetSettings { settings: next.clone() }, 2_200) == no(.Failed) }
+                    } else { assert ask(mut app, shelf, .SetSettings { settings: next.clone() }, 2_200) == ok() }
+                    if !pending {
+                        app.session.control(.Stop, 2_250)
+                        assert app.session.phase() is .Transcribing
+                        app.hear(2_300)
+                    }
+                    for i in 0u64..3 { let _ = app.session.tick(2_400 + i * 15) }
+                    assert app.session.phase() is .Idle && nounn.fakes.InjectorCtl.sent() == ["Um text"]
+                    let calls = nounn.fakes.NetCtl.calls()
+                    let want: u64 = if pending { 1 } else { 0 }
+                    assert calls.filter({ c => c == "post" }).len() == want && calls.filter({ c => c == "post_cancel" }).len() == want
+                    assert nounn.fakes.NotifyCtl.messages().is_empty() && nounn.session.Store.snapshot()?.history.len() == 1
+                }
+            }
+        }
+    }
+}
+
+test "a key stays with the server it was saved for, and can always be removed" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let next = app.provided(shelf)
+            next.polish_endpoint = "https://ONE.example:443/v2"
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+            for other in ["https://two.example/v1", "https://one.example:8443/v2"] {
+                next.polish_endpoint = other.clone()
+                assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Invalid)
+            }
+            next.polish_endpoint = "https://two.example/v1"
+            next.polish = false
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+            next.polish = true
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Invalid)
+            // The old key is of no use here, but the window has to offer its removal, after a restart too.
+            assert nounn.session.Store.snapshot()?.polish_key && has_key(next.polish_endpoint) && !key_fits(next.polish_endpoint)
+            assert ask(mut app, shelf, .SetPolishKey { key: "" }) == ok()
+            assert !nounn.session.Store.snapshot()?.polish_key && !has_key(next.polish_endpoint)
+
+            // The same for a key from before keys had an owner. Saving it again binds it.
+            nounn.fakes.SecretsCtl.seed(nounn.session.POLISH_KEY, "sk-2")
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Invalid) && has_key(next.polish_endpoint)
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == ok()
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == ok()
+            provide { nounn.fakes.KeyedNet("sk-2") } {
+                app.speak(1_000)
+                app.session.control(.Stop, 2_000)
+                app.hear(2_100)
+            }
+            assert app.session.phase() is .PostProcessing && nounn.fakes.NetCtl.posts()[0].0 == next.polish_endpoint
+        }
+    }
+}
+
+test "a key is not saved for the old server while the window shows a refused one" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            let next = app.provided(shelf)
+            let good = next.clone()
+            next.polish = false
+            next.polish_endpoint = "https://two.example/v1"
+            // The settings cannot be stored with a model that is not installed.
+            next.active_model = .Some("parakeet-tdt-0.6b-v3-int8")
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied)
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-2" }) == no(.Invalid)
+            assert nounn.contracts.Secrets.get(nounn.session.POLISH_KEY)? == .Some("v1 https://one.example:443 sk-1")
+            // The refusal names the old server. Saving the key once more confirms it.
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-3" }) == ok() && key_fits(HOME)
+            assert ask(mut app, shelf, .SetSettings { settings: next.clone() }) == no(.Denied)
+            assert ask(mut app, shelf, .SetSettings { settings: good.clone() }) == ok()
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-4" }) == ok()
+            // A model on this computer has no use for a key.
+            good.polish_endpoint = "http://localhost:11434/v1"
+            assert ask(mut app, shelf, .SetSettings { settings: good }) == ok()
+            assert ask(mut app, shelf, .SetPolishKey { key: "sk-5" }) == no(.Invalid)
+            nounn.fakes.SecretsCtl.fail_next(.DeviceLost)
+            assert ask(mut app, shelf, .SetPolishKey { key: "" }) == no(.Failed) && nounn.session.Store.snapshot()?.polish_key
         }
     }
 }

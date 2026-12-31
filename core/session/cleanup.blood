@@ -11,7 +11,7 @@ enum PolishFailure { NoKey, Refused, NoAnswer, TimedOut }
 
 fn PolishFailure.message(f: PolishFailure) -> str {
     match f {
-        .NoKey => "Could not polish the transcript: no API key is available. The original text was used."
+        .NoKey => "Could not polish the transcript: no API key is available for this address. The original text was used."
         .Refused => "Could not polish the transcript. Check the address, model and key in Settings. The original text was used."
         .NoAnswer => "Could not polish the transcript: the server gave no usable answer. The original text was used."
         .TimedOut => "Could not polish the transcript: the server took too long. The original text was used."
@@ -25,11 +25,30 @@ fn Session.tell_polish(mut s: Session, why: PolishFailure) needs { nounn.contrac
     alert(why.message())
 }
 
+/// Withdraws the consent at once. The active recording stays unpolished even if polish is enabled
+/// again, because only the start of the next one looks at the settings.
+pub fn Session.revoke_polish(mut s: Session, now: u64) needs { Effects } {
+    s.engine.polish = false
+    // Holds even if the new settings cannot be read back.
+    s.settings.polish = false
+    if !(s.phase() is .PostProcessing) { return }
+    let session_id = s.id()
+    s.client.cancel(session_id)
+    s.polish_end = 0
+    s.dispatch(.PolishFailed { session_id }, now)
+}
+
 /// Returns why polish could not start.
 fn Session.start_polish(mut s: Session, session_id: u64, text: str, now: u64) -> Option<PolishFailure> needs { Effects } {
-    let token = (nounn.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
-    if token == "" && !nounn.polish.local_endpoint(s.settings.polish_endpoint) { return .Some(.NoKey) }
-    let polish = nounn.polish.Settings { enabled: true, endpoint: s.settings.polish_endpoint.clone(), model: s.settings.polish_model.clone() }
+    let endpoint = s.settings.polish_endpoint.clone()
+    if !nounn.polish.valid_endpoint(endpoint) { return .Some(.Refused) }
+    let token = ""
+    if !nounn.polish.local_endpoint(endpoint) {
+        let stored = (nounn.contracts.Secrets.get(POLISH_KEY) ?? Option.None) ?? ""
+        let .Some(key) = nounn.polish.bound_key(stored, endpoint) else { return .Some(.NoKey) }
+        token = move key
+    }
+    let polish = nounn.polish.Settings { enabled: true, endpoint, model: s.settings.polish_model.clone() }
     if !s.client.start(session_id, polish, token, text) { return .Some(.Refused) }
     s.polish_end = now + POLISH_MS
     .None

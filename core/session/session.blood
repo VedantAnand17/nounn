@@ -53,9 +53,13 @@ pub struct Session {
     priv queued: bool = false
     priv cleanup_end: u64 = 0
     priv error_end: u64 = 0
+    /// How the text of this session got out. `.None` until the injector says so.
+    priv delivery: Option<nounn.contracts.Delivery> = .None
     priv tray: Option<nounn.contracts.TrayFace> = .None
     priv shown: Option<nounn.contracts.Pill> = .None
     priv quitting: bool = false
+    /// The address of the provider last asked for was refused, while the window may still show it.
+    pub provider_refused: bool = false
     pub pill: Option<nounn.contracts.Pill> = .None
     pub open: Option<nounn.contracts.OpenMain> = .None
     pub snapshot: Option<nounn.contracts.Snapshot> = .None
@@ -196,6 +200,7 @@ priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -
         .StartMic { session_id } => {
             s.started = now
             s.error_end = 0
+            s.delivery = .None
             s.capture.reset()
             s.engine.polish = s.v02 && s.settings.polish
             s.start_mic() ?? return .Some(.Failed { session_id, stage: .Mic })
@@ -210,6 +215,7 @@ priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -
         }
         .KillWorker => if s.worker.take() is .Some(_) { nounn.contracts.AsrLink.kill() }
         .Polish { session_id, text } => {
+            if !s.engine.polish || !s.settings.polish { return .Some(.PolishFailed { session_id }) }
             if s.start_polish(session_id, text, now) is .Some(why) {
                 s.tell_polish(why)
                 return .Some(.PolishFailed { session_id })
@@ -333,6 +339,7 @@ priv fn Session.deliver(mut s: Session, now: u64) needs { Effects } {
         return
     }
     let .Some(delivery) = result else { return }
+    s.delivery = .Some(delivery)
     s.save(now)
     if delivery is .ClipboardOnly { alert("The text is on the clipboard. Paste it where you need it.") }
     s.dispatch(.Injected { session_id, delivery }, now)

@@ -97,3 +97,45 @@ test "plain HTTP is only for a server on this computer" {
         assert !client.start(3, cfg, "", "hi") && nounn.fakes.NetCtl.posts().len() == 2
     }
 }
+
+test "an origin is the scheme, the host in lower case and the port, whatever the path" {
+    for (url, want) in [
+        ("https://API.Example.org/v1/chat?q=1", "https://api.example.org:443"), ("https://api.example.org:443", "https://api.example.org:443")
+        ("https://api.example.org:0443/", "https://api.example.org:443"), ("https://api.example.org:8443/v1", "https://api.example.org:8443")
+        ("http://localhost/v1", "http://localhost:80"), ("http://[::1]/v1", "http://[::1]:80"), ("http://[::1]:11434/v1", "http://[::1]:11434")
+    ] { assert origin(url) == .Some(want.clone()) }
+    for url in ["", "http://example.org", "https://u@example.org", "https://example.org:0", "https://example.org?x", "https://a b"] {
+        assert origin(url) is .None
+    }
+}
+
+test "a bound key opens only for the origin that it was saved for" {
+    let .Some(stored) = bind_key("https://API.example.org/v1", "sk-1") else { assert false; return }
+    assert stored == "v1 https://api.example.org:443 sk-1"
+    for same in ["https://api.example.org/v2", "https://api.example.org:443/v1"] { assert bound_key(stored, same) == .Some("sk-1") }
+    for other in ["https://api.example.org:8443/v1", "https://example.org/v1", "http://localhost/v1", "http://api.example.org/v1", ""] {
+        assert bound_key(stored, other) is .None
+    }
+    for bad in ["", "sk-1", "v1", "v1 sk-1", "v1 https://api.example.org:443", "v1 https://api.example.org:443 ", "v1  sk-1",
+                "v1 https://api.example.org:443 sk-1 x", "v2 https://api.example.org:443 sk-1", "V1 https://api.example.org:443 sk-1"] {
+        assert bound_key(bad, "https://api.example.org/v1") is .None
+    }
+    // Nothing to bind to, or nothing to bind.
+    for url in ["", "http://localhost:11434/v1", "http://api.example.org/v1"] { assert bind_key(url, "sk-1") is .None }
+    for key in ["", "two words"] { assert bind_key("https://api.example.org/v1", key) is .None }
+}
+
+test "a server on this computer never receives a key" {
+    provide { nounn.fakes.FakeNet } {
+        let client = Client {}
+        let cfg = settings()
+        provide { nounn.fakes.KeyedNet("sk-1") } { assert client.start(1, cfg, "sk-1", "hi") }
+        client.cancel(1)
+        for local in ["http://localhost:11434/v1", "http://127.0.0.1/v1", "http://[::1]:8080/v1"] {
+            cfg.endpoint = local.clone()
+            provide { nounn.fakes.KeyedNet("") } { assert client.start(2, cfg, "sk-1", "hi") }
+            client.cancel(2)
+        }
+        assert nounn.fakes.NetCtl.posts().len() == 4
+    }
+}

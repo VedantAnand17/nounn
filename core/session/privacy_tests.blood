@@ -1,0 +1,164 @@
+/// Withdrawn consent, and which server gets which key.
+namespace nounn.session
+
+const CLEAN: str = r#"{"choices":[{"message":{"content":"Clean text."}}]}"#
+
+fn provider(endpoint: str, polish: bool = true) -> nounn.contracts.Settings {
+    let next = settings(.Hold)
+    next.polish_endpoint = endpoint.clone()
+    next.polish = polish
+    next
+}
+
+/// What the shell does once `next` is saved.
+fn change(mut s: Session, next: nounn.contracts.Settings, now: u64) needs { Effects, StoreCtl } fails { nounn.contracts.HostError } {
+    let keep = next.polish && next.polish_endpoint == s.settings.polish_endpoint
+    StoreCtl.put_settings(next)
+    if !keep { s.revoke_polish(now) }
+    s.refresh(now)?
+}
+
+test "polish disabled before the transcript arrives sends nothing, even if it is enabled again" {
+    let phases: Vec<nounn.contracts.Phase> = [.Arming, .Recording, .Transcribing]
+    for stop in 0u64..3 {
+        for again in [false, true] {
+            provide { Desk } {
+                let s = polishing()?
+                edge(mut s, .Down, 1_000)
+                if stop > 0 { nounn.fakes.MicCtl.push([0.5]); let _ = s.tick(1_020) }
+                if stop > 1 { edge(mut s, .Up, 2_000) }
+                assert s.phase() == phases[stop]
+                change(mut s, provider("https://example.org/v1", false), 2_010)?
+                if again { change(mut s, provider("https://example.org/v1"), 2_020)? }
+                assert s.phase() == phases[stop]
+                if stop < 1 { nounn.fakes.MicCtl.push([0.5]); let _ = s.tick(2_030) }
+                if stop < 2 { edge(mut s, .Up, 2_040) }
+                answer(mut s, "um text", 2_100)
+                assert s.phase() is .Idle && nounn.fakes.InjectorCtl.sent() == ["Um text"]
+                assert nounn.fakes.NetCtl.calls().is_empty() && nounn.fakes.SecretsCtl.calls().is_empty()
+                assert nounn.fakes.NotifyCtl.messages().is_empty() && StoreCtl.rows().len() == 1
+                // Consent counts again from the next recording on.
+                dictate(mut s, 5_000)
+                answer(mut s, "um text", 6_100)
+                assert nounn.fakes.NetCtl.posts().len() == (if again { 1 } else { 0 })
+            }
+        }
+    }
+}
+
+test "polish disabled while its answer is pending or queued delivers the raw text once" {
+    for queued in [false, true] {
+        provide { Desk } {
+            StoreCtl.put_rule("text", "words")
+            let s = polishing()?
+            dictate(mut s, 1_000)
+            answer(mut s, "um text", 2_100)
+            assert s.phase() is .PostProcessing
+            if queued { nounn.fakes.NetCtl.post_reply(.Done { body: CLEAN }) }
+            change(mut s, provider("https://example.org/v1", false), 2_200)?
+            assert s.phase() is .Injecting && s.polish_end == 0
+            s.revoke_polish(2_210)
+            for i in 0u64..400 { let _ = s.tick(2_215 + i * 15) }
+            assert s.phase() is .Idle && nounn.fakes.InjectorCtl.sent() == ["Um words"]
+            let calls = nounn.fakes.NetCtl.calls()
+            assert count(calls, "post") == 1 && count(calls, "post_cancel") == 1
+            assert StoreCtl.rows().len() == 1 && StoreCtl.rows()[0].raw == "um text"
+            assert nounn.fakes.NotifyCtl.messages().is_empty()
+        }
+    }
+}
+
+test "a new provider gets neither the current transcript nor the key of the old one" {
+    for pending in [false, true] {
+        provide { Desk } {
+            let s = polishing()?
+            dictate(mut s, 1_000)
+            if pending { answer(mut s, "um text", 2_100) }
+            change(mut s, provider("https://other.example/v1"), 2_200)?
+            if pending { let _ = s.tick(2_215) } else { answer(mut s, "um text", 2_215) }
+            assert s.phase() is .Idle && nounn.fakes.InjectorCtl.sent() == ["Um text"]
+            assert nounn.fakes.NetCtl.posts().len() == (if pending { 1 } else { 0 })
+            assert nounn.fakes.NotifyCtl.messages().is_empty()
+
+            let before = nounn.fakes.NetCtl.posts().len()
+            dictate(mut s, 5_000)
+            answer(mut s, "um text", 6_100)
+            assert nounn.fakes.NetCtl.posts().len() == before
+            assert nounn.fakes.NotifyCtl.messages() == [("Nounn", PolishFailure.NoKey.message())]
+
+            nounn.fakes.SecretsCtl.seed("polish", "v1 https://other.example:443 second")
+            provide { nounn.fakes.KeyedNet("second") } {
+                dictate(mut s, 9_000)
+                answer(mut s, "um text", 10_100)
+                assert s.phase() is .PostProcessing
+                nounn.fakes.NetCtl.post_reply(.Done { body: CLEAN })
+                let _ = s.tick(10_200)
+            }
+            assert nounn.fakes.NetCtl.posts()[before].0 == "https://other.example/v1"
+            assert nounn.fakes.InjectorCtl.sent()[2] == "Clean text."
+        }
+    }
+}
+
+test "withdrawn consent holds while the settings cannot be read back" {
+    provide { Desk } {
+        let s = polishing()?
+        StoreCtl.put_settings(provider("https://example.org/v1", false))
+        StoreCtl.break_reads(true)
+        s.revoke_polish(500)
+        assert try { s.refresh(500)?; false } catch { nounn.contracts.HostError.Failed { .. } => true, _ => ? }
+        dictate(mut s, 1_000)
+        answer(mut s, "um text", 2_100)
+        assert nounn.fakes.InjectorCtl.sent() == ["Um text"] && nounn.fakes.NetCtl.calls().is_empty()
+        StoreCtl.put_settings(settings(.Hold))
+        StoreCtl.break_reads(false)
+        s.refresh(3_000)?
+        dictate(mut s, 5_000)
+        answer(mut s, "um text", 6_100)
+        assert nounn.fakes.NetCtl.posts().len() == 1
+    }
+}
+
+test "consent is checked again right before the key is read" {
+    provide { Desk } {
+        let s = polishing()?
+        dictate(mut s, 1_000)
+        s.settings.polish = false
+        answer(mut s, "um text", 2_100)
+        assert nounn.fakes.InjectorCtl.sent() == ["Um text"] && nounn.fakes.NotifyCtl.messages().is_empty()
+        assert nounn.fakes.SecretsCtl.calls().is_empty() && nounn.fakes.NetCtl.calls().is_empty()
+    }
+}
+
+test "only the server that a key was saved for receives it" {
+    // The endpoint, what is stored, and the key that may be sent.
+    let cases: Vec<(str, str, Option<str>)> = [
+        ("https://example.org/v1", BOUND_KEY, .Some("key"))
+        ("https://Example.ORG:443/v2/chat", BOUND_KEY, .Some("key"))
+        ("https://example.org:8443/v1", BOUND_KEY, .None)
+        ("https://other.example/v1", BOUND_KEY, .None)
+        ("https://example.org/v1", "key", .None)
+        ("https://example.org/v1", "v1 https://example.org:443", .None)
+        ("https://example.org/v1", "v2 https://example.org:443 key", .None)
+        ("https://example.org/v1", "v1 https://example.org:443 key more", .None)
+        ("http://localhost:11434/v1", BOUND_KEY, .Some(""))
+        ("http://127.0.0.1/v1", "key", .Some(""))
+    ]
+    for (endpoint, stored, sent) in cases {
+        provide { Desk } {
+            nounn.fakes.SecretsCtl.seed("polish", stored)
+            StoreCtl.put_settings(provider(endpoint))
+            let s = session(true)?
+            provide { nounn.fakes.KeyedNet(sent ?? "nothing") } {
+                dictate(mut s, 1_000)
+                answer(mut s, "um text", 2_100)
+            }
+            assert nounn.fakes.NetCtl.posts().len() == (if sent is .Some(_) { 1 } else { 0 })
+            assert nounn.fakes.SecretsCtl.calls().len() == (if sent == .Some("") { 0 } else { 1 })
+            if sent is .None {
+                assert nounn.fakes.InjectorCtl.sent() == ["Um text"]
+                assert nounn.fakes.NotifyCtl.messages() == [("Nounn", PolishFailure.NoKey.message())]
+            }
+        }
+    }
+}

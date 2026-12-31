@@ -19,7 +19,8 @@ fn Session.show(mut s: Session, now: u64) needs { Effects } {
         .Recording => std.f32.max(s.capture.level, LIVE)
         .Idle | .Arming | .Transcribing | .PostProcessing | .Injecting => 0.0
     }
-    let pill = nounn.contracts.Pill { session_id: s.id(), face, level }
+    let delivery: Option<nounn.contracts.Delivery> = if face is .Hidden { s.delivery } else { .None }
+    let pill = nounn.contracts.Pill { session_id: s.id(), face, level, delivery }
     if s.shown != .Some(pill) {
         s.shown = .Some(pill)
         s.pill = .Some(pill)

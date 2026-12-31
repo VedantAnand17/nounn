@@ -324,3 +324,58 @@ test "failed exclusive shortcut cancels a hold and requires a fresh press" {
         assert s.phase() is .Arming && s.id() == 2
     }
 }
+
+/// The pill that ended the session, whatever the injector did.
+fn last_pill(mut s: Session) -> Option<nounn.contracts.Pill> {
+    let pill = s.pill.take()
+    if pill is .Some(p) && p.face is .Hidden { pill } else { .None }
+}
+
+test "the last pill says how the text got out, even if history cannot be written" {
+    for delivery in [nounn.contracts.Delivery.Typed, .Pasted, .ClipboardOnly] {
+        provide { Desk } {
+            nounn.fakes.InjectorCtl.deliver_as(delivery)
+            let s = session(false)?
+            StoreCtl.break_writes()
+            dictate(mut s, 1_000)
+            answer(mut s, "words", 2_100)
+            let _ = s.tick(2_115)
+            assert last_pill(mut s) == .Some(nounn.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0, delivery: .Some(delivery) })
+            // The next session starts without it, and a cancelled one never gets it.
+            edge(mut s, .Down, 5_000)
+            let .Some(pill) = s.pill.take() else { assert false; return }
+            assert pill.face is .Listening && pill.delivery is .None
+            s.control(.Cancel, 5_100)
+            let _ = s.tick(5_115)
+            assert last_pill(mut s) == .Some(nounn.contracts.Pill { session_id: 2, face: .Hidden, level: 0.0 })
+        }
+    }
+}
+
+test "no pill claims a delivery that failed or had nothing to deliver" {
+    for case in 0u64..3 {
+        provide { Desk } {
+            StoreCtl.put_rule("um", "")
+            let s = session(true)?
+            StoreCtl.put_settings({ let next = settings(.Hold); next.polish = false; next })
+            s.refresh(500)?
+            // Leave a real delivery behind first.
+            dictate(mut s, 1_000)
+            answer(mut s, "words", 2_100)
+            assert last_pill(mut s) is .Some(p) && p.delivery == .Some(.Typed)
+            dictate(mut s, 5_000)
+            if case == 0 {
+                nounn.fakes.InjectorCtl.fail_next(.DeviceLost)
+                answer(mut s, "words", 6_100)
+            } else if case == 1 {
+                s.dispatch(.Text { session_id: 2, text: "words" }, 6_100)
+                nounn.fakes.InjectorCtl.fail_next(.DeviceLost)
+                let _ = s.tick(6_100)
+            } else { answer(mut s, "um", 6_100) }
+            if case < 2 { assert s.pill.take() is .Some(p) && p.face is .Error && p.delivery is .None }
+            let _ = s.tick(8_000)
+            let shown = if case < 2 { last_pill(mut s) } else { s.shown }
+            assert shown == .Some(nounn.contracts.Pill { session_id: 2, face: .Hidden, level: 0.0 })
+        }
+    }
+}
