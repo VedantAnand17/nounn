@@ -9,7 +9,22 @@ struct Shown { page: nounn.store.Page, rules: Vec<nounn.store.Rule> }
 const NO_DATABASE: nounn.contracts.HostError = .Failed { code: -1 }
 
 fn Records.prepare(r: Records) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
-    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.migrate()? } } catch { _ => fail NO_DATABASE }
+    try {
+        let exists = std.sys.Fs.exists(r.path)?
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let path = "${r.path}$suffix"
+            if std.sys.Fs.exists(path)? {
+                if !exists { fail NO_DATABASE }
+                secure_entry(path, .File, 0o600)?
+            }
+        }
+        if !exists {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(r.path), .CreateNew, 0o600)?
+            std.sys.Fs.close(move fd)?
+        }
+        secure_entry(r.path, .File, 0o600)?
+        provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.migrate()? }
+    } catch { _ => fail NO_DATABASE }
 }
 
 fn Records.settings(r: Records) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {

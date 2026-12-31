@@ -265,6 +265,7 @@ test "startup moves the old database, models and private files into the XDG data
         provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
             let tmp = scratch()?
             defer std.r#test.TempDir.close_quiet(move tmp)
+            std.sim.EnvCtrl.set("NOUNN_DATA_DIR", std.sys.Fs.resolve("core/models")?)
             std.sim.EnvCtrl.set("XDG_DATA_HOME", tmp.path())
             std.sim.EnvCtrl.set("XDG_RUNTIME_DIR", tmp.path())
             let .Some(p) = places() else { assert false; return }

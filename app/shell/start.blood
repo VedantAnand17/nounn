@@ -16,7 +16,11 @@ pub struct Places {
 
 pub fn folder(name: str) -> Option<str> needs { std.sys.Env } {
     let .Some(dir) = std.sys.Env.var(name) else { return .None }
-    if dir.starts_with("/") || (std.os.target() is .Windows && std.path.is_fully_qualified_win(dir)) { .Some(dir) } else { .None }
+    if absolute(dir) { .Some(dir) } else { .None }
+}
+
+fn absolute(dir: str) -> bool {
+    if std.os.target() is .Windows { std.path.is_fully_qualified_win(dir) } else { dir.starts_with("/") }
 }
 
 /// The program installed beside this one, or its bare name for a search on PATH.
@@ -30,32 +34,30 @@ pub fn Places.program(p: Places, name: str) -> str needs { std.sys.Fs } {
 
 /// `nounn-asr` and `nounn-qwen-asr` cannot read the environment, so both start in the folder of the speech detector.
 pub fn Places.workers(p: Places, detector: Option<str>) -> nounn.asr_client.Workers needs { std.sys.Fs } {
+    // No executable means spawn fails closed. Whisper has no dependency on the detector.
+    let whisper = std.sys.command(p.program("nounn-whisper"))
+    let .Some(dir) = detector else {
+        return nounn.asr_client.Workers { asr: std.sys.command(""), qwen: std.sys.command(""), whisper }
+    }
     let asr = std.sys.command(p.program("nounn-asr"))
     let qwen = std.sys.command(p.program("nounn-qwen-asr"))
-    if detector is .Some(dir) {
-        std.sys.in_dir(mut asr, dir)
-        std.sys.in_dir(mut qwen, dir)
-    }
-    nounn.asr_client.Workers { asr: move asr, whisper: std.sys.command(p.program("nounn-whisper")), qwen: move qwen }
+    std.sys.in_dir(mut asr, dir)
+    std.sys.in_dir(mut qwen, dir)
+    nounn.asr_client.Workers { asr, whisper, qwen }
 }
 
 /// The first folder with an intact speech detector.
 pub fn Places.detector(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let dirs = p.places()
-    dirs.push("fixtures")
-    for dir in dirs {
+    for dir in p.places() {
         nounn.models.verify_silero(dir) ?? continue
         return .Some(dir.clone())
     }
     .None
 }
 
-/// The first folder with the whole catalog. The working folder comes after the installed ones,
-/// because its hashes decide what is trusted.
+/// The catalog supplies trusted hashes, so never search the working directory.
 pub fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let dirs = p.places()
-    dirs.append_move([".", "core/models"])
-    for dir in dirs {
+    for dir in p.places() {
         if (std.sys.Fs.exists("$dir/models.json") ?? false) && (std.sys.Fs.exists("$dir/archive-policy.json") ?? false) {
             return .Some(dir.clone())
         }
@@ -67,12 +69,32 @@ pub fn Places.catalog(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs 
 pub fn Places.prepare(p: Places) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), p.data) ?? "/")?
     if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700)? }
+    secure_entry(p.data, .Dir, 0o700)?
 }
+
+/// Check the open object before changing it and the name again before handing it off.
+fn secure_entry(path: str, kind: std.sys.FileKind, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let invalid = std.sys.IoError { path: path.clone(), kind: .Invalid }
+    let named = std.sys.Fs.lstat(path)?
+    if named.kind != kind || (kind == .File && named.nlink > 1) { fail invalid }
+    // Windows directories do not support ordinary file opens or POSIX permissions.
+    if std.os.target() is .Windows && kind == .Dir { return }
+    let .Some(id) = named.file_id() else { fail invalid }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let opened = std.sys.Fs.stat_fd(fd)?
+    if opened.kind != kind || opened.file_id() != .Some(id) || (kind == .File && opened.nlink != 1) { fail invalid }
+    if !(std.os.target() is .Windows) && opened.mode & 0o7777 != mode.to_u16() { std.sys.set_file_mode(fd, mode)? }
+    let after = std.sys.Fs.lstat(path)?
+    if after.kind != kind || after.file_id() != .Some(id) || (kind == .File && after.nlink != 1) ||
+        (!(std.os.target() is .Windows) && after.mode & 0o7777 != mode.to_u16()) { fail invalid }
+}
+
 /// `NOUNN_DATA_DIR` comes before the installed folders.
 fn Places.places(p: Places) -> Vec<str> needs { std.sys.Env } {
     let dirs: Vec<str> = []
     if folder("NOUNN_DATA_DIR") is .Some(dir) { dirs.push(dir) }
-    dirs.append_move(p.shares.clone())
+    for dir in p.shares { if absolute(dir) { dirs.push(dir.clone()) } }
     dirs
 }
 

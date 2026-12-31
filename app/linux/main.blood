@@ -16,7 +16,11 @@ pub fn main() -> u8 {
         let .Some(doors) = move opened else { return nounn.app.shell.report(nounn.app.shell.tell(places.socket, .Open)) }
         defer nounn.app.shell.Doors.close(move doors)
         try {
-            let migrated = migrate_vox(places.data)?
+            let migrated = try { migrate_vox(places.data)? } catch {
+                std.sys.IoError { path, kind: .Exists } => return nounn.app.shell.complain(
+                    "nounn: migration conflict at $path. Back up both data folders and move the unrelated file aside before retrying.", 1)
+                _ => ?
+            }
             // C services can be provided nowhere but here.
             provide {
                 nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive

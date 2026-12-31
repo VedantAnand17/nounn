@@ -1,0 +1,101 @@
+namespace nounn.app.shell
+
+test "startup secures existing private directories and refuses live and dangling directory links" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let p = Places { programs: "", shares: [], data: "${tmp.path()}/private", socket: "" }
+        let other = "${tmp.path()}/other"
+        std.sys.Fs.create_dir_mode(other, 0o755)?
+        let original = std.sys.Fs.lstat(other)?.mode
+        for target in [other.clone(), "${tmp.path()}/missing"] {
+            test_link(target, p.data, true)?
+            assert (try p.prepare()).is_err()
+            std.sys.Fs.remove(p.data)?
+        }
+        std.sys.write_text(p.data, "wrong kind")?
+        assert (try p.prepare()).is_err()
+        std.sys.Fs.remove(p.data)?
+        if std.os.target() is .Windows { return }
+        assert std.sys.Fs.lstat(other)?.mode == original
+        for mode in [0o755u32, 0o777] {
+            std.sys.Fs.create_dir_mode(p.data, mode)?
+            let fd = std.sys.Fs.open(p.data, .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.set_file_mode(fd, mode)?
+            p.prepare()?
+            p.prepare()?
+            assert std.sys.Fs.stat_fd(fd)?.mode & 0o7777 == 0o700
+            std.sys.Fs.remove(p.data)?
+        }
+    }
+}
+
+test "database creation and repeated upgrades protect the same history file" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let r = Records { path: "${tmp.path()}/nounn.db" }
+        r.prepare()?
+        if !(std.os.target() is .Windows) { assert std.sys.Fs.lstat(r.path)?.mode & 0o7777 == 0o600 }
+        r.add(nounn.store.NewHistory { at_ms: 1, raw: "saved", final: "saved", app: "", model: TINY, ms: 1 })?
+        if !(std.os.target() is .Windows) {
+            let fd = std.sys.Fs.open(r.path, .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.set_file_mode(fd, 0o644)?
+        }
+        r.prepare()?
+        r.prepare()?
+        assert r.show(1, .None)?.page.rows[0].raw == "saved"
+        if !(std.os.target() is .Windows) { assert std.sys.Fs.lstat(r.path)?.mode & 0o7777 == 0o600 }
+    }
+}
+
+test "no database or recovery file may be a link or special file" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let r = Records { path: "${tmp.path()}/nounn.db" }
+        let victim = "${tmp.path()}/other"
+        std.sys.write_text(victim, "")?
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            if suffix == "-wal" { r.prepare()? }
+            let path = "${r.path}$suffix"
+            for target in [victim.clone(), "${tmp.path()}/missing"] {
+                test_link(target, path)?
+                assert (try r.prepare()).is_err()
+                assert std.sys.Fs.lstat(path)?.kind == .Symlink
+                std.sys.Fs.remove(path)?
+            }
+            std.sys.Fs.link_os(std.path.OsPath.from_str(victim), std.path.OsPath.from_str(path))?
+            assert (try r.prepare()).is_err()
+            std.sys.Fs.remove(path)?
+            if !(std.os.target() is .Windows) {
+                let cmd = std.sys.command("mkfifo")
+                cmd.args = [path.clone()]
+                let _ = std.sys.Process.run(cmd)?
+                assert (try r.prepare()).is_err()
+                std.sys.Fs.remove(path)?
+            }
+            assert std.sys.Fs.lstat(victim)?.len == 0
+        }
+    }
+}
+
+test "a complete catalog in the working directory and source tree is untrusted" {
+    provide { std.sys.Host } {
+        let catalog = std.sys.Fs.read("core/models/models.json")?
+        let policy = std.sys.Fs.read("core/models/archive-policy.json")?
+        provide { std.sys.MemFs, std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            std.sys.Fs.make_dir_all("core/models")?
+            for dir in [".", "core/models"] {
+                std.sys.Fs.write("$dir/models.json", catalog)?
+                std.sys.Fs.write("$dir/archive-policy.json", policy)?
+            }
+            let p = Places { programs: "", shares: [], data: "", socket: "" }
+            assert p.catalog() is .None
+            std.sim.EnvCtrl.set("NOUNN_DATA_DIR", "core/models")
+            assert p.catalog() is .None
+        }
+    }
+}

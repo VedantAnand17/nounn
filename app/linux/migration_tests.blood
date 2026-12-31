@@ -1,0 +1,123 @@
+namespace nounn.app.linux
+
+/// Stop without closing the connection. The second row exists only in the WAL.
+const LEGACY_WRITER: str = r#"
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+db.execute("INSERT INTO history(at_ms,raw,final,app,model,ms) VALUES (2,'latest','latest','','tiny',10)")
+db.commit()
+os._exit(0)
+"#
+
+test "migration resumes after intent, each sidecar and publication with committed WAL history" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            for moved in 0..=4 {
+                let tmp = scratch()?
+                defer std.r#test.TempDir.close_quiet(move tmp)
+                let root = tmp.path()
+                let old = "$root/vox"
+                let data = "$root/nounn"
+                let source = "$old/vox.db"
+                let db = "$data/nounn.db"
+                std.sim.EnvCtrl.set("XDG_RUNTIME_DIR", root)
+                let lock = std.sys.Fs.lock_path("$root/nounn.sock")?
+                defer std.sys.Fs.Lock.release(move lock)
+                std.sys.Fs.create_dir_mode(data, 0o700)?
+                std.sys.Fs.create_dir_mode(old, 0o700)?
+                std.sys.write_text("$old/whisper-prompt.txt", "saved")?
+                provide { sql.sqlite.Open(source, .{}) } {
+                    nounn.store.migrate()?
+                    let _ = nounn.store.add_history(nounn.store.NewHistory {
+                        at_ms: 1, raw: "first", final: "first", app: "", model: "tiny", ms: 2
+                    })?
+                }
+                let cmd = std.sys.command("python3")
+                cmd.args = ["-c", LEGACY_WRITER, source.clone()]
+                let _ = std.sys.Process.run(cmd)?
+                std.sys.write_text("$source-journal", "")?
+                let files = ["-wal", "-shm", "-journal", ""]
+                {
+                    let legacy = std.sys.Fs.lock_path("$root/vox.sock")?
+                    defer std.sys.Fs.Lock.release(move legacy)
+                    let _ = plan_migration(source, db, "$data/$INTENT")?
+                    for i in 0..moved { std.sys.Fs.rename("$source${files[i]}", "$db${files[i]}")? }
+                    assert try { let _ = migrate_vox(data)?; false } catch { std.sys.IoError { kind: .WouldBlock, .. } => true, _ => ? }
+                }
+                assert migrate_vox(data)?
+                assert !std.sys.Fs.exists("$data/$INTENT")? && !migrate_vox(data)?
+                assert std.sys.Fs.read_text("$data/whisper-prompt.txt")? == "saved"
+                for suffix in files {
+                    assert !std.sys.Fs.exists("$source$suffix")? && std.sys.Fs.exists("$db$suffix")?
+                }
+                provide { sql.sqlite.Open(db, .{}) } {
+                    let rows = nounn.store.list_history(5, .None)?.rows
+                    assert rows.len() == 2 && rows[0].raw == "latest" && rows[1].raw == "first"
+                }
+            }
+        }
+    }
+}
+
+test "a foreign WAL is refused before migration and on restart even if the old name is missing" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let old = "${tmp.path()}/vox"
+            let data = "${tmp.path()}/nounn"
+            let source = "$old/vox.db"
+            let db = "$data/nounn.db"
+            std.sys.Fs.create_dir_mode(data, 0o700)?
+            std.sys.Fs.create_dir_mode(old, 0o700)?
+            std.sys.write_text("$db-wal", "foreign")?
+            std.sys.write_text(source, "saved")?
+            std.sys.write_text("$old/secrets.key", "private")?
+            assert try { let _ = migrate_vox(data)?; false } catch { std.sys.IoError { kind: .Exists, .. } => true, _ => ? }
+            assert !std.sys.Fs.exists("$data/$INTENT")? && std.sys.Fs.read_text("$db-wal")? == "foreign"
+            std.sys.Fs.rename("$db-wal", "$data/foreign")?
+            std.sys.write_text("$source-wal", "mine")?
+            let _ = plan_migration(source, db, "$data/$INTENT")?
+            std.sys.Fs.rename("$source-wal", "$old/hidden")?
+            std.sys.Fs.rename("$data/foreign", "$db-wal")?
+            assert (try migrate_vox(data)).is_err()
+            assert std.sys.Fs.read_text("$db-wal")? == "foreign" && std.sys.Fs.read_text(source)? == "saved"
+            assert std.sys.Fs.exists("$data/$INTENT")? && std.sys.Fs.exists("$old/secrets.key")?
+            std.sys.Fs.remove("$db-wal")?
+            assert (try migrate_vox(data)).is_err()
+            std.sys.Fs.rename("$old/hidden", "$source-wal")?
+            assert migrate_vox(data)? && std.sys.Fs.read_text("$db-wal")? == "mine"
+        }
+    }
+}
+
+test "unsafe migration sources and corrupted intent leave all files in place" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let old = "${tmp.path()}/vox"
+            let data = "${tmp.path()}/nounn"
+            let source = "$old/vox.db"
+            std.sys.Fs.create_dir_mode(data, 0o700)?
+            std.sys.Fs.create_dir_mode(old, 0o700)?
+            std.sys.write_text(source, "history")?
+            std.sys.write_text("$old/secrets.key", "private")?
+            for suffix in ["-wal", "-shm", "-journal"] {
+                std.sys.Fs.symlink("$old/missing", "$source$suffix")?
+                assert (try migrate_vox(data)).is_err()
+                std.sys.Fs.remove("$source$suffix")?
+                std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str("$source$suffix"))?
+                assert (try migrate_vox(data)).is_err()
+                std.sys.Fs.remove("$source$suffix")?
+                assert !std.sys.Fs.exists("$data/$INTENT")?
+            }
+            std.sys.write_text("$data/$INTENT", "{")?
+            assert (try migrate_vox(data)).is_err()
+            assert std.sys.Fs.read_text("$data/$INTENT")? == "{"
+            assert std.sys.Fs.read_text(source)? == "history" && std.sys.Fs.read_text("$old/secrets.key")? == "private"
+            assert !std.sys.Fs.exists("$data/nounn.db")?
+        }
+    }
+}
