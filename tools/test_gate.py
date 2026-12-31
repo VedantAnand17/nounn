@@ -171,6 +171,37 @@ class PrivateCopy(unittest.TestCase):
             "dispatch", "fn f(v: CommandAction) { match v { other => other } }"
         )
 
+    def test_if_in_an_arm_body_is_no_guard(self):
+        def check(arms):
+            boundaries.exhaustive_matches(
+                "dispatch", f"fn f(p: Phase) {{ match p {{ {arms} }} }}"
+            )
+
+        choice = "if a { 1 } else { 2 }"
+        for arms in [
+            f".Idle => {body} {choice}  {arm}"
+            for body in ("", "x =", "x +=", "x ??", "return", "fail", "f(x) +")
+            for arm in ("_ => 3", "other => 3", "_ if ok() => 3", "other if ok() => 3")
+        ] + [
+            ".Idle if a => 1 _ => 3",
+            f".Idle if ready => x = {choice} _ => 3",
+            f".Idle => if a {{ 1 }} else if b {{ 2 }} else {{ 3 }}, _ => {choice}",
+        ]:
+            with (
+                self.subTest(rejected=arms),
+                self.assertRaisesRegex(ValueError, "wildcard"),
+            ):
+                check(arms)
+        for arms in [
+            f".Idle => return {choice}  .Busy => 3",
+            f".Idle => x = {choice}  .Busy if ready => 3  .Busy => 4",
+            f".Idle => x ?? {choice}  .Busy(n) if n == ready => {choice}  .Busy(_) => 4",
+            f".Idle => fail {choice}  .Busy {{ .. }} if ready => 3  .Busy {{ .. }} => 4",
+            ".Idle => return  .Busy | .Done if ready => return  .Busy | .Done => 3",
+        ]:
+            with self.subTest(accepted=arms):
+                check(arms)
+
     def test_assignment_diagnostics(self):
         git = owns.git
         git("init", "-q", "-b", "worker")

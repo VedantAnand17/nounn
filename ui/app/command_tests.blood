@@ -177,6 +177,24 @@ test "a busy worker restores the active model once and never repeats a deletion"
     assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 5 && c.action is .SetSettings { settings: n } && n.active_model is .None
 }
 
+test "only a refusal that left the files alone restores the active model" {
+    for code in [nounn.contracts.ReplyCode.Busy, .Denied, .Failed, .Invalid, .Unavailable, .TooLarge] {
+        let s = Shell.new()
+        remove_active(mut s)?
+        models(mut s, 2, .None)?
+        feed(mut s, ok(1))?
+        assert drain(mut s, 3)?.len() == 1
+        feed(mut s, .Reply(nounn.contracts.Reply { command_id: 2, error: .Some(nounn.contracts.ReplyError { code, message: "No." }) }))?
+        assert s.main.error == "No." && s.deactivation is .None
+        let sent = drain(mut s, 3)?
+        if code is .Busy | .Denied {
+            assert sent.len() == 1 && sent[0] is .Command(c) && c.action is .SetSettings { settings } && settings.active_model == .Some("a")
+        } else {
+            assert sent.is_empty() && s.main.snapshot.settings.active_model is .None
+        }
+    }
+}
+
 test "a refused rollback leaves the confirmed model clear for a manual retry" {
     let s = Shell.new()
     remove_active(mut s)?

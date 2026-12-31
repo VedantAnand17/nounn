@@ -73,6 +73,9 @@ TOKEN = re.compile(
     re.DOTALL,
 )
 
+# Keywords that an if expression can follow. Any other word before if ends a pattern.
+BEFORE_IF = {"assert", "else", "fail", "in", "move", "return", "try"}
+
 
 def tokens(text):
     return [m[0] for m in TOKEN.finditer(text) if not m[0].startswith("//")]
@@ -154,12 +157,18 @@ def exhaustive_matches(path, text):
         # A guard can end in a lowercase name too, as in .Idle if ready => ...
         guarded = False
         for k in arms:
-            if words[k] == "if" and words[k - 1] not in (">", "else"):
+            if words[k] == "if":
+                # A guard follows a complete pattern. In an arm body, if starts an
+                # expression, so an operator or a keyword comes before it.
+                before = words[k - 1]
+                if before in BEFORE_IF or not re.search(r"[\w)}\]\"']$", before):
+                    continue
                 guarded = True
             elif words[k : k + 2] == ["=", ">"]:
-                if guarded:
+                if guarded and words[k - 1] != "_":
                     guarded = False
                     continue
+                guarded = False
             else:
                 continue
             if words[k - 2] != "." and re.fullmatch(r"[a-z_]\w*", words[k - 1]):

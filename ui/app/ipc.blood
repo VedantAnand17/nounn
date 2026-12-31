@@ -88,7 +88,9 @@ fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
             s.deactivation = .None
             let .Some(e) = reply.error else { return }
             s.main.error = e.message.clone()
-            if s.main.snapshot.settings.active_model is .None { let _ = s.set_active(.Some(target)) }
+            // Any other failure may come after the files were moved, so the model could be broken.
+            let untouched = e.code is .Busy | .Denied
+            if untouched && s.main.snapshot.settings.active_model is .None { let _ = s.set_active(.Some(target)) }
             return
         }
         if reply.error is .Some(_) { s.deactivation = .None } else { s.finish_deactivation() }
