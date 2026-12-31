@@ -114,10 +114,11 @@ fn draw_provider(s: UiState, mut v: ui.View<TabMsg>) {
         v.col("key", ui.Box { gap: 4.0 }) { mut v =>
             note(mut v, "name", if s.snapshot.polish_key { "Replace API key" } else { "API key" }, INK_2)
             // One ASCII byte per byte keeps all selection offsets valid. No undo stack crosses into the view.
-            // FieldSpec has no password mode, so the toolkit paints IME Preedit text before commit.
             let masked = ui.TextField { value: "*".repeat(s.secret.value.len()), selection: s.secret.selection, rev: s.secret.rev }
             v.text_field("field", "Paste secret key", masked, field_spec(mut v, masked.value),
                 |move change| .KeyEdit { edit: SecretEdit { change: move change } })
+            // Swallow IME composition: the field would paint it unmasked. Commits still arrive.
+            v.on_input_masked(ui.InputMask.of(.Composing)) { move _e => .Take }
         }
         btn(mut v, "save", "Save key", .Primary, !can_save_key(s), .SaveKey, .Fixed(ACTION_W))
     }
