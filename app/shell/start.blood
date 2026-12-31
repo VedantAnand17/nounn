@@ -148,6 +148,6 @@ pub fn open_shelf(places: Places, first: str, migrated: bool = false) -> Option<
     // Preserve an existing hint during migration. Later dictionary edits regenerate it.
     if !migrated || !(std.sys.Fs.exists("${places.data}/$PROMPT_FILE") ?? true) { library.write_prompt() }
     // Reading the keyring may ask the user to unlock it, so only do it for someone who uses polish.
-    if library.settings.polish_endpoint != "" { library.keyed = has_key() }
+    if library.settings.polish_endpoint != "" { library.keyed = has_key(library.settings.polish_endpoint) }
     .Some(std.sync.Shared.new_mutex(move library))
 }

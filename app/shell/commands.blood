@@ -2,8 +2,6 @@
 namespace nounn.app.shell
 
 const COPY_MS: u64 = 3_000
-/// The longest key that the network layer sends.
-const KEY_BYTES: u64 = 2_000
 const UNREADABLE: str = "Could not read the database."
 const TOO_LARGE: str = "That entry is too large to show."
 
@@ -91,91 +89,6 @@ fn App.changed_rules(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library
     needs { Machine, Services } {
     if ok { shelf.with_mutex { mut l => l.write_prompt() } }
     app.changed(ok, now)
-}
-
-fn has_key() -> bool needs { nounn.contracts.Secrets } {
-    (nounn.contracts.Secrets.get(nounn.session.POLISH_KEY) ?? Option.None) is .Some(_)
-}
-
-/// The key goes to the keyring only. The window learns that there is one, never which.
-fn App.set_key(app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, text: str) -> Option<nounn.contracts.ReplyError>
-    needs { nounn.contracts.Secrets } {
-    if !V02 { return later() }
-    // The keyring may take a moment that a recording does not have.
-    if !(app.session.phase() is .Idle) { return refusal(.Busy, "Finish dictating first.") }
-    let key = text.trim().clone()
-    if key != "" && (key.len() > KEY_BYTES || !nounn.polish.printable(key)) { return refusal(.Invalid, "That is not an API key.") }
-    nounn.contracts.Secrets.set(nounn.session.POLISH_KEY, key) ?? { return refusal(.Failed, "Could not store the API key.") }
-    shelf.with_mutex { mut l => l.keyed = key != "" }
-    .None
-}
-
-/// What V0.1 lacks is refused even if someone asks for it directly.
-priv fn refuse_settings(next: nounn.contracts.Settings, old: nounn.contracts.Settings, devices: Vec<nounn.contracts.Device>, keyed: bool, v02: bool)
-    -> Option<nounn.contracts.ReplyError> {
-    if !v02 && (next.mode is .Lock || next.polish || next.unload_ms != .Some(UNLOAD_MS)) { return later() }
-    if next.polish_endpoint != "" && !nounn.polish.valid_endpoint(next.polish_endpoint) {
-        return refusal(.Invalid, "The endpoint has to be an https:// address, or http://localhost for a local model.")
-    }
-    if next.polish && (next.polish_endpoint == "" || next.polish_model.trim().is_empty()) {
-        return refusal(.Invalid, "Polish needs an endpoint and a model first.")
-    }
-    // A key that went missing does not block other changes. Each new address still needs one, unless it is local.
-    let fresh = !old.polish || next.polish_endpoint != old.polish_endpoint
-    if next.polish && fresh && !keyed && !nounn.polish.local_endpoint(next.polish_endpoint) { return refusal(.Invalid, "Polish needs an API key first.") }
-    let known = next.device_id == "" || next.device_id == old.device_id || devices.any({ d => d.id == next.device_id })
-    if known { .None } else { refusal(.Invalid, "That microphone is not connected.") }
-}
-
-fn App.set_settings(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, next: nounn.contracts.Settings, now: u64) -> Option<nounn.contracts.ReplyError>
-    needs { Machine, Services } {
-    let (old, devices, keyed) = shelf.with_mutex { mut l => (l.settings.clone(), l.devices.clone(), l.keyed) }
-    if !keyed && next.polish_endpoint != "" && next.polish_endpoint != old.polish_endpoint {
-        // One may be left from before, see `open_shelf`.
-        keyed = has_key()
-        shelf.with_mutex { mut l => l.keyed = keyed }
-    }
-    let refused = refuse_settings(next, old, devices, keyed, V02)
-    if refused is .Some(_) { return refused }
-    if app.work is .Some(w) && w.download is .None && next.active_model == .Some(w.id.clone()) {
-        return refusal(.Busy, "That model is being deleted.")
-    }
-    // A pending cancel must win over the stop that a new chord or mode implies.
-    if Desk.cancelled() { app.session.shortcut_lost(now) }
-    let to = Desk.listener(next.chord)
-    if next.chord != old.chord {
-        if to is .None { return refusal(.Invalid, Desk.advice()) }
-        if to == app.listener {
-            if rebind(next.chord) is .Some(e) { return .Some(e) }
-        } else if to is .Some(l) && Desk.barred(l) is .Some(why) { return refusal(.Denied, why) }
-    }
-    let saved: Option<nounn.contracts.HostError> = try { shelf.with_mutex { mut l => l.save(next)? }; .None } catch { e => .Some(e) }
-    if saved is .Some(e) {
-        if next.chord != old.chord && to == app.listener { let _ = rebind(old.chord) }
-        return if e is .PermissionDenied { refusal(.Denied, "That model is not installed.") } else {
-            refusal(.Failed, "Could not save the settings.")
-        }
-    }
-    if next.chord != old.chord {
-        app.rearm = Rearm {}
-        if to == app.listener { app.keys = .Waiting } else { app.relisten = true }
-        app.listener = to
-    }
-    // Replacing the tap can itself uncover an unread cancel.
-    if Desk.cancelled() { app.session.shortcut_lost(now) }
-    Desk.configure(next.paste)
-    app.session.refresh(now) ?? { return refusal(.Failed, UNREADABLE) }
-    .None
-}
-
-/// A chord that is refused leaves the old one working.
-fn rebind(chord: str) -> Option<nounn.contracts.ReplyError> needs { nounn.contracts.Hotkeys, Desk } {
-    try { nounn.contracts.Hotkeys.bind(chord)?; .None } catch {
-        nounn.contracts.HostError.Unsupported => refusal(.Invalid, Desk.advice())
-        nounn.contracts.HostError.PermissionDenied => refusal(.Denied, "The desktop did not allow that shortcut.")
-        nounn.contracts.HostError.DeviceLost => refusal(.Unavailable, "The desktop does not answer.")
-        nounn.contracts.HostError.Failed { .. } => refusal(.Unavailable, "Another program already uses that shortcut.")
-    }
 }
 
 /// A retry also explicitly rearms the filter after an emergency ungrab.
