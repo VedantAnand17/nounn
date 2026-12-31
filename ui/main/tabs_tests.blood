@@ -265,6 +265,25 @@ test "the 0.2 dictionary edits a rule and clears once the snapshot has it" {
     assert s.drafts == ["", "", "0"]
 }
 
+test "the full dictionary replaces a recovery preview even after an edit" {
+    let p = Peer { s: sample(.Dictionary) }
+    let g = stage(1.0, 1_400.0)
+    let full = p.s.snapshot.clone()
+    full.revision += 1
+    full.rules[0].to_text = "a".repeat(100)
+    p.s.snapshot.rules[0].to_text = "${"a".repeat(64)}…"
+    let edit = page("dictionary").child("rules").index(7).child("rule").child("controls").child("edit")
+    show(mut g, p)
+    tap(mut g, mut p, edit)
+    assert p.s.drafts[1].ends_with("…")
+    assert on(mut p.s, .Dictionary { msg: .Edit { field: 0, text: "new" } }) is .None
+    take_snapshot(mut p.s, move full)
+    assert p.s.drafts == ["", "", "0"]
+    show(mut g, p)
+    tap(mut g, mut p, edit)
+    assert p.s.drafts == ["nown", "a".repeat(100), "7"]
+}
+
 priv struct TabPeer { s: UiState, sent: Vec<TabMsg> }
 
 fn draw_editable(p: TabPeer, mut v: ui.View<TabMsg>) { v.col("g", ui.Box {}) { mut v => draw_rules(p.s, true, mut v) } }

@@ -6,7 +6,9 @@ pub const GRACE_MS: u64 = 10_000
 /// A pipe that polls writable takes this many bytes without blocking.
 pub const CHUNK: u64 = 4_096
 
-struct Deactivation { target: str, command_id: u64, revision: u64 }
+@derive(Copy)
+enum DeleteStep { Deactivate { revision: u64 }, Delete }
+struct Deactivation { target: str, command_id: u64, step: DeleteStep }
 
 pub struct Shell {
     pub main: nounn.ui.main.UiState
@@ -23,7 +25,8 @@ pub struct Shell {
     /// Bytes of the front frame already written.
     written: u64 = 0
     last_id: u64 = 0
-    waiting: Vec<u64> = []
+    /// Only a refused SetSettings should undo optimistic settings.
+    waiting: Map<u64, bool> = Map.new()
     exit_at: Option<u64> = .None
     changed: bool = false
 }
@@ -73,39 +76,56 @@ fn Shell.show_pill(mut s: Shell, p: nounn.contracts.Pill) {
 }
 
 fn Shell.settle(mut s: Shell, reply: nounn.contracts.Reply) {
-    let known = false
-    let rest: Vec<u64> = []
-    for id in s.waiting { if id == reply.command_id { known = true } else { rest.push(id) } }
-    if !known { return }
-    s.waiting = rest
+    let .Some(changes_settings) = s.waiting.remove(reply.command_id) else { return }
     if s.main.provider_pending == .Some(reply.command_id) { s.main.provider_pending = .None }
     if s.page is .Some(page) && page.0 == reply.command_id {
         if reply.error is .None { s.main.history_older = page.1 }
         s.page = .None
     }
     if s.deactivation is .Some(d) && d.command_id == reply.command_id {
+        if d.step is .Delete {
+            let target = d.target.clone()
+            s.deactivation = .None
+            let .Some(e) = reply.error else { return }
+            s.main.error = e.message.clone()
+            if s.main.snapshot.settings.active_model is .None { let _ = s.set_active(.Some(target)) }
+            return
+        }
         if reply.error is .Some(_) { s.deactivation = .None } else { s.finish_deactivation() }
     }
-    if reply.error is .Some(e) { s.refuse(e.message) }
+    if reply.error is .Some(e) { s.refuse(e.message, changes_settings) }
+}
+
+/// Both deactivation and rollback must build on the latest local edits.
+fn Shell.set_active(mut s: Shell, move model: Option<str>) -> Option<u64> {
+    s.main.snapshot.settings.active_model = move model
+    let settings = s.main.snapshot.settings.clone()
+    s.send(.SetSettings { settings })
 }
 
 /// Either frame can arrive first. Only a newer authoritative snapshot can clear the model.
 fn Shell.finish_deactivation(mut s: Shell) {
     let .Some(d) = s.deactivation else { return }
-    if s.main.snapshot.revision <= d.revision { return }
     if s.main.confirmed.active_model is .Some(active) {
-        if active != d.target { s.deactivation = .None }
+        if active != d.target || d.step is .Delete { s.deactivation = .None }
+        else { s.main.snapshot.settings.active_model = .None }
         return
     }
-    if s.waiting.contains(d.command_id) { return }
-    let id = d.target.clone()
+    let .Deactivate { revision } = d.step else { return }
+    if s.main.snapshot.revision <= revision || s.waiting.contains(d.command_id) { return }
+    let target = d.target.clone()
     s.deactivation = .None
-    let _ = s.send(.DeleteModel { id })
+    if s.send(.DeleteModel { id: target.clone() }) is .Some(command_id) {
+        s.deactivation = .Some(Deactivation { target, command_id, step: .Delete })
+    }
 }
 
-fn Shell.refuse(mut s: Shell, message: str) {
+fn Shell.refuse(mut s: Shell, message: str, changes_settings: bool) {
     s.main.error = message.clone()
-    s.main.snapshot.settings = s.main.confirmed.clone()
+    if changes_settings {
+        s.main.snapshot.settings = s.main.confirmed.clone()
+        if s.deactivation is .Some(_) { s.main.snapshot.settings.active_model = .None }
+    }
 }
 
 /// Runs one message from the main window and queues the command it asks for.
@@ -113,38 +133,41 @@ pub fn Shell.act(mut s: Shell, move msg: nounn.ui.main.UiMsg) {
     if s.page is .Some(_) && msg is .History { msg: .Submit { action: .ListHistory { .. } } } { return }
     let .Some(action) = nounn.ui.main.on(mut s.main, move msg) else { return }
     if action is .DeleteModel { id } {
-        if s.deactivation is .Some(_) { return }
+        if s.deactivation is .Some(d) && id == d.target { return }
         if s.main.confirmed.active_model is .Some(active) && active == id {
-            let settings = s.main.snapshot.settings.clone()
-            settings.active_model = .None
-            if s.send(.SetSettings { settings }) is .Some(command_id) {
-                s.deactivation = .Some(Deactivation { target: id.clone(), command_id, revision: s.main.snapshot.revision })
+            if s.main.snapshot.models.any({ m => m.state is .Downloading | .Verifying }) {
+                s.main.error = "Wait for the model download and verification to finish before deleting the active model."
+                return
+            }
+            if s.set_active(.None) is .Some(command_id) {
+                let step = DeleteStep.Deactivate { revision: s.main.snapshot.revision }
+                s.deactivation = .Some(Deactivation { target: id.clone(), command_id, step })
             }
             return
         }
     }
-    if action is .Activate { .. } | .SetSettings { .. } { s.deactivation = .None }
-    if s.send(action) is .Some(id) && action is .ListHistory { before, .. } {
-        s.page = .Some((id, before.is_some()))
-    }
+    let .Some(id) = s.send(action) else { return }
+    if action is .Activate { .. } || (action is .SetSettings { settings } && settings.active_model is .Some(_)) { s.deactivation = .None }
+    if action is .ListHistory { before, .. } { s.page = .Some((id, before.is_some())) }
 }
 
 fn Shell.send(mut s: Shell, action: nounn.contracts.CommandAction) -> Option<u64> {
+    let changes_settings = action is .SetSettings { .. }
     // One slot stays free for a Cancel.
     if s.waiting.len() >= nounn.contracts.CONTROL_QUEUE - 1 || s.outbox.len() >= nounn.contracts.CONTROL_QUEUE - 1 {
-        s.refuse("Nounn is busy. Try again in a moment.")
+        s.refuse("Nounn is busy. Try again in a moment.", changes_settings)
         return .None
     }
     let id = s.last_id + 1
     if !s.queue(.Command(nounn.contracts.Command { command_id: id, action: action.clone() })) {
-        s.refuse("That is too long for Nounn to accept.")
+        s.refuse("That is too long for Nounn to accept.", changes_settings)
         return .None
     }
     if action is .SetSettings { settings } && settings.polish_endpoint != s.main.confirmed.polish_endpoint {
         s.main.provider_pending = .Some(id)
     }
     s.last_id = id
-    s.waiting.push(id)
+    s.waiting.insert(id, changes_settings)
     .Some(id)
 }
 

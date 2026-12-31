@@ -92,8 +92,15 @@ fn draft_rule(s: UiState) -> Option<nounn.contracts.Rule> {
     .Some(nounn.contracts.Rule { id, from_text: s.drafts[0].trim().clone(), to_text: s.drafts[1].trim().clone(), enabled })
 }
 
-/// True once `next` holds the edited rule, so the editor can be cleared.
-fn rule_saved(s: UiState, next: nounn.contracts.Snapshot) -> bool {
+/// Recovery previews share the full rule's ID. Discard edits if their source text changes or disappears.
+fn reset_rule_editor(s: UiState, next: nounn.contracts.Snapshot) -> bool {
     let .Some(d) = draft_rule(s) else { return true }
-    d.from_text != "" && next.rules.any { r => r.from_text == d.from_text && r.to_text == d.to_text && (d.id == 0 || d.id == r.id) }
+    for r in next.rules {
+        if d.id != 0 && r.id != d.id { continue }
+        if d.from_text != "" && r.from_text == d.from_text && r.to_text == d.to_text { return true }
+        if d.id != 0 {
+            return !s.snapshot.rules.any({ old => old.id == d.id && old.from_text == r.from_text && old.to_text == r.to_text })
+        }
+    }
+    d.id != 0
 }

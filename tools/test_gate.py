@@ -149,6 +149,28 @@ class PrivateCopy(unittest.TestCase):
         """)
         boundaries.references(path, "nounn.session", set(), False)
 
+    def test_named_catch_all_dispatch(self):
+        for kind, variant, namespace in [
+            ("Phase", "Idle", "nounn.contracts"),
+            ("Event", "KeyDown", "nounn.engine"),
+            ("Action", "KillWorker", "nounn.engine"),
+        ]:
+            prefix = f"fn f(v: {kind}) {{ match v {{ .{variant} => 0 "
+            for arm in ["other => 1", "x => 1", "other if ok => 1"]:
+                with (
+                    self.subTest(kind=kind, arm=arm),
+                    self.assertRaisesRegex(ValueError, "wildcard"),
+                ):
+                    boundaries.exhaustive_matches("dispatch", prefix + arm + " } }")
+            boundaries.exhaustive_matches(
+                "dispatch",
+                f"fn f(v: {kind}) {{ match v {{ .{variant} if ready => 0 "
+                f"{namespace}.{kind}.{variant} => 1 }} }}",
+            )
+        boundaries.exhaustive_matches(
+            "dispatch", "fn f(v: CommandAction) { match v { other => other } }"
+        )
+
     def test_assignment_diagnostics(self):
         git = owns.git
         git("init", "-q", "-b", "worker")
@@ -429,6 +451,12 @@ class PrivateCopy(unittest.TestCase):
         trace = f"{win}(obj.obj)\n{win}\n{unix}[12](member.o)\n{unix}(x.o)\n"
         trace += "/foo.a.d/demo.o\n/tmp/sdk (local)/x.obj\nexample.a.bak\n"
         self.assertEqual(list(gate["archives"](trace)), [Path(win), Path(unix)])
+
+    def test_linker_warnings_are_not_archive_paths(self):
+        trace = """ld: warning: object file (/x/libggml.a[3](ggml.o)) was built for newer 'macOS' version (15.0) than being linked (14.0)
+  lld-link: warning: duplicate symbol in /x/other.lib(member.obj)
+/x/actual.a[3](actual.o)"""
+        self.assertEqual(list(gate["archives"](trace)), [Path("/x/actual.a")])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "GNU linker trace")
     def test_real_link_trace_with_parentheses(self):

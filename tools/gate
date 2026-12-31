@@ -224,9 +224,12 @@ def imports(exe):
 def archives(trace):
     seen = set()
     for line in trace.splitlines():
+        line = line.strip()
+        if line.startswith(("ld:", "lld-link:")):
+            continue
         # Match the last archive extension. Parentheses are legal anywhere in its path.
         match = re.fullmatch(
-            r"(.+\.(?:a|lib))(?:\[\d+\])?(?:\(.*\))?", line.strip(), re.IGNORECASE
+            r"(.+\.(?:a|lib))(?:\[\d+\])?(?:\(.*\))?", line, re.IGNORECASE
         )
         if match:
             archive = Path(match[1])

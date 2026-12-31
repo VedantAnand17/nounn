@@ -80,12 +80,12 @@ fn load_drafts(mut s: UiState) {
     }
 }
 
-/// Replaces the snapshot unless it is older than the shown one. Unsaved text survives.
+/// Keep unsaved text while its source is unchanged.
 pub fn take_snapshot(mut s: UiState, move next: nounn.contracts.Snapshot) {
     if next.revision < s.snapshot.revision { return }
     let untouched = match s.tab {
         .Settings => s.drafts.is_empty() || s.drafts[0] == s.snapshot.settings.chord
-        .Dictionary => rule_saved(s, next)
+        .Dictionary => reset_rule_editor(s, next)
         .History => false
         .Models => false
         .Permissions => s.drafts.is_empty()

@@ -28,6 +28,9 @@ test "active deletion needs both confirmation frames in either order" {
         if reply_first { models(mut s, 2, .None)? } else { feed(mut s, ok(1))? }
         let sent = drain(mut s, 1)?
         assert sent == [nounn.contracts.UiRequest.Command(nounn.contracts.Command { command_id: 2, action: .DeleteModel { id: "a" } })]
+        feed(mut s, ok(2))?
+        feed(mut s, failed(2))?
+        assert s.deactivation is .None && s.unsent().is_empty() && s.main.error == ""
     }
 }
 
@@ -44,7 +47,7 @@ test "rapid page clicks send only one request" {
 }
 
 test "a refusal or conflicting selection retires the exact deletion" {
-    for conflict in 0..3 {
+    for conflict in 0..4 {
         let s = Shell.new()
         remove_active(mut s)?
         if conflict == 0 {
@@ -54,7 +57,13 @@ test "a refusal or conflicting selection retires the exact deletion" {
             s.act(.Models { msg: .Submit { action: .Activate { id: "b" } } })
             let sent = drain(mut s, 1)?
             assert sent.len() == 1 && sent[0] is .Command(c) && c.action == .Activate { id: "b" }
-        } else { models(mut s, 2, .Some("b"))? }
+        } else if conflict == 2 { models(mut s, 2, .Some("b"))? }
+        else {
+            let settings = s.main.snapshot.settings.clone()
+            settings.active_model = .Some("b")
+            s.act(.Settings { msg: .Submit { action: .SetSettings { settings } } })
+            assert drain(mut s, 3)?.len() == 1
+        }
         models(mut s, 3, .None)?
         feed(mut s, ok(1))?
         assert s.unsent().is_empty()
@@ -75,20 +84,113 @@ test "a stale snapshot and duplicate intent cannot release a deletion" {
     assert fresh.unsent().is_empty()
 }
 
-test "busy worker explains how to retry and never repeats a deletion" {
+test "an ongoing download or verification blocks deactivation before any settings change" {
+    for state in [nounn.contracts.InstallState.Downloading, nounn.contracts.InstallState.Verifying] {
+        let s = Shell.new()
+        let next = s.main.snapshot.clone()
+        next.revision = 1
+        next.settings.active_model = .Some("a")
+        next.models = [nounn.contracts.ModelState {
+            id: "b", name: "Other", backend: .Parakeet, license: "", installed_bytes: 0, state, progress: .None, error: .None
+        }]
+        feed(mut s, .Snapshot(next))?
+        s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
+        assert s.unsent().is_empty() && s.main.error.contains("download")
+        assert s.main.snapshot.settings.active_model == .Some("a") && s.deactivation is .None
+    }
+}
+
+test "a quick toggle keeps the pending model cleared and the deletion alive" {
+    let s = Shell.new()
+    remove_active(mut s)?
+    assert s.main.snapshot.settings.active_model is .None && s.main.confirmed.active_model == .Some("a")
+    models(mut s, 2, .Some("a"))?
+    let settings = s.main.snapshot.settings.clone()
+    settings.mode = .Toggle
+    s.act(.Settings { msg: .Submit { action: .SetSettings { settings } } })
+    let toggle = drain(mut s, 3)?
+    assert toggle.len() == 1 && toggle[0] is .Command(c) && c.action is .SetSettings { settings: n } && n.active_model is .None
+    feed(mut s, ok(1))?
+    models(mut s, 3, .None)?
+    let sent = drain(mut s, 3)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.action == .DeleteModel { id: "a" }
+}
+
+test "deactivation only deduplicates deletion of its own target" {
+    let s = Shell.new()
+    remove_active(mut s)?
+    for id in ["a", "b"] { s.act(.Models { msg: .Submit { action: .DeleteModel { id: id.clone() } } }) }
+    let other = drain(mut s, 3)?
+    assert other.len() == 1 && other[0] is .Command(c) && c.action == .DeleteModel { id: "b" }
+    feed(mut s, failed(2))?
+    assert s.main.snapshot.settings.active_model is .None
+    models(mut s, 2, .None)?
+    feed(mut s, ok(1))?
+    let sent = drain(mut s, 3)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.action == .DeleteModel { id: "a" }
+}
+
+test "a refused delete never restores over a later model selection" {
+    for selection in 0..3 {
+        let s = Shell.new()
+        remove_active(mut s)?
+        feed(mut s, ok(1))?
+        models(mut s, 2, .None)?
+        assert drain(mut s, 3)?.len() == 1
+        if selection == 0 { models(mut s, 3, .Some("b"))? }
+        if selection == 1 { s.act(.Models { msg: .Submit { action: .Activate { id: "b" } } }) }
+        if selection == 2 {
+            let settings = s.main.snapshot.settings.clone()
+            settings.active_model = .Some("b")
+            s.act(.Settings { msg: .Submit { action: .SetSettings { settings } } })
+        }
+        let _ = drain(mut s, 3)?
+        feed(mut s, failed(2))?
+        assert s.unsent().is_empty() && s.main.error == "No."
+        if selection != 1 { assert s.main.snapshot.settings.active_model == .Some("b") }
+    }
+}
+
+test "a busy worker restores the active model once and never repeats a deletion" {
     let s = Shell.new()
     remove_active(mut s)?
     models(mut s, 2, .None)?
     feed(mut s, ok(1))?
     assert drain(mut s, 3)?.len() == 1
+    let settings = s.main.snapshot.settings.clone()
+    settings.mode = .Toggle
+    s.act(.Settings { msg: .Submit { action: .SetSettings { settings } } })
+    assert drain(mut s, 3)?.len() == 1
     let message = "That model is still being prepared. Try again."
     feed(mut s, .Reply(nounn.contracts.Reply { command_id: 2, error: .Some(nounn.contracts.ReplyError { code: .Busy, message: message.clone() }) }))?
+    let restore = drain(mut s, 3)?
+    assert restore.len() == 1 && restore[0] is .Command(c) && c.command_id == 4
+    assert restore[0] is .Command(c) && c.action is .SetSettings { settings: n } && n.active_model == .Some("a") && n.mode is .Toggle
+    assert s.main.snapshot.settings.active_model == .Some("a")
+    feed(mut s, failed(2))?
     feed(mut s, ok(1))?
-    models(mut s, 3, .None)?
+    models(mut s, 3, .Some("a"))?
+    feed(mut s, ok(4))?
     assert s.main.error == message && s.unsent().is_empty()
     s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
     let sent = drain(mut s, 1)?
-    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 3 && c.action == .DeleteModel { id: "a" }
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 5 && c.action is .SetSettings { settings: n } && n.active_model is .None
+}
+
+test "a refused rollback leaves the confirmed model clear for a manual retry" {
+    let s = Shell.new()
+    remove_active(mut s)?
+    models(mut s, 2, .None)?
+    feed(mut s, ok(1))?
+    assert drain(mut s, 3)?.len() == 1
+    feed(mut s, failed(2))?
+    let restore = drain(mut s, 3)?
+    assert restore.len() == 1 && restore[0] is .Command(c) && c.action is .SetSettings { settings } && settings.active_model == .Some("a")
+    feed(mut s, failed(3))?
+    assert s.main.error == "No." && s.main.snapshot.settings.active_model is .None && s.unsent().is_empty()
+    s.act(.Models { msg: .Submit { action: .DeleteModel { id: "a" } } })
+    let sent = drain(mut s, 1)?
+    assert sent.len() == 1 && sent[0] is .Command(c) && c.command_id == 4 && c.action == .DeleteModel { id: "a" }
 }
 
 test "only the matching page success commits navigation in either direction" {

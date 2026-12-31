@@ -1,6 +1,8 @@
 /// Advanced: what the desktop allows, optional polish through the user's own provider, and credits.
 namespace nounn.ui.main
 
+const KEY_INPUT_ERROR: str = "Use only printable ASCII characters in the API key."
+
 pub fn draw_permissions(s: UiState, mut v: ui.View<TabMsg>) { draw_advanced(s, V02, mut v) }
 
 /// Keep the toolkit change intact, including its revision, without printing key material.
@@ -42,11 +44,11 @@ pub fn on_permissions(mut s: UiState, move msg: TabMsg) -> Option<nounn.contract
         for i in 0..edit.change.text.len() {
             let byte = edit.change.text.byte(i)
             if byte < 32 || byte > 126 {
-                s.error = "Use only printable ASCII characters in the API key."
+                s.error = KEY_INPUT_ERROR
                 return .None
             }
         }
-        let _ = s.secret.apply_change(edit.change)
+        if s.secret.apply_change(edit.change) is .Changed && s.error == KEY_INPUT_ERROR { s.error = "" }
         return .None
     }
     if msg is .SaveKey {
@@ -111,6 +113,7 @@ fn draw_provider(s: UiState, mut v: ui.View<TabMsg>) {
         v.col("key", ui.Box { gap: 4.0 }) { mut v =>
             note(mut v, "name", if s.snapshot.polish_key { "Replace API key" } else { "API key" }, INK_2)
             // One ASCII byte per byte keeps all selection offsets valid. No undo stack crosses into the view.
+            // FieldSpec has no password mode, so the toolkit paints IME Preedit text before commit.
             let masked = ui.TextField { value: "*".repeat(s.secret.value.len()), selection: s.secret.selection, rev: s.secret.rev }
             v.text_field("field", "Paste secret key", masked, field_spec(mut v, masked.value),
                 |move change| .KeyEdit { edit: SecretEdit { change: move change } })

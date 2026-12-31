@@ -121,7 +121,7 @@ def exhaustive_matches(path, text):
     # This is lexical inference, not type checking. Aliases and arbitrary function
     # results need an explicit binding type or qualified variant to be recognizable.
     words = tokens(text)
-    if "match" not in words or "_" not in words:
+    if "match" not in words:
         return
     protected = {"Phase", "Event", "Action"}
     pairs = {}
@@ -149,6 +149,22 @@ def exhaustive_matches(path, text):
         return words[after : after + 1] in (["|"], ["if"]) or words[
             after : after + 2
         ] == ["=", ">"]
+
+    def has_wildcard(arms):
+        # A guard can end in a lowercase name too, as in .Idle if ready => ...
+        guarded = False
+        for k in arms:
+            if words[k] == "if" and words[k - 1] not in (">", "else"):
+                guarded = True
+            elif words[k : k + 2] == ["=", ">"]:
+                if guarded:
+                    guarded = False
+                    continue
+            else:
+                continue
+            if words[k - 2] != "." and re.fullmatch(r"[a-z_]\w*", words[k - 1]):
+                return True
+        return False
 
     def path_end(i):
         while words[i + 1 : i + 2] == ["."]:
@@ -206,10 +222,7 @@ def exhaustive_matches(path, text):
             if body not in pairs:
                 continue
             arms = list(top_level(body + 1, pairs[body]))
-            if not any(
-                words[k : k + 3] == ["_", "=", ">"] or words[k : k + 2] == ["_", "if"]
-                for k in arms
-            ):
+            if not has_wildcard(arms):
                 continue
             if protected_subject(start, body) or any(variant_pattern(k) for k in arms):
                 raise ValueError(f"{path}: wildcard in Phase, Event or Action match")
