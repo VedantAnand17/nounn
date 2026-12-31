@@ -131,6 +131,37 @@ test "pills outside their range are refused" {
     assert put_refused(.Pill(Pill { session_id: 0, face: .Listening, level: 0.0 }))
 }
 
+test "a terminal pill says how the text was delivered" {
+    let cases: Vec<(str, Delivery)> = [("Typed", .Typed), ("Pasted", .Pasted), ("ClipboardOnly", .ClipboardOnly)]
+    for (name, delivery) in cases {
+        let text = "{\"session_id\":3,\"face\":\"Hidden\",\"level\":0.0,\"delivery\":\"$name\"}"
+        assert message_golden(32, text)?
+        assert read_ui_message(Frame { tag: 32, body: std.bytes.of_str(text) })? == .Pill(Pill { session_id: 3, face: .Hidden, level: 0.0, delivery: .Some(delivery) })
+    }
+}
+
+test "a pill without a delivery keeps its old text" {
+    let text = "{\"session_id\":3,\"face\":\"Hidden\",\"level\":0.5}"
+    let pill = Pill { session_id: 3, face: .Hidden, level: 0.5, delivery: .None }
+    let out = std.bytes.Bytes.new()
+    put_ui_message(mut out, .Pill(pill))?
+    assert std.text.from_utf8_slice(ui_frame(out)?.body)? == text
+    assert read_ui_message(Frame { tag: 32, body: std.bytes.of_str(text) })? == .Pill(pill)
+}
+
+test "a delivery that is unknown, null or not terminal is refused" {
+    let good = "{\"session_id\":1,\"face\":\"Hidden\",\"level\":0,\"delivery\":\"Typed\"}"
+    assert !message_refused(32, good)
+    for bad in ["\"Clipboard\"", "\"typed\"", "\"\"", "null", "1", "{\"Typed\":{}}"] {
+        assert message_refused(32, good.replace("\"Typed\"", bad))
+    }
+    for face in ["Listening", "Working", "Error"] { assert message_refused(32, good.replace("Hidden", face)) }
+    let faces: Vec<Face> = [.Listening, .Working, .Error]
+    for face in faces { assert put_refused(.Pill(Pill { session_id: 1, face, level: 0.0, delivery: .Some(.Pasted) })) }
+    assert message_refused(32, good.replace("\"session_id\":1", "\"session_id\":0"))
+    assert message_refused(32, good.replace("\"level\":0", "\"level\":1.01"))
+}
+
 test "missing, extra, duplicate and mistyped fields are refused" {
     assert message_refused(33, "{}")
     assert message_refused(33, "{\"tab\":\"settings\"}")

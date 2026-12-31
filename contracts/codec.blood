@@ -198,6 +198,7 @@ fn valid_warm(w: Warm) -> bool { w.session_id != 0 && w.threads > 0 && w.threads
 fn valid_ui_message(m: UiMessage) -> bool {
     match m {
         .Pill(pill) => pill.session_id != 0 && pill.level >= 0.0 && pill.level <= 1.0
+            && (pill.delivery.is_none() || pill.face is .Hidden)
         .OpenMain(_) => true
         .Snapshot(snapshot) => snapshot.models.all { model => valid_model(model) }
         .Reply(reply) => reply.command_id != 0

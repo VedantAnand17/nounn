@@ -14,7 +14,7 @@ pub enum Stage { Mic, Asr, Polish, Inject }
 pub enum HotkeyEdge { Down, Up }
 
 /// How text reached the focused app. `ClipboardOnly` means the user must paste.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Delivery { Typed, Pasted, ClipboardOnly }
 
 @derive(Copy, Eq, Show)
