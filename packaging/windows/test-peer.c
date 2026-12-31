@@ -112,12 +112,15 @@ int main(int argc, char **argv) {
     fputc('\n', log);
     fclose(log);
     if (!strcmp(mode, "ok")) return 0;
-    if (!strcmp(mode, "fail")) return 1;
+    int search = !strcmp(argv[1], "search");
+    /* As with the real tool, a search that finds nothing still ends well. */
+    if (!strcmp(mode, "fail")) return !search;
     if (!strcmp(mode, "lies")) { while (getchar() != EOF) {} return 0; }
     int store = !strcmp(argv[1], "store");
-    int faulty = !strcmp(mode, "faulty");
-    if (argc < (store ? 5 : 4)) return 2;
-    const char *key = faulty || !strcmp(mode, "legacy") ? argv[store ? 4 : 3] : "kept";
+    int faulty = !strcmp(mode, "faulty"), locked = 0;
+    int at = store || search ? 4 : 3;
+    if (argc <= at) return 2;
+    const char *key = faulty || !strcmp(mode, "legacy") ? argv[at] : "kept";
     if (faulty) {
         /* Each fault is a file, so that a test can turn it on and off. */
         char fault[64];
@@ -131,6 +134,12 @@ int main(int argc, char **argv) {
             fputs("The name org.freedesktop.secrets was not provided by any .service files\n", stderr);
             return 1;
         }
+        FILE *says = fopen(name("says"), "rb");
+        if (says) {
+            copy(says, stderr);
+            fclose(says);
+            return 1;
+        }
         snprintf(fault, sizeof(fault), "refuse-%s-%s", argv[1], key);
         if (!_access(name("dead"), 0) || !_access(name(fault), 0)) {
             fputs("locked\n", stderr);
@@ -138,7 +147,18 @@ int main(int argc, char **argv) {
         }
         snprintf(fault, sizeof(fault), "ignore-%s-%s", argv[1], key);
         if (!_access(name(fault), 0)) return 0;
+        snprintf(fault, sizeof(fault), "locked-%s", key);
+        locked = !_access(name(fault), 0);
     }
+    if (search) {
+        FILE *in = fopen(name(key), "rb");
+        if (!in) return 0;
+        if (locked) fputs("secret-tool: Cannot get secret of a locked object\n", stderr);
+        else copy(in, stdout);
+        fclose(in);
+        return 0;
+    }
+    if (locked && !store) return 1;
     if (store) {
         if (!_access(name("fail"), 0)) return 1;
         FILE *out = open_file(key, "wb");
