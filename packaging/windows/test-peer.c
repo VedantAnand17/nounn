@@ -115,7 +115,30 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "fail")) return 1;
     if (!strcmp(mode, "lies")) { while (getchar() != EOF) {} return 0; }
     int store = !strcmp(argv[1], "store");
-    const char *key = !strcmp(mode, "legacy") ? argv[store ? 4 : 3] : "kept";
+    int faulty = !strcmp(mode, "faulty");
+    if (argc < (store ? 5 : 4)) return 2;
+    const char *key = faulty || !strcmp(mode, "legacy") ? argv[store ? 4 : 3] : "kept";
+    if (faulty) {
+        /* Each fault is a file, so that a test can turn it on and off. */
+        char fault[64];
+        FILE *slow = fopen(name("slow"), "rb");
+        if (slow) {
+            double seconds = 0;
+            if (fscanf(slow, "%lf", &seconds) == 1) Sleep((DWORD)(seconds * 1000));
+            fclose(slow);
+        }
+        if (!_access(name("no-service"), 0)) {
+            fputs("The name org.freedesktop.secrets was not provided by any .service files\n", stderr);
+            return 1;
+        }
+        snprintf(fault, sizeof(fault), "refuse-%s-%s", argv[1], key);
+        if (!_access(name("dead"), 0) || !_access(name(fault), 0)) {
+            fputs("locked\n", stderr);
+            return 1;
+        }
+        snprintf(fault, sizeof(fault), "ignore-%s-%s", argv[1], key);
+        if (!_access(name(fault), 0)) return 0;
+    }
     if (store) {
         if (!_access(name("fail"), 0)) return 1;
         FILE *out = open_file(key, "wb");
