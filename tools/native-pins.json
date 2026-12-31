@@ -316,19 +316,19 @@
   },
   "ci": {
     "install.sh": {
-      "url": "https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh",
-      "bytes": 28821,
-      "sha256": "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3"
+      "url": "https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh",
+      "bytes": 29175,
+      "sha256": "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251"
     },
-    "blood-0.0.25-linux-x86_64.tar.gz": {
-      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz",
-      "bytes": 140098080,
-      "sha256": "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
+    "blood-0.0.28-linux-x86_64.tar.gz": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz",
+      "bytes": 149681457,
+      "sha256": "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
     },
-    "blood-0.0.25-macos-arm64.tar.gz": {
-      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz",
-      "bytes": 136220119,
-      "sha256": "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566"
+    "blood-0.0.28-macos-arm64.tar.gz": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz",
+      "bytes": 144471951,
+      "sha256": "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1"
     },
     "wgpu-linux-x86_64-release.zip": {
       "url": "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip",

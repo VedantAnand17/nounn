@@ -13,15 +13,15 @@ runs:
       shell: bash
       working-directory: vendor/native
       run: |
-        sh install.sh --version 0.0.25 \
-          --archive "$PWD/blood-0.0.25-macos-arm64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
+        sh install.sh --version 0.0.28 \
+          --archive "$PWD/blood-0.0.28-macos-arm64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         mkdir -p blood
         for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
-          cp "$HOME/.blood/toolchains/v0.0.25/$file" blood/
+          cp "$HOME/.blood/toolchains/v0.0.28/$file" blood/
         done
         "$HOME/.blood/bin/blood" --version | tee "$RUNNER_TEMP/blood-version"
-        grep -Eq '^blood 0\.0\.25( |$)' "$RUNNER_TEMP/blood-version"
+        grep -Eq '^blood 0\.0\.28( |$)' "$RUNNER_TEMP/blood-version"
     - name: Build libarchive and whisper.cpp from their pinned sources
       shell: bash
       run: |

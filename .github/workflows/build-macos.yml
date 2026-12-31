@@ -60,7 +60,7 @@ jobs:
           done <<'EOF'
           nounn nounn.app.macos.main
           nounn-ui nounn.ui.app.main
-          nounn-asr nounn.asr.main
+          nounn-asr nounn.asr_worker.main
           nounn-whisper nounn.whisper.main
           nounn-qwen-asr nounn.qwen_asr.main
           EOF

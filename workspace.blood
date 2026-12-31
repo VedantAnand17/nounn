@@ -1,5 +1,5 @@
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.28"
     members: [
         "contracts"
         "fakes"
@@ -11,6 +11,7 @@ Workspace {
         "core/polish"
         "native/mic"
         "native/asr"
+        "native/asr_worker"
         "native/whisper"
         "native/qwen_asr"
         "native/asr_client"
@@ -38,6 +39,6 @@ Workspace {
         "app/windows"
     ]
     grants: [
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

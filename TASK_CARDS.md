@@ -51,7 +51,7 @@ No file passes 400 lines.
 
 ```text
 nounn/
-├─ workspace.blood        toolchain 0.0.25, members, grants
+├─ workspace.blood        toolchain 0.0.28, members, grants
 ├─ blood-lint.json        { "allow": ["unwired_export"] }  removed by A1
 ├─ AGENTS.md  CONTRACTS.md  contracts.lock
 ├─ PLAN.md  BLOOD_CHEATSHEET.md  TASK_CARDS.md
@@ -68,7 +68,8 @@ nounn/
 │  └─ store/  models/  polish/
 ├─ native/                the C ABI lives here
 │  ├─ mic/                nounn.mic         csrc/{voice_bridge.h, voice_mic.c, miniaudio.h}
-│  ├─ asr/                nounn.asr         the nounn-asr program, lib/ holds sherpa
+│  ├─ asr/                nounn.asr         recognizer and worker loop, lib/ holds sherpa
+│  ├─ asr_worker/         nounn.asr_worker  the nounn-asr program
 │  └─ asr_client/         nounn.asr_client  spawns nounn-asr
 ├─ os/
 │  ├─ net/                nounn.net         system curl
@@ -240,9 +241,9 @@ Allow a root `BLOCKED.md` report on any card but never mark a blocked handoff do
 **Gate**
 
 ```sh
-blood --version                                   # blood 0.0.25
+blood --version                                   # blood 0.0.28
 tools/fetch-native && tools/fetch-native          # second run downloads nothing
-git clone --depth 1 -b v0.0.25 https://github.com/anomalyco/blood /tmp/blood-src
+git clone --depth 1 -b v0.0.28 https://github.com/anomalyco/blood /tmp/blood-src
 cd /tmp/blood-src && blood run ui.checklist.main  # a window opens
 ```
 
@@ -290,11 +291,12 @@ Skipping a hash check.
 | `nounn.engine` | `core/engine` | `[]` | contracts, test: fakes |
 | `nounn.text` | `core/text` | `[]` | |
 | `nounn.session` | `core/session` | `[.Fs]`, required by audio | contracts, engine, text, polish, audio, test: fakes |
-| `nounn.store` | `core/store` | `[.Clock, .Fs, .Stdio]` | sql, sql.sqlite |
+| `nounn.store` | `core/store` | `[.Clock, .Fs, .Random, .Stdio]` | sql, sql.sqlite |
 | `nounn.models` | `core/models` | `[.Fs, .Process]` | contracts, test: fakes |
 | `nounn.polish` | `core/polish` | `[]` | contracts, test: fakes |
 | `nounn.mic` | `native/mic` | `[]` | contracts |
-| `nounn.asr` | `native/asr` | `[.Fs, .Stdio]` | contracts, audio. Entry `nounn.asr.main`. |
+| `nounn.asr` | `native/asr` | `[.Fs, .Stdio]` | contracts, audio |
+| `nounn.asr_worker` | `native/asr_worker` | `[.Fs, .Stdio]` | asr. Entry `nounn.asr_worker.main`. |
 | `nounn.asr_client` | `native/asr_client` | `[.Process, .Clock]` | contracts |
 | `nounn.net` | `os/net` | `[.Fs, .Process, .Clock]` | contracts, libarchive |
 | `nounn.linux.portal`, `nounn.linux.tray` | `os/linux/portal`, `os/linux/tray` | `[]` | contracts, libdbus |
@@ -1453,7 +1455,7 @@ No microphone and no model.
 Paste this, then the card, then `BLOOD_CHEATSHEET.md`.
 
 ```text
-You are implementing one task card in the `nounn` repository, written in Blood 0.0.25.
+You are implementing one task card in the `nounn` repository, written in Blood 0.0.28.
 Blood is a new language. It looks like Rust and is not Rust. Your memory of it is wrong.
 
 Before writing code:

@@ -14,7 +14,7 @@ priv fn schema() -> Vec<str> needs { sql.Db } fails { sql.Error } {
 }
 
 test "a new database reaches the latest version and migrating again changes nothing" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         assert user_version()? == 0
         migrate()?
         assert user_version()? == SCHEMA_VERSION
@@ -27,7 +27,7 @@ test "a new database reaches the latest version and migrating again changes noth
 }
 
 test "version one upgrades with every row kept" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         sql.tx_write { mut tx => v1(tx)? }?
         assert user_version()? == 1
         assert schema()? == ["history", "settings"]
@@ -48,7 +48,7 @@ test "version one upgrades with every row kept" {
 }
 
 test "a future or negative version is rejected and left alone" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql"PRAGMA user_version = 3".exec()?
         assert (try migrate()) == .Err(sql.Error.MigrationMismatch { version: 3 })
         assert user_version()? == 3 && schema()?.len() == 0
@@ -59,7 +59,7 @@ test "a future or negative version is rejected and left alone" {
 }
 
 test "a failed migration rolls back its tables and its version" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         sql.tx_write { mut tx => v1(tx)? }?
         let id = add_history(sample(1, "kept"))?
         // Takes the index name, so version two fails after creating its table.
@@ -75,7 +75,7 @@ test "a failed migration rolls back its tables and its version" {
 }
 
 test "history keeps quotes, emoji and every other field" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         let id = add_history(NewHistory {
             at_ms: 1_800_000_000_123, raw: TRICKY, final: "it's \"fine\" 🎙️", app: "", model: "it's", ms: 0
@@ -90,7 +90,7 @@ test "history keeps quotes, emoji and every other field" {
 }
 
 test "pages walk equal timestamps once each, newest first" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         // IDs 1 to 7. Insertion order differs from time order on purpose.
         for at in [20i64, 10, 20, 30, 20, 10, 20] { let _ = add_history(sample(at, "t"))? }
@@ -112,7 +112,7 @@ test "pages walk equal timestamps once each, newest first" {
 }
 
 test "the last page has no cursor, even when it is exactly full" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         assert list_history(2, .None)? == Page { rows: [], next: .None }
         for at in 1i64..=4 { let _ = add_history(sample(at, "t"))? }
@@ -125,7 +125,7 @@ test "the last page has no cursor, even when it is exactly full" {
 }
 
 test "deleting rows between pages neither skips nor repeats the rest" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         for _ in 0u64..6 { let _ = add_history(sample(9, "t"))? }
         let first = list_history(2, .None)?
@@ -142,7 +142,7 @@ test "deleting rows between pages neither skips nor repeats the rest" {
 }
 
 test "page size is clamped to 1 through 100" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         for at in 0i64..101 { let _ = add_history(sample(at, "t"))? }
         assert list_history(0, .None)?.rows.len() == 1
@@ -155,7 +155,7 @@ test "page size is clamped to 1 through 100" {
 }
 
 test "prune removes only rows strictly before the cutoff" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         for at in [-5i64, 99, 100, 100, 101] { let _ = add_history(sample(at, "t"))? }
         assert prune(-5)? == 0
@@ -169,7 +169,7 @@ test "prune removes only rows strictly before the cutoff" {
 }
 
 test "deleting history reports whether the row existed" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         let keep = add_history(sample(1, "keep"))?
         let gone = add_history(sample(1, "gone"))?
@@ -181,7 +181,7 @@ test "deleting history reports whether the row existed" {
 }
 
 test "settings round trip, overwrite and stay separate" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         assert get_setting("chord")? is .None
         set_setting("chord", "f9")?
@@ -197,7 +197,7 @@ test "settings round trip, overwrite and stay separate" {
 }
 
 test "rules insert, update, list by ID and delete" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         let a = save_rule(Rule { id: 0, from_text: "nounn", to_text: "Nounn", enabled: true })?
         let b = save_rule(Rule { id: 0, from_text: TRICKY, to_text: "🎙️", enabled: false })?
@@ -215,7 +215,7 @@ test "rules insert, update, list by ID and delete" {
 }
 
 test "updating a missing rule fails instead of inserting" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         migrate()?
         for id in [7i64, -1] {
             let result = try save_rule(Rule { id, from_text: "a", to_text: "b", enabled: true })

@@ -185,14 +185,14 @@ Start in the repository root.
 Install the [Ubuntu build dependencies from CI](.github/actions/linux-toolchain/action.yml) or their equivalents on your distribution.
 Both package formats need `patchelf` and `binutils`.
 Install `dpkg-dev` on Ubuntu or `rpm-build` on Fedora.
-The following commands use the pinned Blood 0.0.25 and wgpu-native v29.0.1.1 archives.
+The following commands use the pinned Blood 0.0.28 and wgpu-native v29.0.1.1 archives.
 
 ```sh
 python3 tools/fetch-native --ci-assets
 (
   cd vendor/native &&
-  sh install.sh --version 0.0.25 \
-    --archive "$PWD/blood-0.0.25-linux-x86_64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
+  sh install.sh --version 0.0.28 \
+    --archive "$PWD/blood-0.0.28-linux-x86_64.tar.gz" --checksums "$PWD/SHA256SUMS.txt"
 )
 export PATH="$HOME/.blood/bin:$PATH"
 sudo install -d /usr/local/include/webgpu
@@ -201,7 +201,7 @@ sudo install -m755 vendor/native/libwgpu_native.so /usr/local/lib/
 sudo ldconfig
 mkdir -p vendor/native/blood
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
-  cp "$HOME/.blood/toolchains/v0.0.25/$file" vendor/native/blood/
+  cp "$HOME/.blood/toolchains/v0.0.28/$file" vendor/native/blood/
 done
 python3 native/whisper/build-native
 blood pkg fetch
@@ -213,7 +213,7 @@ Build all six programs expected by [the package staging script](packaging/linux/
 mkdir -p dist/linux-x64
 blood build nounn.app.linux.main --release -o dist/linux-x64/nounn
 blood build nounn.linux.keys.main --release -o dist/linux-x64/nounn-keys
-blood build nounn.asr.main --release -o dist/linux-x64/nounn-asr
+blood build nounn.asr_worker.main --release -o dist/linux-x64/nounn-asr
 blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
 blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
 blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui
@@ -296,7 +296,7 @@ Nounn [does not restore the previous contents yet](app/linux/desk.blood#L62).
 ## Contributing
 
 - **[`PLAN.md`](PLAN.md)** - Complete architecture, wire protocol, process model, and OS findings.
-- **[`BLOOD_CHEATSHEET.md`](BLOOD_CHEATSHEET.md)** - Blood `0.0.25` syntax, linear types, and standard library guide.
+- **[`BLOOD_CHEATSHEET.md`](BLOOD_CHEATSHEET.md)** - Blood `0.0.28` syntax, linear types, and standard library guide.
 - **[`TASK_CARDS.md`](TASK_CARDS.md)** - Modular vertical work orders with strict ownership boundaries and `<= 400` line file caps.
 - **[`CONTRACTS.md`](CONTRACTS.md)** & **`contracts.lock`** - Frozen cross-layer wire types and C ABI hashes.
 - **[`docs/brand/BRAND.md`](docs/brand/BRAND.md)** - Logo, color, type and words.
@@ -326,4 +326,4 @@ Full provenance, upstream versions, and SHA-256 digests live in [`THIRD_PARTY.md
 - **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (Apache-2.0) - static ONNX Runtime speech recognition and int8 model conversions.
 - **[miniaudio](https://github.com/mackron/miniaudio)** (MIT-0) - zero-dependency cross-platform audio capture.
 - **[NVIDIA Parakeet TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** (CC-BY-4.0), **[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)** (Apache-2.0), **[Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny)** (MIT), and **[Silero VAD](https://github.com/snakers4/silero-vad)** (MIT).
-- **[Blood](https://github.com/anomalyco/blood)** (`0.0.25`, MIT) - native language, `wgpu` UI framework, `bsqlite`, and WebAssembly toolchain.
+- **[Blood](https://github.com/anomalyco/blood)** (`0.0.28`, MIT) - native language, `wgpu` UI framework, `bsqlite`, and WebAssembly toolchain.

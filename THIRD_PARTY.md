@@ -16,9 +16,9 @@ The Ubuntu and macOS workflows use `--ci-assets` to stage additional release inp
 | [sherpa-onnx 2.0.4 linux-arm64](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-aarch64-static-lib.tar.bz2) | Apache-2.0 | `c0bf26fb6bee71201992fed8b331d5788041f95c5a38697f10d4926787502916` |
 | [sherpa-onnx 2.0.4 macos-arm64](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2) | Apache-2.0 | `9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e` |
 | [sherpa-onnx 2.0.4 windows-x64](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2) | Apache-2.0 | `c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07` |
-| [Blood 0.0.25 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh) | MIT | `274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3` |
-| [Blood 0.0.25 Linux x64](https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz) | MIT | `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84` |
-| [Blood 0.0.25 macOS arm64](https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz) | MIT | `d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566` |
+| [Blood 0.0.28 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh) | MIT | `29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251` |
+| [Blood 0.0.28 Linux x64](https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz) | MIT | `6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b` |
+| [Blood 0.0.28 macOS arm64](https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz) | MIT | `67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1` |
 | [wgpu-native 29.0.1.1 Linux x64](https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip) | MIT or Apache-2.0 | `95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a` |
 | [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz) | MIT | `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445` |
 | [SPIRV-Headers, Vulkan SDK 1.4.341.0](https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.341.0.tar.gz) | [MIT, Khronos wording](docs/licenses/spirv-headers.txt) | `cab0a654c4917e16367483296b44cdb1d614e3120c721beafcd37e3a8580486c` |
@@ -73,13 +73,13 @@ The sherpa-onnx project quantized it to int8, and Nounn makes no further changes
 
 ## Blood and native dependencies
 
-The [Blood 0.0.25 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.25) includes its runtime, Unicode data and third-party notices.
+The [Blood 0.0.28 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.28) includes its runtime, Unicode data and third-party notices.
 Ship the following files verbatim from the distribution root, staged under `vendor/native/blood/` in CI.
 
 | File | SHA-256 |
 | --- | --- |
 | `LICENSE` | `b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021` |
-| `THIRD-PARTY-NOTICES.md` | `cd28d853c550438c5d757680e8db4dc43f82980d161c6e20ef9489913110eaab` |
+| `THIRD-PARTY-NOTICES.md` | `64e61d840d0c7d7ed629eccf392f2845a9e1ab32f03d3ea94bc3eb0575fc179d` |
 | `UNICODE-LICENSE.txt` | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
 
 The following versions and upstream input hashes come from [sherpa-onnx 2.0.4 build definitions](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/cmake) and [kaldifst's OpenFst definition](https://github.com/k2-fsa/kaldifst/blob/v1.9.2/cmake/openfst.cmake).

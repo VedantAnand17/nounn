@@ -85,16 +85,3 @@ fn serve() needs { std.sys.Stdio, VxAsr } fails { std.sys.IoError, std.Malformed
         }
     }
 }
-
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { VxAsr } {
-        if !abi_matches() {
-            std.sys.Stdio.eprintln("nounn-asr: voice_bridge ABI mismatch")
-            return 1
-        }
-        try { serve()?; 0 } catch {
-            std.Malformed { .. } => 1
-            std.sys.IoError { .. } => 1
-        }
-    }
-}

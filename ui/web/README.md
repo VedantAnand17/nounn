@@ -11,7 +11,7 @@ script.blood ──▶ nounn.contracts.Pill ──▶ nounn.ui.pill ─┐
 
 ## Build and open
 
-Needs Blood 0.0.25 and `wasm-ld` from LLVM.
+Needs Blood 0.0.28 and `wasm-ld` from LLVM.
 Run from the repository root, with `ui/web` in `workspace.blood` and `package.lock` up to date.
 
 ```sh

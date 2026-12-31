@@ -36,8 +36,8 @@ jobs:
         run: |
           packaging/windows/msvc.ps1
           $zip = "$env:RUNNER_TEMP\blood.zip"
-          curl.exe -q -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip -o $zip
-          if ((Get-FileHash $zip).Hash -ne '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914') { throw 'Blood checksum' }
+          curl.exe -q -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip -o $zip
+          if ((Get-FileHash $zip).Hash -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') { throw 'Blood checksum' }
           $root = "$env:RUNNER_TEMP\blood"
           Expand-Archive $zip $root
           "$root\bin" >> $env:GITHUB_PATH
@@ -113,7 +113,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory bin
           python native/whisper/build-native
-          blood build nounn.asr.main --release -o bin/nounn-asr.exe
+          blood build nounn.asr_worker.main --release -o bin/nounn-asr.exe
           blood build nounn.qwen_asr.main --release -o bin/nounn-qwen-asr.exe
           blood build nounn.whisper.main --release -o bin/nounn-whisper.exe
           blood build nounn.ui.app.main --release -o bin/nounn-ui.exe

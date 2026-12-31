@@ -62,7 +62,7 @@ Nounn needs a 64-bit Windows 10 or 11.
 
 Use an x64 MSVC developer prompt with LLVM, LLD, Ninja and CMake.
 Set `VULKAN_SDK` to build Whisper for the GPU.
-Blood 0.0.25 is still experimental on Windows.
+Blood 0.0.28 is still experimental on Windows.
 
 ```powershell
 blood pkg fetch

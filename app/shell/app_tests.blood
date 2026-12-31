@@ -96,7 +96,7 @@ bundle Fakes = {
 }
 
 /// The real catalog, with one model that counts as installed and is in use.
-fn stocked(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+fn stocked(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
     fails { nounn.models.StoreError, std.sys.IoError, std.Malformed, nounn.contracts.HostError } {
     let inventory = nounn.models.inventory(std.sys.Fs.read_text("core/models/models.json")?
         std.sys.Fs.read_text("core/models/archive-policy.json")?, false)?
@@ -238,7 +238,7 @@ fn App.turns(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mut
 fn bound() -> u64 needs { nounn.fakes.HotkeysCtl } { nounn.fakes.HotkeysCtl.chords().len() }
 
 /// A shelf whose shortcut only `nounn-keys` can take on Wayland.
-fn exclusive(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+fn exclusive(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
     fails { nounn.models.StoreError, std.sys.IoError, std.Malformed, nounn.contracts.HostError } {
     let shelf = stocked(dir)?
     errdefer std.sync.Shared.release_mutex(move shelf)

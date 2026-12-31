@@ -34,7 +34,7 @@ fn tokens(word: str) -> u64 {
 }
 
 /// Call it at the start and after every change of a rule.
-fn Library.write_prompt(l: Library) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn Library.write_prompt(l: Library) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
     let data = std.path.parent(l.root) ?? return
     let shown = l.shown() ?? { std.sys.Stdio.eprintln("nounn: could not read the dictionary"); return }
     std.sys.Fs.write_atomic("$data/$PROMPT_FILE", prompt(shown.rules)) ?? std.sys.Stdio.eprintln("nounn: could not write $data/$PROMPT_FILE")

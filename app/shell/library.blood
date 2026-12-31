@@ -57,7 +57,7 @@ priv fn with_field(s: nounn.contracts.Settings, field: std.json.Field) -> nounn.
 /// Settings that no longer decode are salvaged, not fatal. A model that has gone missing is forgotten.
 /// `first` is the shortcut of someone who has never chosen one.
 fn Library.open(move inventory: nounn.models.Inventory, root: str, move records: Records, first: str = FIRST_CHORD) -> Library
-    needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
     records.prepare()?
     let settings = first_settings(first)
     let salvaged = false
@@ -72,7 +72,7 @@ fn Library.open(move inventory: nounn.models.Inventory, root: str, move records:
 }
 
 /// Selects the model first, so that an uninstalled one changes nothing.
-fn Library.save(mut l: Library, next: nounn.contracts.Settings) needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+fn Library.save(mut l: Library, next: nounn.contracts.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
     let old = l.settings.active_model.clone()
     l.inventory.select(next.active_model) ?? fail .PermissionDenied
     try { l.records.save_settings(std.json.encode(next))? } catch {
@@ -89,13 +89,13 @@ fn Library.on_gpu(l: Library, id: str) -> Option<str> {
     if l.inventory.rows().any({ m => m.id == id && m.backend is .Whisper }) { .Some("${l.root}/$id") } else { .None }
 }
 
-fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+fn Library.shown(l: Library) -> Shown needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
     let before: Option<nounn.store.Cursor> = .None
     if l.before is .Some(c) { before = .Some(nounn.store.Cursor { at_ms: c.at_ms, id: c.id }) }
     l.records.show(l.limit, before)?
 }
 
-fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock } fails { nounn.contracts.HostError } {
+fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
     let Shown { page, rules } = l.shown()?
     l.revision += 1
     let next: Option<nounn.contracts.Cursor> = .None
@@ -112,7 +112,7 @@ fn Library.snapshot(mut l: Library) -> nounn.contracts.Snapshot needs { std.sys.
 }
 
 /// Never call these while holding the lock.
-pub layer AppStore(shelf: std.sync.Shared<std.sync.Mutex<Library>>): nounn.session.Store needs { std.sys.Fs, std.sys.Clock } {
+pub layer AppStore(shelf: std.sync.Shared<std.sync.Mutex<Library>>): nounn.session.Store needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     fn resolve(id: str) -> Option<nounn.contracts.ModelRef> {
         shelf.with_mutex { mut l =>
             let model = l.inventory.load(l.root, id) ?? return .None

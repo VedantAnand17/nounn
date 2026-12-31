@@ -6,7 +6,7 @@ Local push-to-talk dictation: hold a key, speak, and the text lands in the focus
 |---|---|
 | Name | `Nounn`, or `nounn` in commands, packages and paths |
 | License | MIT |
-| Language | Blood, pinned to `0.0.25` (tag commit `427981f4`) |
+| Language | Blood, pinned to `0.0.28` (tag commit `c3b7430d`) |
 | First target | Ubuntu 26.04, GNOME Wayland |
 | Companion files | [BLOOD_CHEATSHEET.md](BLOOD_CHEATSHEET.md) for syntax, [TASK_CARDS.md](TASK_CARDS.md) for work orders |
 
@@ -352,7 +352,7 @@ Discard suspect files, including corrupt cached copies.
 |---|---|
 | [sherpa v2.0.4 c-api.h](https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/sherpa-onnx/c-api/c-api.h) | `584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b` |
 | [miniaudio 0.11.26 miniaudio.h](https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h) | `6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e` |
-| [Blood v0.0.25 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh) | `274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3` |
+| [Blood v0.0.28 installer](https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh) | `29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251` |
 
 Other pins: miniaudio `0.11.26`, whisper.cpp `v1.9.6` (V0.2, its own worker, so ggml symbols never meet sherpa's).
 
@@ -588,11 +588,11 @@ sudo install -m644 wgpu/include/webgpu/webgpu.h wgpu/include/webgpu/wgpu.h /usr/
 sudo install -m755 wgpu/lib/libwgpu_native.so /usr/local/lib/
 sudo ldconfig
 
-curl -q --proto =https --max-time 60 -fsS -o blood-install.sh https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
-echo "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3  blood-install.sh" | sha256sum -c -
-sh blood-install.sh --version 0.0.25
+curl -q --proto =https --max-time 60 -fsS -o blood-install.sh https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
+echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  blood-install.sh" | sha256sum -c -
+sh blood-install.sh --version 0.0.28
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version   # blood 0.0.25
+blood --version   # blood 0.0.28
 ```
 
 `libclang-rt-21-dev` is for `blood test --asan`.

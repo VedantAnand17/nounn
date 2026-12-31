@@ -116,7 +116,7 @@ fn declare(s: Shell, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.every("tick", if nounn.ui.pill.visible(s.pill) { std.time.nanos(FRAME_NS) } else { std.time.millis(TICK_MS) }, .Tick)
     if s.main_open {
         sh.window_with(ui.app.MAIN, "Nounn", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size { w: nounn.ui.main.W, h: nounn.ui.main.H }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
+            kind: .Standard { initial_size: ui.Size { w: nounn.ui.main.W, h: nounn.ui.main.H }, min: .Some(ui.Size { w: 560.0, h: 400.0 }) }
             theme: .Light
             capacity: 1_024
         })

@@ -1,20 +1,20 @@
 Package {
     name: "nounn.app.linux"
     entry: "nounn.app.linux.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "nounn.contracts" }
-        Dep { name: "nounn.app.shell", caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "nounn.app.shell", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "nounn.engine" }
         Dep { name: "nounn.session", caps: [.Fs] }
         Dep { name: "nounn.text" }
-        Dep { name: "nounn.store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "nounn.store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "nounn.models", caps: [.Fs, .Process] }
         Dep { name: "nounn.polish" }
         Dep { name: "nounn.mic", allow_ffi: true }
         Dep { name: "nounn.asr_client", caps: [.Clock, .Process] }
         Dep { name: "nounn.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "nounn.linux.portal", allow_ffi: true }
         Dep { name: "nounn.linux.evdev", allow_ffi: true }
         Dep { name: "nounn.linux.x11", allow_ffi: true }

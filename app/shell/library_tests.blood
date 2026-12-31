@@ -20,7 +20,7 @@ fn put_model(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("$root/$TINY/one.bin", "abc")?
 }
 
-fn open_in(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock }
+fn open_in(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
     fails { nounn.models.StoreError, nounn.contracts.HostError } {
     let inventory = tiny()?
     // Like `main`, which carries on without the models that turn out damaged.
@@ -29,7 +29,7 @@ fn open_in(dir: str) -> std.sync.Shared<std.sync.Mutex<Library>> needs { std.sys
 }
 
 /// The settings that a first run with Right Alt finds.
-fn first_run(dir: str) -> (nounn.contracts.Settings, bool) needs { std.sys.Fs, std.sys.Clock } fails { nounn.models.StoreError, nounn.contracts.HostError } {
+fn first_run(dir: str) -> (nounn.contracts.Settings, bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.models.StoreError, nounn.contracts.HostError } {
     let l = Library.open(tiny()?, "$dir/models", Records { path: "$dir/nounn.db" }, "Alt_R")?
     (l.settings.clone(), l.salvaged)
 }

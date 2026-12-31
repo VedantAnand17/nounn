@@ -1,8 +1,8 @@
-# Blood 0.0.25 cheat sheet
+# Blood 0.0.28 cheat sheet
 
 For anyone, human or model, writing Blood for `nounn`.
 Every Blood block marked **ran** passed `blood test`; **checked** passed `blood check`.
-Both used the 0.0.25 release.
+Both used the 0.0.28 release.
 
 See [PLAN.md](PLAN.md) for the design and [TASK_CARDS.md](TASK_CARDS.md) for the work.
 
@@ -27,14 +27,15 @@ See [PLAN.md](PLAN.md) for the design and [TASK_CARDS.md](TASK_CARDS.md) for the
 | `blood test --engine vm` | Pure tests without Clang. Tests using `Mutex`, C or real services need native. |
 | `blood test --asan native/mic` | Address sanitizer, for packages with C |
 | `blood lint` | Warnings exit 1. Advice exits 0. |
-| `blood run app.main` | Build and run |
-| `blood build app.main -o app` | Build. `--dev` is faster to compile. |
+| `blood run nounn.app.linux.main` | Build and run an entry point |
+| `blood build nounn.app.linux.main -o nounn` | Build. `--dev` is faster to compile. Never use `-o app`, because `app/` is a folder here. |
 | `blood map --sig 'audio.Ring*'` | Signatures by name or glob |
 | `blood show --docs ui.Window.open` | Docs for one symbol. `--callers` lists uses. |
 | `blood pkg lock` then `blood pkg fetch` | Manifest owners only, after changing dependencies. Commit `package.lock`. |
 
-Run these inside the workspace.
-Outside one they fail with `no Blood workspace or package found`.
+`blood guide`, `blood toolchain`, `blood new`, `blood pkg search` and `blood run file.blood` for a single script work in any folder.
+The other commands above need a `workspace.blood` or `package.blood` in the current folder or above it.
+Without one they fail with `no Blood workspace or package found` or `manifest missing`.
 
 ---
 
@@ -80,10 +81,10 @@ A workspace member with no `.blood` source besides its manifest is an error, so 
 
 ```blood
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.28"
     members: ["contracts", "fakes", "core/engine", "native/mic"]
     grants: [
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }
 ```
@@ -124,15 +125,15 @@ deps: [
     Dep { name: "audio", source: .Blood, caps: [.Fs] }
     Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     Dep { name: "sql", source: .Blood, caps: [.Clock] }
-    Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     Dep { name: "ui.app", source: .Blood, allow_ffi: true }
 ]
 grants: [
-    Grant { via: ["http", "schedule"], caps: [.Clock] }
-    Grant { via: ["http", "tls"], caps: [.Fs] }
-    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-    Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+    Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+    Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 ]
 ```
 
@@ -321,7 +322,7 @@ pub fn NativeMic.close(move m: NativeMic) needs { VxMic } {
 ```blood
 test "samples come back in order and overflow is counted" {
     provide { VxMic } {
-        let m = NativeMic.open("")?
+        let m = NativeMic.open("test")?
         defer NativeMic.close(move m)
         let pcm: Vec<f32> = [0.1, 0.2, 0.3]
         assert VxMic.test_push(m.handle, pcm) == 3
@@ -726,7 +727,7 @@ fn save(text: str) needs { sql.Db } fails { sql.Error } {
 }
 
 test "storage" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } { save("hello")? }
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { save("hello")? }
 }
 ```
 
@@ -818,5 +819,5 @@ Handle it: `std.tasks.sleep(std.time.millis(20)) ?? ()`.
 | `ui.desktop` on Linux | Returns `Unsupported` | D-Bus |
 | `unwired_export` lint | Fails packages with no caller yet | Allowed in `blood-lint.json` until card A1 |
 | `-Werror` with a `BLOOD_CC` wrapper that adds linker flags | Every C file fails | Put linker flags in the manifest, not in the wrapper |
-| Docs from the `dev` branch | `dev` already differs from 0.0.25 | Read tag `v0.0.25`, or `blood guide` |
+| Docs from the `dev` branch | `dev` already differs from 0.0.28 | Read tag `v0.0.28`, or `blood guide` |
 | Keywords inside paths | `test` is a keyword | Write `std.r#test.TempDir` |
