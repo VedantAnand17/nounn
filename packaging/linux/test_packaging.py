@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +82,7 @@ def tree(root):
     return {str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir()}
 
 
+@unittest.skipUnless(sys.platform == "linux", "Linux packaging tests require Linux")
 class Packaging(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

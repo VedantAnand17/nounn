@@ -49,6 +49,9 @@ jobs:
           elif [[ "$BASE_SHA" == 0461b818d094bf2f1b5e77408e47db2d53244b2f && "$GITHUB_EVENT_NAME" == push ]]; then
             # That tree still has the old product name, so its checker rejects this one. Bootstrap only on main.
             NOUNN_CARD=Main setpriv --bounding-set=-dac_override,-dac_read_search python3 tools/gate
+          elif [[ "$BASE_SHA" == 923ac24058682ac59f7af974dfc70eae22a35d41 && "$GITHUB_EVENT_NAME" == push ]]; then
+            # The 0.0.25 tree predates native/asr_worker and the 0.0.28 gate. Bootstrap only on main.
+            NOUNN_CARD=Main setpriv --bounding-set=-dac_override,-dac_read_search python3 tools/gate
           else
             for file in gate owns.py boundaries.py cards.json; do
               git show "$BASE_SHA:tools/$file" > "$trusted/$file"

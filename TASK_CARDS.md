@@ -1386,7 +1386,7 @@ Benchmark sherpa on CPU before any Metal work.
 **Scope** - install LLVM/LLD, MSVC C++ Build Tools and the Windows SDK.
 Use an x64 developer shell.
 Create the app and platform members with compiling stubs and F1's production dependencies.
-Does `ui.checklist` run on 0.0.25?
+Does `ui.checklist` run on 0.0.28?
 Does static sherpa (`win-x64-static-MD-Release-lib`) link?
 Set up `nounn-win-probe.exe`, a console program for W1.
 
