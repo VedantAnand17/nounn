@@ -1,7 +1,6 @@
 #!/bin/sh
 # Usage: verify.sh PACKAGE VERSION
 # Install a .deb, .rpm or .AppImage in a disposable container, check it and remove it again.
-# Does not cover the `nounn-ui --headless-render` comparison: its approved image is not in fixtures/ui yet.
 set -eu
 
 if [ "${1:-}" != --inside ]; then
@@ -40,6 +39,32 @@ pinned() {
     grep -qF "\"sha256\": \"$hash\"" /src/tools/native-pins.json
 }
 gone() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+libraries() {
+    report=$(LC_ALL=C ldd "$1" 2>&1) || { echo "$report" >&2; return 1; }
+    case $report in
+        *"not found"*) echo "$report" >&2; return 1 ;;
+    esac
+}
+render() {
+    set -- /usr/share/vulkan/icd.d/lvp_icd*.json
+    [ -f "$1" ] || { echo "verify: missing Lavapipe Vulkan driver" >&2; return 1; }
+    runtime=$(mktemp -d) || return 1
+    png=$runtime/listening.png
+    XDG_RUNTIME_DIR=$runtime VK_DRIVER_FILES=$1 timeout 60 "$prefix/usr/bin/nounn-ui" \
+        --headless-render "$png" --frames 2 || return 1
+    python3 - /src/fixtures/ui/pill/listening.png "$png" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+with Image.open(sys.argv[1]) as expected, Image.open(sys.argv[2]) as actual:
+    if actual.size != expected.size or actual.mode != expected.mode:
+        sys.exit(f"unexpected pill format: {actual.size} {actual.mode}")
+    # Lavapipe rounds color blends up to two levels differently from the GPU.
+    delta = [high for low, high in ImageChops.difference(expected, actual).getextrema()]
+    if max(delta[:3]) > 2 or delta[3] != 0:
+        sys.exit(f"pill differs from listening.png: maximum RGBA differences {delta}")
+PY
+}
 
 case $kind in
     deb)
@@ -65,11 +90,7 @@ esac
 
 for name in nounn nounn-keys nounn-asr nounn-whisper nounn-qwen-asr nounn-ui; do
     check "$name is root:root 755" meta "/usr/bin/$name" 755
-    if ldd "$prefix/usr/bin/$name" | grep 'not found'; then
-        fail "$name libraries resolve"
-    else
-        ok "$name libraries resolve"
-    fi
+    check "$name libraries resolve" libraries "$prefix/usr/bin/$name"
 done
 
 run=nounn
@@ -82,7 +103,10 @@ esac
 
 check "Silero model matches its pin" pinned /usr/share/nounn/silero_vad.onnx
 check "models.json matches the source" same core/models/models.json /usr/share/nounn/models.json
-check "the window font matches the source" same ui/fonts/FamiljenGrotesk-Regular.ttf /usr/share/nounn/fonts/FamiljenGrotesk-Regular.ttf
+for weight in Regular SemiBold Bold; do
+    font=FamiljenGrotesk-$weight.ttf
+    check "$font matches the source" same "ui/fonts/$font" "/usr/share/nounn/fonts/$font"
+done
 check "archive-policy.json matches the source" \
     same core/models/archive-policy.json /usr/share/nounn/archive-policy.json
 for name in 70-nounn-evdev.rules 71-nounn-uinput.rules; do
@@ -101,6 +125,15 @@ for name in blood/LICENSE blood/THIRD-PARTY-NOTICES.md blood/UNICODE-LICENSE.txt
     onnxruntime/ThirdPartyNotices.txt; do
     check "$name is installed" [ -s "$prefix$licenses/$name" ]
 done
+
+# Install test-only dependencies after ldd so they cannot mask a missing library.
+case $kind in
+    rpm) quiet dnf install -y --setopt=install_weak_deps=False mesa-vulkan-drivers \
+        google-noto-sans-fonts dejavu-sans-fonts python3-pillow ;;
+    *) quiet apt-get install -y --no-install-recommends mesa-vulkan-drivers \
+        fonts-noto-core fonts-dejavu-core python3-pil ;;
+esac
+check "nounn-ui headless render matches listening.png" render
 
 if [ "$kind" = appimage ]; then
     check "nounn-asr fallback path reaches the Silero model" \

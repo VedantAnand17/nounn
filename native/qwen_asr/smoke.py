@@ -7,6 +7,7 @@ import re
 import signal
 import struct
 import subprocess
+import sys
 import time
 import wave
 from pathlib import Path
@@ -55,6 +56,9 @@ def fixture(name: str, session: int) -> tuple[bytes, float]:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        sys.exit("The Qwen worker smoke test requires os.wait4 and signal.alarm.")
+    signal.alarm(120)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("model", type=Path)
@@ -116,5 +120,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    signal.alarm(120)
     main()

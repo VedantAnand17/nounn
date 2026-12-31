@@ -18,9 +18,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE.parent / "linux"))
-
-from stage import notices, pinned, read
+sys.path.insert(0, str(HERE.parent))
+try:
+    from linux.stage import notices, pinned, read
+finally:
+    sys.path.pop(0)
 
 # The helpers first: the app's signature covers them.
 PROGRAMS = ("nounn-ui", "nounn-asr", "nounn-whisper", "nounn-qwen-asr", "nounn")

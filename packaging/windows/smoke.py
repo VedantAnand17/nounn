@@ -19,6 +19,9 @@ from pathlib import Path
 
 from audit import audit
 
+if sys.platform != "win32":
+    sys.exit("The Windows smoke test requires Windows.")
+
 NEW_CONSOLE = (
     0x10  # What Explorer does for a console program. A GUI program ignores it.
 )

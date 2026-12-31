@@ -6,8 +6,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import stage
+if TYPE_CHECKING or __package__:
+    from . import stage
+else:
+    import stage
 
 HERE = Path(__file__).resolve().parent
 VERSION = "0.2.0"
