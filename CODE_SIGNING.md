@@ -4,7 +4,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 **Status: not active yet.**
 Signing starts with the first release after SignPath Foundation approves Nounn.
-Every release before that, including 0.2.0, is unsigned.
+Every release before that, including 0.2.1, is unsigned.
 
 ## What is signed
 

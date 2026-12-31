@@ -43,17 +43,17 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
 
 ## Install
 
-[**Download Nounn 0.2.0**](https://github.com/VedantAnand17/nounn/releases/latest) for your system.
+[**Download Nounn 0.2.1**](https://github.com/VedantAnand17/nounn/releases/latest) for your system.
 
 | System | Download |
 | --- | --- |
-| Ubuntu 26.04, x86-64 | [`nounn_0.2.0_amd64.deb`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn_0.2.0_amd64.deb) |
-| Fedora 44, x86-64 | [`nounn-0.2.0-1.fc44.x86_64.rpm`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-1.fc44.x86_64.rpm) |
-| Other Linux with glibc 2.43 or newer, x86-64 | [`nounn-0.2.0-x86_64.AppImage`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-x86_64.AppImage) |
-| macOS 15 or later, Apple Silicon | [`nounn-0.2.0-macos-arm64.dmg`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-macos-arm64.dmg) or [`.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-macos-arm64.zip) |
-| Windows 10 or 11, x64 | [`nounn-0.2.0-windows-x64.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/nounn-0.2.0-windows-x64.zip) |
+| Ubuntu 26.04, x86-64 | [`nounn_0.2.1_amd64.deb`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn_0.2.1_amd64.deb) |
+| Fedora 44, x86-64 | [`nounn-0.2.1-1.fc44.x86_64.rpm`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-1.fc44.x86_64.rpm) |
+| Other Linux with glibc 2.43 or newer, x86-64 | [`nounn-0.2.1-x86_64.AppImage`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-x86_64.AppImage) |
+| macOS 15 or later, Apple Silicon | [`nounn-0.2.1-macos-arm64.dmg`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.dmg) or [`.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.zip) |
+| Windows 10 or 11, x64 | [`nounn-0.2.1-windows-x64.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-windows-x64.zip) |
 
-Check a download against [`SHA256SUMS.txt`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.0/SHA256SUMS.txt).
+Check a download against [`SHA256SUMS.txt`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/SHA256SUMS.txt).
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS.txt
@@ -225,12 +225,12 @@ Run the pair of commands for your distribution.
 
 ```sh
 # Ubuntu 26.04
-packaging/linux/build-deb.sh 0.2.0 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/nounn_0.2.0_amd64.deb
+packaging/linux/build-deb.sh 0.2.1 dist/linux-x64 dist/packages
+sudo apt install ./dist/packages/nounn_0.2.1_amd64.deb
 
 # Fedora 44
-packaging/linux/build-rpm.sh 0.2.0 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/nounn-0.2.0-1.fc44.x86_64.rpm
+packaging/linux/build-rpm.sh 0.2.1 dist/linux-x64 dist/packages
+sudo dnf install ./dist/packages/nounn-0.2.1-1.fc44.x86_64.rpm
 ```
 
 ## Speech models
