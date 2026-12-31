@@ -9,7 +9,7 @@ from pathlib import Path
 
 import bundle
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 EXPECTED = {
     "Info.plist",
     "MacOS/nounn",

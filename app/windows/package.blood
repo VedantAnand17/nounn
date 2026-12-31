@@ -1,6 +1,6 @@
 Package {
     name: "nounn.app.windows"
-    version: "0.2.0"
+    version: "0.2.1"
     windows: Windows { product: "Nounn" }
     entry: "nounn.app.windows.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]

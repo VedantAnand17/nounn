@@ -1,6 +1,6 @@
 Package {
     name: "nounn.qwen_asr"
-    version: "0.2.0"
+    version: "0.2.1"
     windows: Windows { product: "Nounn" }
     entry: "nounn.qwen_asr.main"
     caps: [.Fs, .Stdio]

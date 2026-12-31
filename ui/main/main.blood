@@ -3,7 +3,7 @@ namespace nounn.ui.main
 
 pub const W: f32 = 760.0
 pub const H: f32 = 520.0
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.2.1"
 const NAV_W: f32 = 156.0
 const NAV_PAD: f32 = 12.0
 

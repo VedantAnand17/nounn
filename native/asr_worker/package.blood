@@ -1,6 +1,6 @@
 Package {
     name: "nounn.asr_worker"
-    version: "0.2.0"
+    version: "0.2.1"
     windows: Windows { product: "Nounn" }
     entry: "nounn.asr_worker.main"
     caps: [.Fs, .Stdio]

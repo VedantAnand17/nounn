@@ -1,7 +1,7 @@
 /// What every `nounn` does before its main loop: find its files, talk to another one, open the shelf.
 namespace nounn.app.shell
 
-const VERSION: str = "0.2.0"
+const VERSION: str = "0.2.1"
 pub const DATABASE: str = "nounn: cannot open the database"
 const USAGE: str = "usage: nounn [--version | --open | --toggle | --start | --stop | --cancel | --quit]\n\nWithout a flag, Nounn starts, or opens Settings if it is already running."
 
