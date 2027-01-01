@@ -21,6 +21,8 @@ env:
 
 jobs:
   build:
+    env:
+      BLOOD_CPU: x86-64-v2
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +90,6 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory bin
           blood build nounn.app.windows.main --release -o bin/nounn.exe
-          editbin /NOLOGO /SUBSYSTEM:WINDOWS bin/nounn.exe
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.suite == 'net'
         with:
@@ -114,17 +115,15 @@ jobs:
           New-Item -ItemType Directory bin
           python native/whisper/build-native
           blood build nounn.asr_worker.main --release -o bin/nounn-asr.exe
-          blood build nounn.qwen_asr.main --release -o bin/nounn-qwen-asr.exe
           blood build nounn.whisper.main --release -o bin/nounn-whisper.exe
           blood build nounn.ui.app.main --release -o bin/nounn-ui.exe
-          editbin /NOLOGO /SUBSYSTEM:WINDOWS bin/nounn-ui.exe
           python -m unittest discover -s packaging/windows
       - name: Test speech workers
         if: matrix.suite == 'workers'
         run: |
           # The immutable Whisper ABI test opens /dev/null as a readable non-model.
           New-Item -ItemType File -Path "$((Get-Location).Drive.Name):\dev\null" -Force
-          blood test --skip-tag model native/mic native/whisper native/asr native/qwen_asr
+          blood test --skip-tag model native/mic native/whisper native/asr native/asr_worker
       - name: Test Whisper without the Vulkan loader
         if: matrix.suite == 'workers'
         run: |
@@ -151,9 +150,9 @@ jobs:
     needs: build
     runs-on: windows-latest
     # A maintainer has to approve each signing request, so a signed release waits for them.
-    timeout-minutes: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' && 270 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' && 350 || 30 }}
     env:
-      SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      SIGN: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -167,54 +166,83 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-assets
-      # Only our own programs. The Visual C++ libraries keep Microsoft's signatures.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        id: unsigned
-        with:
-          name: windows-unsigned-exes
-          path: |
-            bin/nounn.exe
-            bin/nounn-ui.exe
-            bin/nounn-asr.exe
-            bin/nounn-whisper.exe
-            bin/nounn-qwen-asr.exe
-          if-no-files-found: error
-          overwrite: true
       - name: Read the version
         id: version
         run: '"version=$(python tools/version)" >> $env:GITHUB_OUTPUT'
       - name: Sign the programs with SignPath
         if: env.SIGN == 'true'
-        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        uses: ./.github/actions/windows-sign
         with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'nounn' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          parameters: |
-            version: "${{ steps.version.outputs.version }}"
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 14400
-          output-artifact-directory: signed
-      - name: Check the signatures and take the signed programs
-        if: env.SIGN == 'true'
-        run: |
-          $programs = (Get-ChildItem bin/*.exe).Name
-          $signed = (Get-ChildItem signed -Recurse -File).Name
-          if (Compare-Object $programs $signed) { throw "SignPath returned $signed" }
-          foreach ($name in $programs) {
-            $signature = Get-AuthenticodeSignature "signed/$name"
-            $signer = $signature.SignerCertificate.Subject
-            "$name is $($signature.Status), signed by $signer"
-            if ($signature.Status -ne 'Valid') { throw "${name}: $($signature.StatusMessage)" }
-            if ($signer -notmatch '(^|, )CN=SignPath Foundation(,|$)') { throw "$name has another signer" }
-          }
-          Copy-Item signed/*.exe bin -Force
+          folder: bin
+          kind: exes
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          version: ${{ steps.version.outputs.version }}
       - name: Activate MSVC x64
         run: packaging/windows/msvc.ps1
       - name: Stage and verify the portable ZIP
         run: python packaging/windows/build-zip.py bin dist
+      - name: Use the verified ZIP payload for the installer
+        run: |
+          $zip = Get-Item dist/*.zip
+          Expand-Archive $zip.FullName payload
+          $source = (Resolve-Path "payload/$($zip.BaseName)").Path
+          "SOURCE_DIR=$source" >> $env:GITHUB_ENV
+          python tools/perf_gate.py sizes windows "$source"
+      - name: Generate the uninstaller for SignPath
+        if: env.SIGN == 'true'
+        run: packaging/windows/build-installer.ps1 -SourceDir $env:SOURCE_DIR -AppVersion ${{ steps.version.outputs.version }} -PrepareEngineDir engine
+      - name: Sign the uninstaller
+        if: env.SIGN == 'true'
+        uses: ./.github/actions/windows-sign
+        with:
+          folder: engine
+          kind: uninstaller
+          configuration: ${{ vars.SIGNPATH_UNINSTALLER_CONFIGURATION || 'uninstaller' }}
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          version: ${{ steps.version.outputs.version }}
+      - name: Build the per-user installer
+        run: |
+          $options = @{}
+          if ($env:SIGN -eq 'true') { $options.SignedEngineDir = 'engine' }
+          packaging/windows/build-installer.ps1 -SourceDir $env:SOURCE_DIR -AppVersion ${{ steps.version.outputs.version }} @options
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: ./.github/actions/windows-sign
+        with:
+          folder: dist
+          kind: installer
+          configuration: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION || 'installer' }}
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          version: ${{ steps.version.outputs.version }}
+      - name: Install, verify and uninstall under a temporary profile
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $setup = Get-Item dist/nounn-*-windows-x64-setup.exe
+          $root = (New-Item -ItemType Directory "$env:RUNNER_TEMP\installer smoke").FullName
+          $env:LOCALAPPDATA = "$root\Local"
+          $target = "$root\Programs\Nounn"
+          $data = New-Item -ItemType Directory "$env:LOCALAPPDATA\Nounn"
+          Set-Content "$data\keep.txt" 'user data'
+          $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $install = Start-Process $setup.FullName -ArgumentList "$silent /DIR=`"$target`"" -Wait -PassThru
+          if ($install.ExitCode) { throw "Setup exited $($install.ExitCode)" }
+          $uninstall = Get-Item "$target\uninstall\unins000.exe"
+          try {
+            if ($env:SIGN -eq 'true' -and (Get-AuthenticodeSignature $uninstall.FullName).Status -ne 'Valid') {
+              throw 'Invalid uninstaller signature'
+            }
+            python packaging/windows/audit.py "$target"
+            python -c "import subprocess,sys; assert subprocess.check_output([sys.argv[1], '--version'], text=True).strip() == 'nounn ${{ steps.version.outputs.version }}'" "$target\nounn.exe"
+            foreach ($file in Get-ChildItem $env:SOURCE_DIR -Recurse -File) {
+              $installed = Join-Path $target ([IO.Path]::GetRelativePath($env:SOURCE_DIR, $file.FullName))
+              if ((Get-FileHash $installed).Hash -ne (Get-FileHash $file.FullName).Hash) { throw "Mismatch in $installed" }
+            }
+          } finally {
+            $remove = Start-Process $uninstall.FullName -ArgumentList $silent -Wait -PassThru
+            if ($remove.ExitCode) { throw "Uninstall exited $($remove.ExitCode)" }
+          }
+          if (Test-Path "$target\nounn.exe") { throw 'Uninstall left the program behind' }
+          if ((Get-Content "$data\keep.txt") -ne 'user data') { throw 'Uninstall damaged user data' }
       - name: Take away the Vulkan loader
         run: packaging/windows/hide-vulkan.ps1
       - name: Audit the packaged programs and run them like a user
@@ -224,5 +252,6 @@ jobs:
           name: nounn-windows-x64
           path: |
             dist/*.zip
+            dist/nounn-*-windows-x64-setup.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error

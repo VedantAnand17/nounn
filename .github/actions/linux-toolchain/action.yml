@@ -11,12 +11,15 @@ runs:
       run: |
         apt-get update
         apt-get install -y --no-install-recommends \
-          ca-certificates git curl python3 build-essential clang lld libclang-rt-21-dev \
+          ca-certificates git curl openssl python3 build-essential clang-20 lld-20 libclang-rt-20-dev \
           libwayland-dev libxkbcommon-dev libharfbuzz-dev libxcb-randr0-dev \
           libdbus-1-dev libsystemd-dev libarchive-dev libxtst-dev libx11-dev libxcb1-dev \
           libfreetype-dev libfontconfig1-dev fonts-dejavu-core pkg-config \
           xvfb xauth x11-utils dbus-daemon mesa-vulkan-drivers libvulkan1 \
           cmake glslc libvulkan-dev
+        for tool in clang clang++ lld ld.lld; do
+          ln -sf "/usr/bin/$tool-20" "/usr/local/bin/$tool"
+        done
     - name: Fetch pinned downloads and check offline reuse
       shell: bash
       run: |

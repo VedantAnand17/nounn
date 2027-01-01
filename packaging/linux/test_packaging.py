@@ -20,7 +20,6 @@ EXPECTED = {
     "usr/bin/nounn",
     "usr/bin/nounn-keys",
     "usr/bin/nounn-asr",
-    "usr/bin/nounn-qwen-asr",
     "usr/bin/nounn-ui",
     "usr/bin/nounn-whisper",
     "usr/lib/systemd/user/nounn.service",
@@ -98,6 +97,23 @@ class Packaging(unittest.TestCase):
 
     def test_layout(self):
         self.assertEqual(tree(self.root), EXPECTED)
+
+    def test_glibc_floor_in_nested_library(self):
+        # Change only the version string, without executing the resulting ELF.
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / "private/library.so"
+            library.parent.mkdir()
+            data = (self.root / "usr/lib/nounn/libwgpu_native.so").read_bytes()
+            self.assertIn(b"GLIBC_2.28", data)
+            for version in (b"2.39", b"2.40"):
+                library.write_bytes(data.replace(b"GLIBC_2.28", b"GLIBC_" + version))
+                if version == b"2.39":
+                    stage.audit_elf(Path(tmp))
+                else:
+                    with self.assertRaisesRegex(
+                        ValueError, r"library.so requires GLIBC_2\.40"
+                    ):
+                        stage.audit_elf(Path(tmp))
 
     def test_desktop_identity(self):
         share = self.root / "usr/share"

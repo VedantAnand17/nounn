@@ -9,6 +9,8 @@ Needs strip, patchelf and the inputs from `tools/fetch-native --ci-assets`.
 
 import hashlib
 import json
+import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -21,7 +23,6 @@ PROGRAMS = (
     "nounn-keys",
     "nounn-asr",
     "nounn-whisper",
-    "nounn-qwen-asr",
     "nounn-ui",
 )
 BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
@@ -96,6 +97,39 @@ def assets(root):
     return files
 
 
+def audit_elf(root):
+    """Inspect dependencies, excluding versions a shared library defines itself."""
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        report = subprocess.check_output(
+            ["readelf", "--wide", "--version-info", path],
+            env=dict(os.environ, LC_ALL="C"),
+            text=True,
+        )
+        maxima = {"GLIBC": (), "GLIBCXX": ()}
+        needs = False
+        for line in report.splitlines():
+            if line.startswith("Version "):
+                needs = line.startswith("Version needs section")
+            if needs and (
+                match := re.search(r"Name: (GLIBC(?:XX)?)_(\d+(?:\.\d+)+)\b", line)
+            ):
+                lib, version = match.groups()
+                maxima[lib] = max(maxima[lib], tuple(map(int, version.split("."))))
+        print(
+            path.relative_to(root),
+            *(f"{k}_{'.'.join(map(str, v)) or 'none'}" for k, v in maxima.items()),
+        )
+        if maxima["GLIBC"] > (2, 39):
+            raise ValueError(
+                f"{path} requires GLIBC_{'.'.join(map(str, maxima['GLIBC']))} above 2.39"
+            )
+
+
 def stage(bins, out, root=ROOT):
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"{out} is not empty")
@@ -117,6 +151,7 @@ def stage(bins, out, root=ROOT):
     # Blood's ui package links with /usr/local/lib. This works at any install prefix.
     rpath = ["patchelf", "--set-rpath", "$ORIGIN/../lib/nounn"]
     subprocess.run([*rpath, out / "usr/bin/nounn-ui"], check=True)
+    audit_elf(out)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 Nounn for Windows x64
 
-1. Extract the entire ZIP to a folder in your user profile.
+1. Run the setup EXE to install Nounn for your account without administrator access.
+   It adds Nounn to the Start menu. For a portable copy, extract the whole ZIP instead.
 2. Start nounn.exe. Keep the other files and folders beside it.
    Windows SmartScreen may stop a build that is not signed. Choose "More info", then "Run anyway".
    On Windows 11, Smart App Control may block it too, and cannot allow a single app.
@@ -28,12 +29,14 @@ nounn.exe --help lists the commands. nounn.exe --quit stops Nounn.
 
 To remove Nounn
 
-Quit Nounn and delete its folder. Delete %LOCALAPPDATA%\Nounn too.
-It holds your settings, history and downloaded models.
+Quit Nounn and uninstall it from Settings, Apps. For a portable copy, delete its folder.
+Your settings, history and downloaded models remain in %LOCALAPPDATA%\Nounn.
+Delete that folder only if you want to erase them.
 
 Requirements
 
-A 64-bit Windows 10 or 11. The Microsoft Visual C++ runtime is included.
+Nounn, Parakeet and Moonshine run on Windows 10 or 11 with an x86-64-v2 processor (including SSE4.2).
+The Microsoft Visual C++ runtime is included.
+Whisper also requires AVX2, FMA, BMI2 and F16C.
 Whisper uses the graphics card through Vulkan if its driver offers it, and the processor otherwise.
-Whisper needs a processor with AVX2, FMA, BMI2 and F16C.
 Model downloads use the curl.exe supplied with Windows.

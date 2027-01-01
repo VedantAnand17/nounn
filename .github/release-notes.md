@@ -5,20 +5,19 @@ Nounn recognizes speech on your own computer and needs no account.
 
 | System | File |
 | --- | --- |
-| Ubuntu 26.04, x86-64 | `nounn_@VERSION@_amd64.deb` |
+| Ubuntu 24.04 or later, x86-64 | `nounn_@VERSION@_amd64.deb` |
 | Fedora 44, x86-64 | `nounn-@VERSION@-1.fc44.x86_64.rpm` |
-| Other Linux with glibc 2.43 or newer, x86-64 | `nounn-@VERSION@-x86_64.AppImage`, after `chmod +x` |
+| Other Linux with glibc 2.39 or newer, x86-64 | `nounn-@VERSION@-x86_64.AppImage`, after `chmod +x` |
 | macOS 15 or later, Apple Silicon | `nounn-@VERSION@-macos-arm64.dmg`, or the `.zip` |
-| Windows 10 or 11, x64 | `nounn-@VERSION@-windows-x64.zip` |
+| Windows 10 or 11, x64 | `nounn-@VERSION@-windows-x64-setup.exe` or the portable `.zip` |
+
+On Linux and Windows, Nounn, Parakeet and Moonshine require an x86-64-v2 processor with SSE4.2.
+Whisper also requires AVX2, FMA, BMI2 and F16C on these platforms.
 
 ### First start on macOS and Windows
 
-These builds are not signed by a registered developer, so the system stops the first start.
-
-- **macOS** - Open Nounn once and close the warning. Then choose Open Anyway in System Settings, Privacy & Security.
-- **Windows** - Extract the whole ZIP and start `nounn.exe`. In the SmartScreen warning choose More info, then Run anyway. On Windows 11, Smart App Control may block it too, and it cannot allow a single app.
-
-See the [code signing policy](https://github.com/VedantAnand17/nounn/blob/main/CODE_SIGNING.md) for the plan to sign the Windows programs through SignPath Foundation.
+- **macOS** - Drag Nounn to Applications. For an ad hoc build, macOS may ask you to approve it under System Settings, Privacy & Security.
+- **Windows** - Run the installer for your account or extract the whole ZIP and start `nounn.exe`. SmartScreen may warn about unsigned builds.
 
 ### What has been tested
 

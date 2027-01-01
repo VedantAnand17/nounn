@@ -1,10 +1,10 @@
 #!/bin/sh
-# Usage: verify.sh PACKAGE VERSION
+# Usage: verify.sh PACKAGE VERSION [--signed]
 # Install Nounn.app from a .dmg or .zip into a temporary folder, check it, start it and quit it again.
 # Does not cover the microphone, the shortcut and pasting: they need permissions that only a person can give.
 set -eu
 
-[ $# -eq 2 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --signed ]; } || { sed -n '2,3p' "$0" >&2; exit 2; }
 package=$1 version=$2
 # A socket path holds 103 bytes at most, too few for the usual $TMPDIR.
 work=$(mktemp -d /tmp/nounn.XXXXXX)
@@ -22,8 +22,22 @@ same() { # DESCRIPTION EXPECTED ACTUAL
     echo "ok    $1"
 }
 
+developer_id() {
+    details=$(codesign --display --verbose=4 "$1" 2>&1) || fail "signature details for $1"
+    echo "$details" | grep -q '^Authority=Developer ID Application: ' || fail "Developer ID for $1"
+    if [ "$2" = executable ]; then
+        echo "$details" | grep -Eq 'flags=.*[(,]runtime[,)]' || fail "hardened runtime for $1"
+    fi
+}
+
 case $package in
     *.dmg)
+        if [ "${3:-}" = --signed ]; then
+            codesign --verify --strict "$package"
+            developer_id "$package" image
+            xcrun stapler validate "$package"
+            spctl --assess --type open --context context:primary-signature --verbose "$package"
+        fi
         hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/volume" "$package"
         same "the image offers Applications" /Applications "$(readlink "$work/volume/Applications")"
         ditto "$work/volume/Nounn.app" "$work/Nounn.app"
@@ -35,6 +49,14 @@ esac
 app=$work/Nounn.app
 programs=$app/Contents/MacOS
 codesign --verify --deep --strict "$app" || fail "signature"
+if [ "${3:-}" = --signed ]; then
+    developer_id "$app" executable
+    for program in "$programs"/*; do
+        developer_id "$program" executable
+    done
+    xcrun stapler validate "$app"
+    spctl --assess --type execute --verbose "$app"
+fi
 echo "ok    signature"
 same "bundle version" "$version" \
     "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"

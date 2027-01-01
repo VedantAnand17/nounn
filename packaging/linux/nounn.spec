@@ -45,7 +45,6 @@ python3 %{nounn_packaging}/stage.py %{nounn_bins} %{buildroot}
 %{_bindir}/nounn-keys
 %{_bindir}/nounn-asr
 %{_bindir}/nounn-whisper
-%{_bindir}/nounn-qwen-asr
 %{_bindir}/nounn-ui
 %{_prefix}/lib/nounn
 %{_prefix}/lib/systemd/user/nounn.service

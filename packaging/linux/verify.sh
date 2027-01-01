@@ -6,9 +6,9 @@ set -eu
 if [ "${1:-}" != --inside ]; then
     [ $# -eq 2 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
     case $1 in
-        *.deb) kind=deb image=ubuntu:26.04 ;;
+        *.deb) kind=deb image=ubuntu:24.04 ;;
         *.rpm) kind=rpm image=fedora:44 ;;
-        *.AppImage) kind=appimage image=ubuntu:26.04 ;;
+        *.AppImage) kind=appimage image=ubuntu:24.04 ;;
         *) echo "verify: unknown package type: $1" >&2; exit 2 ;;
     esac
     package=$(readlink -f -- "$1")
@@ -89,7 +89,7 @@ case $kind in
         ;;
 esac
 
-for name in nounn nounn-keys nounn-asr nounn-whisper nounn-qwen-asr nounn-ui; do
+for name in nounn nounn-keys nounn-asr nounn-whisper nounn-ui; do
     check "$name is root:root 755" meta "/usr/bin/$name" 755
     check "$name libraries resolve" libraries "$prefix/usr/bin/$name"
 done

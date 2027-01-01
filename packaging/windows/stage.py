@@ -10,7 +10,7 @@ from icon import icon
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PROGRAMS = ("nounn", "nounn-ui", "nounn-asr", "nounn-whisper", "nounn-qwen-asr")
+PROGRAMS = ("nounn", "nounn-ui", "nounn-asr", "nounn-whisper")
 # `audit.py` fails a release that needs a Visual C++ library beyond these.
 RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 BLOOD_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")
