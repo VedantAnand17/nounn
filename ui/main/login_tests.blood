@@ -1,0 +1,52 @@
+/// The switch for starting at login, which shows what the system said last.
+namespace nounn.ui.main
+
+fn stage_login(launch: Option<nounn.contracts.LaunchAtLogin>) -> Peer {
+    let s = sample(.Settings)
+    s.snapshot.launch_at_login = launch
+    Peer { s }
+}
+
+fn login() -> ui.Id { page("settings").child("login") }
+
+test "the switch asks for the other state and waits for the system to agree" {
+    for (launch, next) in [(nounn.contracts.LaunchAtLogin.Disabled, true), (.Enabled, false), (.ApprovalRequired, false)] {
+        let g = stage(1.0, 1_200.0)
+        let p = stage_login(.Some(launch))
+        show(mut g, p)
+        assert (g.w.rect_of(login().child("approval")) is .Some(_)) == (launch is .ApprovalRequired)
+        tap(mut g, mut p, login().child("switch").child("action"))
+        assert p.sent == [nounn.contracts.CommandAction.SetLaunchAtLogin { enabled: next }]
+        assert p.s.snapshot.launch_at_login == .Some(launch)
+    }
+}
+
+test "a registration that waits for the user leads to the settings of the system" {
+    let g = stage(1.0, 1_200.0)
+    let p = stage_login(.Some(.ApprovalRequired))
+    show(mut g, p)
+    tap(mut g, mut p, login().child("approval").child("controls").child("open"))
+    assert p.sent == [nounn.contracts.CommandAction.SetLaunchAtLogin { enabled: true }]
+}
+
+test "there is no switch where the system offers none or has not been asked" {
+    let g = stage(1.0, 1_200.0)
+    show(mut g, stage_login(.Some(.Unavailable)))
+    assert g.w.rect_of(login().child("unavailable")) is .Some(_) && g.w.rect_of(login().child("switch")) is .None
+    show(mut g, stage_login(.None))
+    assert g.w.rect_of(login()) is .None
+}
+
+test "the login rows keep their room in both window widths and at 1.5 times text size" {
+    for scale in [1.0f32, 1.5] {
+        for width in [W, NARROWEST] {
+            let g = stage(scale, 1_600.0, width)
+            show(mut g, stage_login(.Some(.ApprovalRequired)))
+            let ids = sides(login().child("approval"))
+            ids.append_copy([login().child("switch"), page("settings").child("microphone").child("default")])
+            assert apart(g, ids, width)
+            show(mut g, stage_login(.Some(.Unavailable)))
+            assert apart(g, sides(login().child("unavailable")), width)
+        }
+    }
+}

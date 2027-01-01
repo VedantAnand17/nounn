@@ -40,7 +40,7 @@ test "a double click reaches Settings through the message pump without a hook or
         assert tray != 0 && VxWinTray.test_double_click(tray)
         assert nounn.contracts.Tray.wake_fd() is .None
         assert VxWinTray.next(tray) == 0
-        TrayStatus.wait(0, .Some(1_000_000))
+        TrayStatus.wait(0, 0, .Some(1_000_000))
         assert command_of(VxWinTray.next(tray)) == .Some(.OpenSettings)
         assert VxWinTray.next(tray) == 0
         assert nounn.contracts.Tray.poll() is .None

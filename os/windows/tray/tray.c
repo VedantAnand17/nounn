@@ -1,3 +1,5 @@
+/* Before windows.h, which would pull in the old winsock.h. */
+#include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <stdbool.h>
@@ -94,10 +96,13 @@ static HICON make_icon(int face) {
 
 enum { TOGGLE = 1, SETTINGS, QUIT, CALLBACK_MSG = WM_APP + 1, QUEUE = 8 };
 enum { LOST = -3, INVALID = -4 };
+/* How often to look at the control socket when nothing can wake this thread for it. */
+enum { CONTROL_MS = 100 };
 
 typedef struct {
     HWND window;
     HMENU menu;
+    HANDLE door;
     UINT taskbar_created;
     int32_t commands[QUEUE];
     unsigned head, count;
@@ -170,6 +175,7 @@ void vx_win_tray_close(uint64_t handle) {
     }
     if (t->window) DestroyWindow(t->window);
     if (t->menu) DestroyMenu(t->menu);
+    if (t->door) CloseHandle(t->door);
     free(t);
 }
 
@@ -181,6 +187,8 @@ uint64_t vx_win_tray_open(void) {
     if (!t) return 0;
     t->taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     t->menu = CreatePopupMenu();
+    /* Without it the wait looks at the control socket on a timer. */
+    t->door = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!t->taskbar_created || !t->menu ||
         !AppendMenuW(t->menu, MF_STRING, TOGGLE, L"Start or stop dictation") ||
         !AppendMenuW(t->menu, MF_STRING, SETTINGS, L"Settings...") ||
@@ -270,7 +278,21 @@ static bool pump(void) {
     return handled;
 }
 
-void vx_win_wait(uint64_t wake_handle, int64_t timeout_ns) {
+/* Winsock reports a client that was already waiting, so none is lost between two calls. */
+static bool watch(const Tray *t, SOCKET door) {
+    return t && t->door && WSAEventSelect(door, t->door, FD_ACCEPT) == 0;
+}
+
+/* Accepted sockets inherit the selection, and with it they could not become blocking again,
+ * which is how Blood accepts them. So it ends with the wait. */
+static void unwatch(const Tray *t, SOCKET door) {
+    WSANETWORKEVENTS seen;
+    WSAEnumNetworkEvents(door, t->door, &seen);
+    WSAEventSelect(door, NULL, 0);
+}
+
+/* `door` is the listening SOCKET of the command line, or 0. */
+void vx_win_wait(uint64_t handle, uint64_t wake_handle, uint64_t door, int64_t timeout_ns) {
     /* Draining an already queued click must return to the app before sleeping. */
     if (pump()) return;
     DWORD ms = INFINITE;
@@ -278,8 +300,16 @@ void vx_win_wait(uint64_t wake_handle, int64_t timeout_ns) {
         uint64_t rounded = ((uint64_t)timeout_ns + 999999) / 1000000;
         ms = rounded >= INFINITE ? INFINITE - 1 : (DWORD)rounded;
     }
-    HANDLE wake = (HANDLE)(uintptr_t)wake_handle;
-    MsgWaitForMultipleObjects(wake ? 1 : 0, wake ? &wake : NULL, FALSE, ms, QS_ALLINPUT);
+    const Tray *t = (const Tray *)(uintptr_t)handle;
+    HANDLE events[2];
+    DWORD count = 0;
+    if (wake_handle) events[count++] = (HANDLE)(uintptr_t)wake_handle;
+    bool watched = door && watch(t, (SOCKET)door);
+    if (watched) events[count++] = t->door;
+    /* Ctrl+C reaches Blood on another thread and wakes nothing here. Only a console sends it. */
+    if (door && (!watched || GetConsoleCP()) && ms > CONTROL_MS) ms = CONTROL_MS;
+    MsgWaitForMultipleObjects(count, count ? events : NULL, FALSE, ms, QS_ALLINPUT);
+    if (watched) unwatch(t, (SOCKET)door);
     pump();
 }
 

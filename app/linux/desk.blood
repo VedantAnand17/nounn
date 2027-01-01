@@ -2,7 +2,7 @@
 namespace nounn.app.linux
 
 layer LinuxDesk(display: Display): nounn.app.shell.Desk
-    needs { nounn.linux.inject.Process, nounn.linux.tray.TrayStatus, std.sys.Fs, std.sys.Poll } {
+    needs { nounn.linux.inject.Process, nounn.linux.tray.TrayStatus, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process } {
     fn configure(_paste: nounn.contracts.PasteChord) {}
     fn listener(chord: str) -> Option<nounn.app.shell.Listener> { listener(display, chord) }
     fn barred(l: nounn.app.shell.Listener) -> Option<str> {
@@ -24,6 +24,13 @@ layer LinuxDesk(display: Display): nounn.app.shell.Desk
     fn settling() -> bool { false }
     fn permission(_kind: nounn.contracts.Permission) -> nounn.contracts.PermissionState { .NotNeeded }
     fn ask(_kind: nounn.contracts.Permission) -> bool { false }
+    fn launch_at_login() -> nounn.contracts.LaunchAtLogin {
+        if autostart() is .Some(a) { a.state() } else { .Unavailable }
+    }
+    fn set_launch_at_login(enabled: bool) -> Option<str> {
+        let .Some(a) = autostart() else { return .Some(NO_AUTOSTART) }
+        a.set(enabled)
+    }
     fn visible() -> bool { nounn.linux.tray.TrayStatus.visible() }
     /// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -39,7 +46,7 @@ layer LinuxDesk(display: Display): nounn.app.shell.Desk
     }
     fn drop_copy(job: u64) { nounn.linux.inject.Process.kill(job) }
     fn clipboard_fd() -> Option<i32> { .None }
-    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } { nounn.app.shell.wait(fds, timeout_ns)? }
+    fn wait(_door: std.os.BorrowedFd, fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } { nounn.app.shell.wait(fds, timeout_ns)? }
 }
 
 fn copiers(display: Display) -> Vec<(str, Vec<str>)> {

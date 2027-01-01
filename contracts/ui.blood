@@ -19,6 +19,11 @@ pub enum InstallState { Absent, Partial, Downloading, Verifying, Installed, Fail
 @derive(Copy, Eq, Show, std.Json)
 pub enum ReplyCode { Invalid, Busy, Denied, Unavailable, TooLarge, Failed }
 
+/// Whether the system starts Nounn at login. Only the system keeps this, so no setting repeats it.
+/// `ApprovalRequired` is registered, but the user has to allow it in the settings of the system.
+@derive(Copy, Eq, Show, std.Json)
+pub enum LaunchAtLogin { Disabled, Enabled, ApprovalRequired, Unavailable }
+
 /// `Hidden` clears all bars and closes only the matching session.
 /// `delivery` says how the text got out. Only `Hidden` may carry it, and `.None` is left off the wire.
 @derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
@@ -88,6 +93,7 @@ pub struct Cursor { pub at_ms: i64, pub id: i64 }
 pub struct Rule { pub id: i64, pub from_text: str, pub to_text: str, pub enabled: bool }
 
 /// `polish_key` tells whether a key is stored, never which.
+/// `launch_at_login` of `.None` means that nobody has asked the system yet, and is left off the wire.
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Snapshot {
     pub revision: u64
@@ -99,6 +105,7 @@ pub struct Snapshot {
     pub next: Option<Cursor>
     pub rules: Vec<Rule>
     pub polish_key: bool = false
+    @std.Json(omit_empty) pub launch_at_login: Option<LaunchAtLogin> = .None
 }
 
 /// The variant is the wire `action`, its fields are the wire `args`. An empty `key` forgets the old one.
@@ -116,6 +123,7 @@ pub enum CommandAction {
     DeleteRule { id: i64 }
     SaveRule { rule: Rule }
     OpenPermission { kind: Permission }
+    SetLaunchAtLogin { enabled: bool }
 }
 
 /// `command_id` is nonzero and strictly increasing per UI connection.

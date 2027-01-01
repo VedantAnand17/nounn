@@ -139,7 +139,7 @@ pub fn App.run(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.M
         let session = app.turn(mut doors, shelf, now)
         if app.left(now) { return .Quit }
         if app.relisten { return .Listen }
-        Desk.wait(fds(doors), app.timeout(doors.control.waiting(), session, now)) ?? std.sys.Clock.sleep(std.time.millis(BUSY_MS.to_i64()))
+        Desk.wait(doors.control.listener.borrow(), fds(doors), app.timeout(doors.control.waiting(), session, now)) ?? std.sys.Clock.sleep(std.time.millis(BUSY_MS.to_i64()))
     }
 }
 
@@ -324,8 +324,11 @@ fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: 
     let fresh = app.session.snapshot.take()
     if !app.ui.alive() { return }
     if app.dirty {
-        let rows = app.permissions()
-        shelf.with_mutex { mut l => l.permissions = rows.clone() }
+        let (rows, launch) = (app.permissions(), Desk.launch_at_login())
+        shelf.with_mutex { mut l =>
+            l.permissions = rows.clone()
+            l.launch_at_login = .Some(launch)
+        }
         // Tried once. The next change tries again.
         app.dirty = false
         fresh = snapshot()

@@ -1,0 +1,15 @@
+namespace nounn.windows.tray
+
+test "each registration state maps to its own" {
+    assert login_of(0) is .Disabled && login_of(1) is .Enabled && login_of(2) is .ApprovalRequired
+    assert login_of(3) is .Unavailable && login_of(-1) is .Unavailable
+}
+
+/// Only reads, so a test run never registers itself.
+@target(os: "windows")
+test "the registry answers without changing" {
+    provide { VxWinLogin } {
+        let before = VxWinLogin.state()
+        assert before >= 0 && before <= 3 && VxWinLogin.state() == before
+    }
+}

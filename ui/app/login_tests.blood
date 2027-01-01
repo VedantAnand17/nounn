@@ -1,0 +1,27 @@
+namespace nounn.ui.app
+
+test "every launch state crosses the wire, and an old frame without one still reads" {
+    let states: Vec<Option<nounn.contracts.LaunchAtLogin>> = [.None, .Some(.Disabled), .Some(.Enabled), .Some(.ApprovalRequired), .Some(.Unavailable)]
+    for launch in states {
+        let s = Shell.new()
+        let next = nounn.ui.main.new_state().snapshot
+        next.revision = 1
+        next.launch_at_login = launch
+        assert std.json.encode(next).contains("launch_at_login") == launch.is_some()
+        feed(mut s, .Snapshot(next))?
+        assert s.main.snapshot.launch_at_login == launch
+    }
+}
+
+test "the login switch sends its command, and a refusal says why without moving it" {
+    let s = Shell.new()
+    let next = nounn.ui.main.new_state().snapshot
+    next.revision = 1
+    next.launch_at_login = .Some(.Disabled)
+    feed(mut s, .Snapshot(next))?
+    s.act(.Settings { msg: .Submit { action: .SetLaunchAtLogin { enabled: true } } })
+    let want = nounn.contracts.Command { command_id: 1, action: .SetLaunchAtLogin { enabled: true } }
+    assert drain(mut s, 3)? == [nounn.contracts.UiRequest.Command(want)]
+    feed(mut s, failed(1))?
+    assert s.main.error == "No." && s.main.snapshot.launch_at_login == .Some(.Disabled)
+}

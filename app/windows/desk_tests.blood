@@ -49,7 +49,10 @@ test "data stays in the local profile and installed assets are beside the execut
 struct Desktop {
     hook: nounn.windows.hotkeys.HookState = .Waiting
     altgr: bool = false
-    waits: Vec<Option<u64>> = []
+    /// Whether a wait could see the control listener, and its deadline.
+    waits: Vec<(bool, Option<u64>)> = []
+    launch: nounn.contracts.LaunchAtLogin = .Disabled
+    locked: bool = false
     paste: nounn.contracts.PasteChord = .CtrlV
     copy: str = ""
 }
@@ -60,7 +63,7 @@ service DesktopCtl {
 }
 
 layer FakeDesktop: DesktopCtl, nounn.windows.hotkeys.HookStatus, nounn.windows.inject.WinBoard,
-    nounn.windows.inject.InjectStatus, nounn.windows.tray.TrayStatus {
+    nounn.windows.inject.InjectStatus, nounn.windows.tray.TrayStatus, nounn.windows.tray.LoginItem {
     let state: Mutex<Desktop> = Mutex.new(Desktop {})
     fn change(f: (mut Desktop) -> ()) { state.with { mut d => f(mut d) } }
     fn read() -> Desktop { state.with { mut d => d.clone() } }
@@ -69,9 +72,16 @@ layer FakeDesktop: DesktopCtl, nounn.windows.hotkeys.HookStatus, nounn.windows.i
     fn wake_handle() -> u64 { 0x1234567887654321 }
     fn altgr_seen() -> bool { state.with { mut d => d.altgr } }
     fn visible() -> bool { true }
-    fn wait(wake_handle: u64, timeout_ns: Option<u64>) {
+    fn wait(wake_handle: u64, door: u64, timeout_ns: Option<u64>) {
         assert wake_handle == 0x1234567887654321
-        state.with { mut d => d.waits.push(timeout_ns) }
+        state.with { mut d => d.waits.push((door != 0, timeout_ns)) }
+    }
+    fn registration() -> nounn.contracts.LaunchAtLogin { state.with { mut d => d.launch } }
+    fn register(enabled: bool) fails { nounn.contracts.HostError } {
+        state.with { mut d =>
+            if d.locked { fail nounn.contracts.HostError.Failed { code: 5 } }
+            d.launch = if enabled { .Enabled } else { .Disabled }
+        }
     }
     fn settling() -> bool { true }
     fn configure(paste: nounn.contracts.PasteChord) { state.with { mut d => d.paste = paste } }
@@ -90,14 +100,56 @@ layer FakeDesktop: DesktopCtl, nounn.windows.hotkeys.HookStatus, nounn.windows.i
     fn press_paste(_paste: nounn.contracts.PasteChord) -> bool { assert false; false }
 }
 
-test "control sockets bound idle waits without extending short deadlines" {
+test "an idle wait ends with the next client, and only what cannot wake it is polled" {
+    provide { std.sys.Host, FakeDesktop, WinDesk } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let door = listener.borrow()
+        let fd = door.raw_fd()
+        nounn.app.shell.Desk.wait(door, [fd], .None)?
+        nounn.app.shell.Desk.wait(door, [fd], .Some(500_000_000))?
+        nounn.app.shell.Desk.wait(door, [fd], .Some(25_000_000))?
+        nounn.app.shell.Desk.wait(door, [fd, fd + 1], .None)?
+        nounn.app.shell.Desk.wait(door, [fd, fd + 1], .Some(15_000_000))?
+        // No other system has a Win32 socket to lend, which is also what a failure looks like.
+        let idle: Vec<(bool, Option<u64>)> = if std.os.target() is .Windows { [(true, .None), (true, .Some(500_000_000))] } else {
+            [(false, .Some(100_000_000)), (false, .Some(100_000_000))]
+        }
+        idle.append_copy([(false, .Some(25_000_000)), (false, .Some(100_000_000)), (false, .Some(15_000_000))])
+        assert DesktopCtl.read().waits == idle
+    }
+}
+
+@target(os: "windows")
+test "a client wakes the real wait at once and is still accepted" {
+    provide { std.sys.Host, nounn.windows.tray.VxWinTray, nounn.windows.tray.WinTray } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let port = std.sys.Net.local_port(listener)?
+        let fastest = std.u64.MAX
+        for _ in 0..5u64 {
+            let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+            defer std.sys.Net.close_quiet(move client)
+            let from = std.sys.Clock.now()
+            let slept = std.os.with_win32_socket(listener.borrow(), { socket => nounn.windows.tray.TrayStatus.wait(0, socket, .Some(5_000_000_000)) })
+            assert slept is .Some(_)
+            fastest = std.num.min(fastest, std.sys.Clock.now() - from)
+            // Blood makes it blocking, which Winsock refuses while the event selection lasts.
+            let accepted = std.sys.Net.accept(listener)?
+            std.sys.Net.close_quiet(move accepted)
+        }
+        // Well under the 100 ms of a wait that only polls.
+        assert fastest < 50_000_000
+    }
+}
+
+test "launch at login follows the registry and names a refusal" {
     provide { FakeDesktop, WinDesk } {
-        nounn.app.shell.Desk.wait([], .None)?
-        nounn.app.shell.Desk.wait([5], .None)?
-        nounn.app.shell.Desk.wait([5], .Some(500_000_000))?
-        nounn.app.shell.Desk.wait([5], .Some(15_000_000))?
-        nounn.app.shell.Desk.wait([], .Some(500_000_000))?
-        assert DesktopCtl.read().waits == [.None, .Some(100_000_000), .Some(100_000_000), .Some(15_000_000), .Some(500_000_000)]
+        assert nounn.app.shell.Desk.launch_at_login() is .Disabled
+        assert nounn.app.shell.Desk.set_launch_at_login(true) is .None && nounn.app.shell.Desk.launch_at_login() is .Enabled
+        DesktopCtl.change({ mut d => d.locked = true })
+        assert nounn.app.shell.Desk.set_launch_at_login(false) is .Some(_) && nounn.app.shell.Desk.launch_at_login() is .Enabled
     }
 }
 

@@ -1,9 +1,18 @@
 Package {
     name: "nounn.ui.app"
     version: "0.2.1"
-    windows: Windows { product: "Nounn" }
+    windows: Windows {
+        icon: "nounn.ico"
+        product: "Nounn"
+        description: "Nounn"
+    }
     entry: "nounn.ui.app.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    ffi: Ffi {
+        windows: Link {
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
     deps: [
         Dep { name: "nounn.contracts" }
         Dep { name: "nounn.ui.pill", allow_ffi: true }

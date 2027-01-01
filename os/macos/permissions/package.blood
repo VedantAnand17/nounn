@@ -9,7 +9,7 @@ Package {
         macos: Link {
             c_sources: ["permissions.m"]
             c_flags: ["-std=gnu11", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            frameworks: ["ApplicationServices", "AVFoundation", "AppKit", "IOKit"]
+            frameworks: ["ApplicationServices", "AVFoundation", "AppKit", "IOKit", "ServiceManagement"]
         }
     }
 }

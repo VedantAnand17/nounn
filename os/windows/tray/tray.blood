@@ -8,7 +8,7 @@ extern service VxWinTray {
     fn visible(tray: u64) -> bool = "vx_win_tray_visible"
     fn close(tray: u64) = "vx_win_tray_close"
     fn notify(tray: u64, title: [u8], body: [u8]) -> i32 = "vx_win_notify"
-    fn wait(wake_handle: u64, timeout_ns: i64) = "vx_win_wait"
+    fn wait(tray: u64, wake_handle: u64, door: u64, timeout_ns: i64) = "vx_win_wait"
     fn test_double_click(tray: u64) -> bool = "vx_win_tray_test_double_click"
 }
 
@@ -23,7 +23,8 @@ extern service VxWinConsole {
 pub service TrayStatus {
     fn visible() -> bool
     /// A zero handle waits for window messages alone. No timeout means no deadline.
-    fn wait(wake_handle: u64, timeout_ns: Option<u64>)
+    /// `door` is a listening Win32 `SOCKET` whose next client ends the wait, or zero.
+    fn wait(wake_handle: u64, door: u64, timeout_ns: Option<u64>)
 }
 
 /// A balloon belongs to the same icon as the menu. Only WinTray owns its handle.
@@ -66,7 +67,10 @@ pub layer WinTray: nounn.contracts.Tray, TrayStatus, Balloon needs { VxWinTray }
 
     fn wake_fd() -> Option<i32> { .None }
     fn visible() -> bool { tray.with { mut t => VxWinTray.visible(t) } }
-    fn wait(wake_handle: u64, timeout_ns: Option<u64>) { VxWinTray.wait(wake_handle, nanos(timeout_ns)) }
+    fn wait(wake_handle: u64, door: u64, timeout_ns: Option<u64>) {
+        // Never sleep with the lock, which a notification needs.
+        VxWinTray.wait(tray.with({ mut t => t }), wake_handle, door, nanos(timeout_ns))
+    }
     fn notify(title: str, body: str) -> i32 { tray.with { mut t => VxWinTray.notify(t, title, body) } }
 }
 

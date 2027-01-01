@@ -7,7 +7,7 @@ const ALLOW: str = "Allow Nounn under Accessibility: open Settings, Advanced. Th
 
 layer MacDesk: nounn.app.shell.Desk needs {
     nounn.macos.hotkeys.TapStatus, nounn.macos.inject.Pasteboard, nounn.macos.tray.TrayStatus
-    nounn.macos.inject.PasteStatus, nounn.contracts.Permissions
+    nounn.macos.inject.PasteStatus, nounn.contracts.Permissions, nounn.macos.permissions.LoginItem
 } {
     /// Every app pastes with Cmd+V, terminals too.
     fn configure(_paste: nounn.contracts.PasteChord) {}
@@ -37,6 +37,11 @@ layer MacDesk: nounn.app.shell.Desk needs {
         nounn.contracts.Permissions.open_settings(real) ?? return false
         true
     }
+    fn launch_at_login() -> nounn.contracts.LaunchAtLogin { nounn.macos.permissions.LoginItem.registration() }
+    fn set_launch_at_login(enabled: bool) -> Option<str> {
+        nounn.macos.permissions.LoginItem.register(enabled) ?? return .Some("macOS did not change its login items.")
+        .None
+    }
     fn visible() -> bool { nounn.macos.tray.TrayStatus.visible() }
 
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -47,7 +52,7 @@ layer MacDesk: nounn.app.shell.Desk needs {
     fn drop_copy(_job: u64) {}
     fn clipboard_fd() -> Option<i32> { .None }
 
-    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } {
+    fn wait(_door: std.os.BorrowedFd, fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } {
         let limit = if nounn.macos.hotkeys.TapStatus.status() is .Ready { timeout_ns } else {
             Option.Some(std.num.min(timeout_ns ?? ASK_AGAIN_NS, ASK_AGAIN_NS))
         }

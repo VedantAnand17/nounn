@@ -15,6 +15,7 @@ pub struct Library {
     settings: nounn.contracts.Settings
     devices: Vec<nounn.contracts.Device> = []
     permissions: Vec<nounn.contracts.PermissionRow> = []
+    launch_at_login: Option<nounn.contracts.LaunchAtLogin> = .None
     /// An API key for polish is stored.
     keyed: bool = false
     /// The history page on screen.
@@ -101,7 +102,7 @@ fn Library.base_snapshot(l: Library, rules: Vec<nounn.store.Rule>) -> nounn.cont
         models: l.inventory.rows(), next: .None, history: []
         rules: rules.map({ r => nounn.contracts.Rule { id: r.id, from_text: r.from_text.clone()
             to_text: r.to_text.clone(), enabled: r.enabled } })
-        polish_key: l.keyed
+        polish_key: l.keyed, launch_at_login: l.launch_at_login
     }
 }
 

@@ -5,9 +5,9 @@ Package {
     ffi: Ffi {
         symbols: ["vx_*"]
         windows: Link {
-            c_sources: ["tray.c"]
+            c_sources: ["tray.c", "login.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
-            libs: ["user32", "shell32", "gdi32"]
+            libs: ["user32", "shell32", "gdi32", "ws2_32", "advapi32"]
         }
     }
 }

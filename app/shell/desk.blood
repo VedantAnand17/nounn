@@ -35,6 +35,10 @@ pub service Desk {
     fn permission(kind: nounn.contracts.Permission) -> nounn.contracts.PermissionState
     /// Leads the user to where they can grant it. False if there is nothing to grant.
     fn ask(kind: nounn.contracts.Permission) -> bool
+    /// What the system says now, never what Nounn last asked for.
+    fn launch_at_login() -> nounn.contracts.LaunchAtLogin
+    /// Registers or removes this copy of Nounn. Says why if that failed.
+    fn set_launch_at_login(enabled: bool) -> Option<str>
     /// True while the tray icon shows. Without one, a notification has to stand in for it.
     fn visible() -> bool
     /// A plain copy, which the injector does not offer.
@@ -44,6 +48,7 @@ pub service Desk {
     fn drop_copy(job: u64)
     /// The clipboard of X11, which this process has to serve.
     fn clipboard_fd() -> Option<i32>
-    /// Sleeps until one of `fds` is readable or the desktop itself has news.
-    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError }
+    /// Sleeps until one of `fds` is readable or the desktop itself has news. `door` is the control
+    /// listener, which is in `fds` too. Windows needs the open socket, not its number.
+    fn wait(door: std.os.BorrowedFd, fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError }
 }

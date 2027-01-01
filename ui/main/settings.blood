@@ -1,4 +1,4 @@
-/// General: the key itself, how it is held, how text is pasted, the microphone and idle memory.
+/// General: the key itself, how it is held, how text is pasted, idle memory, the microphone and login.
 namespace nounn.ui.main
 
 const MODES: [nounn.contracts.ActivationMode; 3] = [.Hold, .Toggle, .Lock]
@@ -65,6 +65,26 @@ fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         }
         if now.device_id != "" && !s.snapshot.devices.any({ d => d.id == now.device_id }) {
             callout(mut v, "missing", "Microphone disconnected", "Plug it back in or pick another one.")
+        }
+    }
+    if s.snapshot.launch_at_login is .Some(launch) { draw_login(launch, mut v) }
+}
+
+/// Shows what the system last said, so a click moves the switch only once the system has agreed.
+fn draw_login(launch: nounn.contracts.LaunchAtLogin, mut v: ui.View<TabMsg>) {
+    let title = "Start Nounn when you log in"
+    rule(mut v, "rule-login")
+    section(mut v, "login", "", 4.0) { mut v =>
+        if launch is .Unavailable {
+            line(mut v, "unavailable", title, "") { mut v => note(mut v, "state", "Not available here", INK_2) }
+            return
+        }
+        let on = launch is .Enabled | .ApprovalRequired
+        toggle_switch(mut v, "switch", title, on, .Submit { action: .SetLaunchAtLogin { enabled: !on } })
+        if launch is .ApprovalRequired {
+            line(mut v, "approval", "Waiting for your approval", "Allow Nounn in the startup settings of your system.") { mut v =>
+                button(mut v, "open", "Open settings", .Secondary, .SetLaunchAtLogin { enabled: true })
+            }
         }
     }
 }

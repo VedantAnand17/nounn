@@ -1,0 +1,21 @@
+/// Starting at login, through the Run key of the user.
+namespace nounn.windows.tray
+
+extern service VxWinLogin {
+    fn state() -> i32 = "vx_win_login_state"
+    fn set(enabled: bool) -> i32 = "vx_win_login_set"
+}
+
+pub service LoginItem {
+    fn registration() -> nounn.contracts.LaunchAtLogin
+    fn register(enabled: bool) fails { nounn.contracts.HostError }
+}
+
+fn login_of(code: i32) -> nounn.contracts.LaunchAtLogin {
+    match code { 0 => .Disabled, 1 => .Enabled, 2 => .ApprovalRequired, _ => .Unavailable }
+}
+
+pub layer RunKey: LoginItem needs { VxWinLogin } {
+    fn registration() -> nounn.contracts.LaunchAtLogin { login_of(VxWinLogin.state()) }
+    fn register(enabled: bool) fails { nounn.contracts.HostError } { check(VxWinLogin.set(enabled))? }
+}

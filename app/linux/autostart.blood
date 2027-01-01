@@ -1,0 +1,132 @@
+/// Starting at login, through the autostart folder that every desktop reads.
+namespace nounn.app.linux
+
+const NO_AUTOSTART: str = "Nounn could not find its own program or your configuration folder."
+const UNSAVED: str = "Could not change the autostart folder in your configuration folder."
+const SERVICE: str = "nounn.service"
+const BY_SERVICE: str = "Nounn starts as a systemd service. To stop that, run: systemctl --user disable nounn.service"
+
+struct Autostart {
+    /// The user's configuration folder.
+    config: str
+    /// What login has to start.
+    program: str
+    /// Where an administrator enables a service for everybody.
+    system: str = "/etc/systemd/user"
+}
+
+/// `.None` without a home folder, or if this program is no longer where it was started from.
+fn autostart() -> Option<Autostart> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let config = nounn.app.shell.folder("XDG_CONFIG_HOME") ?? {
+        let .Some(home) = nounn.app.shell.folder("HOME") else { return .None }
+        "$home/.config"
+    }
+    let program = installed_program(std.sys.Process.self_path() ?? return .None)
+    if !(std.sys.Fs.exists(program) ?? false) { return .None }
+    .Some(Autostart { config, program })
+}
+
+/// An AppImage runs from a mount that is gone after it ends, so the image itself has to start.
+/// A program that an AppImage started inherits both variables but lies outside the mount.
+fn installed_program(me: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let (.Some(image), .Some(mount)) = (nounn.app.shell.folder("APPIMAGE"), nounn.app.shell.folder("APPDIR")) else { return me.clone() }
+    let root = std.sys.Fs.resolve(mount) ?? return me.clone()
+    if std.path.is_under_in(.Posix, me, root) { image } else { me.clone() }
+}
+
+fn Autostart.file(a: Autostart) -> str { "${a.config}/autostart/nounn.desktop" }
+
+fn Autostart.state(a: Autostart) -> nounn.contracts.LaunchAtLogin needs { std.sys.Fs } {
+    if a.by_service() || starts(std.sys.Fs.read_text(a.file()) ?? "") { .Enabled } else { .Disabled }
+}
+
+/// Says why if that failed.
+fn Autostart.set(a: Autostart, enabled: bool) -> Option<str> needs { std.sys.Fs } {
+    let service = a.by_service()
+    // Both would start Nounn twice.
+    if enabled && service { return .None }
+    try {
+        if enabled {
+            let .Some(entry) = desktop_entry(a.program) else { return .Some(NO_AUTOSTART) }
+            std.sys.Fs.make_dir_all("${a.config}/autostart")?
+            std.sys.Fs.write_atomic(a.file(), entry)?
+        } else if std.sys.Fs.exists(a.file())? { std.sys.Fs.remove(a.file())? }
+    } catch { std.sys.IoError { .. } => return .Some(UNSAVED) }
+    if service { .Some(BY_SERVICE) } else { .None }
+}
+
+/// `systemctl --user enable` links the unit into the folder of every target that wants it.
+fn Autostart.by_service(a: Autostart) -> bool needs { std.sys.Fs } {
+    for dir in ["${a.config}/systemd/user", a.system.clone()] {
+        for entry in std.sys.Fs.list(dir) ?? [] {
+            let wanted = entry.name.ends_with(".wants") || entry.name.ends_with(".requires")
+            if wanted && (std.sys.Fs.exists("$dir/${entry.name}/$SERVICE") ?? false) { return true }
+        }
+    }
+    false
+}
+
+/// `.None` for a path that the format cannot hold.
+fn desktop_entry(program: str) -> Option<str> {
+    let .Some(exec) = quoted(program) else { return .None }
+    .Some("[Desktop Entry]\nType=Application\nName=Nounn\nComment=Start Nounn dictation at login\nExec=$exec\nIcon=nounn\nTerminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\n")
+}
+
+/// Quotes one argument of `Exec`, where a backslash is escaped as part of the argument and once more
+/// as part of the value, and a percent sign would begin a field code.
+fn quoted(program: str) -> Option<str> {
+    for i in 0..program.len() { if program.byte(i) < 32 { return .None } }
+    let arg = program.replace("\\", "\\\\").replace("\"", "\\\"").replace("`", "\\`").replace("$$", "\\$$")
+    .Some("\"${arg.replace("\\", "\\\\").replace("%", "%%")}\"")
+}
+
+/// The first argument of `Exec`, with the escapes of `quoted` undone.
+fn program_of(exec: str) -> str {
+    let value = unescaped(exec.trim())
+    let end: u64 = 0
+    if !value.starts_with("\"") {
+        while end < value.len() && value.byte(end) != 32 { end += 1 }
+        let word = value[0..end].clone()
+        return word.replace("%%", "%")
+    }
+    end = 1
+    while end < value.len() && value.byte(end) != 34 { end += if value.byte(end) == 92 { 2 } else { 1 } }
+    unescaped(value[1..std.num.min(end, value.len())]).replace("%%", "%")
+}
+
+/// Every backslash stands for the character after it.
+priv fn unescaped(text: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + 1 < text.len() {
+        if text.byte(i) != 92 { i += 1; continue }
+        out.push(text[from..i])
+        from = i + 1
+        i += 2
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// Whether a desktop would start something from this file. Settings programs turn an entry off in place,
+/// and an AppImage that was replaced leaves an entry behind that starts nothing.
+fn starts(entry: str) -> bool needs { std.sys.Fs } {
+    let exec: str = ""
+    let inside = false
+    for line in entry.lines() {
+        let text = line.trim()
+        if text.starts_with("[") { inside = text == "[Desktop Entry]"; continue }
+        let parts = std.text.splitn(text, "=", 2)
+        if !inside || parts.len() != 2 { continue }
+        let value = parts[1].trim()
+        match parts[0].trim() {
+            "Hidden" => if value == "true" { return false }
+            "X-GNOME-Autostart-enabled" => if value == "false" { return false }
+            "Exec" => exec = program_of(value)
+            _ => {}
+        }
+    }
+    // A bare name is looked up on a PATH that only the desktop knows.
+    exec != "" && (!exec.starts_with("/") || (std.sys.Fs.exists(exec) ?? false))
+}

@@ -103,6 +103,7 @@ fn answer(mut s: Demo, action: nounn.contracts.CommandAction) {
         .SaveRule { rule } => save_rule(mut next.rules, rule)
         .SetPolishKey { .. } => s.main.error = "This demo keeps no keys and sends nothing."
         .OpenPermission { .. } => {}
+        .SetLaunchAtLogin { .. } => {}
     }
     publish(mut s, move next)
 }

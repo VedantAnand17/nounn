@@ -3,7 +3,10 @@ namespace nounn.app.windows
 const FIRST_CHORD: str = "Alt_R"
 /// Names the way out, because the key itself does nothing here.
 const ALTGR: str = "Right Alt is AltGr on this keyboard layout (used for ₹, € or @). Switch your shortcut to F8 (or Right Ctrl) in Settings -> General."
+/// How often to look at descriptors that cannot wake the main thread.
 const CONTROL_POLL_NS: u64 = 100_000_000
+/// A wait this short finds the next client by itself.
+const TICK_NS: u64 = 25_000_000
 
 fn listener(chord: str) -> Option<nounn.app.shell.Listener> {
     if nounn.windows.hotkeys.key_code(chord) is .Some(_) { .Some(.WinHook) } else { .None }
@@ -34,7 +37,7 @@ fn key_state() -> nounn.app.shell.KeyState needs { nounn.windows.hotkeys.HookSta
 
 layer WinDesk: nounn.app.shell.Desk needs {
     nounn.windows.hotkeys.HookStatus, nounn.windows.inject.WinBoard, nounn.windows.inject.InjectStatus
-    nounn.windows.tray.TrayStatus
+    nounn.windows.tray.TrayStatus, nounn.windows.tray.LoginItem
 } {
     fn configure(paste: nounn.contracts.PasteChord) { nounn.windows.inject.InjectStatus.configure(paste) }
     fn listener(chord: str) -> Option<nounn.app.shell.Listener> { listener(chord) }
@@ -63,6 +66,11 @@ layer WinDesk: nounn.app.shell.Desk needs {
         }
     }
     fn ask(_kind: nounn.contracts.Permission) -> bool { false }
+    fn launch_at_login() -> nounn.contracts.LaunchAtLogin { nounn.windows.tray.LoginItem.registration() }
+    fn set_launch_at_login(enabled: bool) -> Option<str> {
+        nounn.windows.tray.LoginItem.register(enabled) ?? return .Some("Windows did not change its startup apps.")
+        .None
+    }
     fn visible() -> bool { nounn.windows.tray.TrayStatus.visible() }
 
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -73,11 +81,15 @@ layer WinDesk: nounn.app.shell.Desk needs {
     fn drop_copy(_job: u64) {}
     fn clipboard_fd() -> Option<i32> { .None }
 
-    fn wait(fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } {
-        // Win32 waits on the hook event and messages. Recheck control sockets on a bounded timer.
-        let limit = if fds.is_empty() { timeout_ns } else {
-            Option.Some(std.num.min(timeout_ns ?? CONTROL_POLL_NS, CONTROL_POLL_NS))
+    /// Win32 waits on the hook event, window messages and the next client. Anything else is polled.
+    fn wait(door: std.os.BorrowedFd, fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } {
+        let wake = nounn.windows.hotkeys.HookStatus.wake_handle()
+        let polled = std.num.min(timeout_ns ?? CONTROL_POLL_NS, CONTROL_POLL_NS)
+        if polled > TICK_NS && !fds.any({ fd => fd != door.raw_fd() }) {
+            // The number of the descriptor is Blood's own. Only this lends the real socket.
+            let slept = std.os.with_win32_socket(door, { socket => nounn.windows.tray.TrayStatus.wait(wake, socket, timeout_ns) })
+            if slept is .Some(_) { return }
         }
-        nounn.windows.tray.TrayStatus.wait(nounn.windows.hotkeys.HookStatus.wake_handle(), limit)
+        nounn.windows.tray.TrayStatus.wait(wake, 0, .Some(polled))
     }
 }

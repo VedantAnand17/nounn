@@ -105,6 +105,7 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
                 .DeleteRule { id: rule } => if V02 { app.changed_rules(shelf, records(shelf).delete_rule(rule) ?? false, now) } else { later() }
                 .SaveRule { rule } => if V02 { app.save_rule(shelf, rule, now) } else { later() }
                 .OpenPermission { kind } => app.ask_again(shelf, kind)
+                .SetLaunchAtLogin { enabled } => switch_login(enabled)
             }
             app.dirty = true
             app.ui.reply(id, move error)
@@ -115,6 +116,10 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
 fn records(shelf: std.sync.Shared<std.sync.Mutex<Library>>) -> Records { shelf.with_mutex { mut l => l.records.clone() } }
 
 fn later() -> Option<nounn.contracts.ReplyError> { refusal(.Denied, "That is coming in 0.2.") }
+
+fn switch_login(enabled: bool) -> Option<nounn.contracts.ReplyError> needs { Desk } {
+    if Desk.set_launch_at_login(enabled) is .Some(why) { refusal(.Unavailable, why) } else { .None }
+}
 
 fn App.changed(mut app: App, ok: bool, now: u64) -> Option<nounn.contracts.ReplyError> needs { Machine, Services } {
     if !ok { return refusal(.Invalid, "That entry is already gone.") }

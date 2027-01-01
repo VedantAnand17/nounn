@@ -26,6 +26,7 @@ pub fn main() -> u8 {
             provide {
                 nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
                 nounn.windows.tray.VxWinTray, nounn.windows.tray.WinTray, nounn.windows.tray.WinNotify
+                nounn.windows.tray.VxWinLogin, nounn.windows.tray.RunKey
                 nounn.windows.inject.VxWinInject, nounn.windows.inject.SystemWinBoard, nounn.windows.inject.WinInjector
                 nounn.windows.hotkeys.VxWinHook, nounn.windows.hotkeys.SystemHook, nounn.windows.hotkeys.HookHotkeys(false)
                 nounn.asr_client.BackgroundReaper, nounn.app.shell.SharedGpu(places.program("nounn-whisper"))

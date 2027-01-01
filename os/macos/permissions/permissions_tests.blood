@@ -6,6 +6,15 @@ test "each state maps to its own" {
     assert index(.Microphone) == 0 && index(.InputMonitoring) == 1 && index(.Accessibility) == 2
 }
 
+test "each login item state maps to its own" {
+    assert login_of(0) is .Disabled && login_of(1) is .Enabled && login_of(2) is .ApprovalRequired && login_of(3) is .Unavailable
+}
+
+@target(os: "macos")
+test "a test runner outside an app bundle cannot be a login item" {
+    provide { VxMacPermission } { assert login_of(VxMacPermission.login()) is .Unavailable }
+}
+
 @target(os: "macos")
 test "the system answers for every permission" {
     provide { VxMacPermission } {

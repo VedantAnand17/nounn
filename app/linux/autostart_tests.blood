@@ -1,0 +1,106 @@
+/// The autostart file, in configuration folders of its own. No test touches the real one.
+namespace nounn.app.linux
+
+fn entry_of(dir: str) -> Autostart { Autostart { config: "$dir/config", program: "$dir/nounn", system: "$dir/etc" } }
+
+test "the switch writes one entry for this program and takes it away again" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let a = entry_of(tmp.path())
+        std.sys.write_text(a.program, "")?
+        assert a.state() is .Disabled && a.set(false) is .None
+        assert a.set(true) is .None && a.state() is .Enabled
+        let text = std.sys.Fs.read_text("${a.config}/autostart/nounn.desktop")?
+        assert text.starts_with("[Desktop Entry]\nType=Application\n") && text.contains("\nExec=\"${a.program}\"\n")
+        // No temporary file stays behind.
+        assert std.sys.Fs.list("${a.config}/autostart")?.len() == 1
+        assert a.set(true) is .None && a.set(false) is .None && a.state() is .Disabled
+        assert std.sys.Fs.list("${a.config}/autostart")?.is_empty()
+    }
+}
+
+test "an entry that was switched off in place or whose program is gone counts as off, and turning it on repairs it" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let a = entry_of(tmp.path())
+        std.sys.write_text(a.program, "")?
+        assert a.set(true) is .None
+        let good = std.sys.Fs.read_text(a.file())?
+        for bad in ["${good}Hidden=true\n", good.replace("enabled=true", "enabled=false"), good.replace(a.program, "${a.program}-old.AppImage"), ""] {
+            std.sys.write_text(a.file(), bad)?
+            assert a.state() is .Disabled && a.set(true) is .None && a.state() is .Enabled
+        }
+        // The copied template and keys of other groups stay valid.
+        for fine in ["[Desktop Entry]\nExec=nounn\n", "[Desktop Entry]\nExec=${a.program} --start\n[Other]\nHidden=true\n"] {
+            std.sys.write_text(a.file(), fine)?
+            assert a.state() is .Enabled
+        }
+    }
+}
+
+test "an enabled systemd service is the one registration and is never doubled" {
+    provide { std.sys.Host } {
+        for everybody in [false, true] {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let a = entry_of(tmp.path())
+            std.sys.write_text(a.program, "")?
+            let units = if everybody { a.system.clone() } else { "${a.config}/systemd/user" }
+            std.sys.Fs.make_dir_all("$units/graphical-session.target.wants")?
+            // The unit alone is installed, not enabled.
+            std.sys.write_text("$units/$SERVICE", "")?
+            assert a.state() is .Disabled
+            std.sys.Fs.symlink("/usr/lib/systemd/user/$SERVICE", "$units/graphical-session.target.wants/$SERVICE")?
+            assert a.state() is .Enabled && a.set(true) is .None && !std.sys.Fs.exists(a.file())?
+            assert a.set(false) == .Some(BY_SERVICE) && a.state() is .Enabled
+        }
+    }
+}
+
+test "a folder that cannot be written is reported" {
+    provide { std.sys.Host } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let a = entry_of(tmp.path())
+        std.sys.write_text(a.config, "a file")?
+        assert a.set(true) == .Some(UNSAVED) && a.state() is .Disabled
+    }
+}
+
+test "any path survives the two escapes of Exec" {
+    for path in ["/usr/bin/nounn", "/home/me/My Apps/Nounn 50% `a` $$HOME.AppImage", "/a\\b\"c", "/opt/Zürich 😀/nounn", "/ends\\"] {
+        let .Some(exec) = quoted(path) else { assert false; return }
+        assert program_of(exec) == path && program_of("$exec --start") == path
+    }
+    assert quoted("/a $$b") == .Some("\"/a \\\\$$b\"") && quoted("/a%b") == .Some("\"/a%%b\"")
+    assert quoted("/a\nb") is .None && desktop_entry("/a\nHidden=true") is .None
+    assert program_of("/usr/bin/nounn --start") == "/usr/bin/nounn" && program_of("nounn") == "nounn" && program_of("") == ""
+}
+
+test "the folder follows XDG, and only a program inside the image starts the image" {
+    provide { std.sys.Host } {
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            let tmp = scratch()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            assert autostart() is .None
+            std.sim.EnvCtrl.set("HOME", tmp.path())
+            let .Some(home) = autostart() else { assert false; return }
+            assert home.file() == "${tmp.path()}/.config/autostart/nounn.desktop" && home.program == std.sys.Process.self_path()?
+            std.sim.EnvCtrl.set("XDG_CONFIG_HOME", "${tmp.path()}/xdg")
+            std.sim.EnvCtrl.set("APPIMAGE", "${tmp.path()}/Terminal.AppImage")
+            std.sim.EnvCtrl.set("APPDIR", tmp.path())
+            let .Some(other) = autostart() else { assert false; return }
+            assert other.file() == "${tmp.path()}/xdg/autostart/nounn.desktop" && other.program == home.program
+            let me = "${std.sys.Fs.resolve(tmp.path())?}/usr/bin/nounn"
+            assert installed_program(me) == "${tmp.path()}/Terminal.AppImage"
+            provide { FakeHelpers, LinuxDesk(.X11) } {
+                assert nounn.app.shell.Desk.launch_at_login() is .Disabled
+                assert nounn.app.shell.Desk.set_launch_at_login(true) is .None && nounn.app.shell.Desk.launch_at_login() is .Enabled
+                assert std.sys.Fs.exists(other.file())?
+                assert nounn.app.shell.Desk.set_launch_at_login(false) is .None && !std.sys.Fs.exists(other.file())?
+            }
+        }
+    }
+}

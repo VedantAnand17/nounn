@@ -1,0 +1,23 @@
+/// The system keeps whether Nounn starts at login. Nounn only asks and passes it on.
+namespace nounn.app.shell
+
+test "the window shows what the system says after each change, and why one was refused" {
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            assert nounn.session.Store.snapshot()?.launch_at_login is .None
+            assert ask(mut app, shelf, .SetLaunchAtLogin { enabled: true }) == ok()
+            assert app.dirty && Stage.scene().launch is .Enabled
+            Stage.change({ mut s => s.launch_refused = .Some("Not here.") })
+            assert ask(mut app, shelf, .SetLaunchAtLogin { enabled: false }) == no(.Unavailable)
+            assert Stage.scene().launch is .Enabled
+            // Nothing of it is stored with the settings.
+            assert !std.json.encode(shelf.with_mutex { mut l => l.settings.clone() }).contains("launch")
+        }
+    }
+}
