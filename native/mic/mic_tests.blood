@@ -159,3 +159,62 @@ test "every device name becomes valid text inside a JSON string" {
         for (raw, want) in rows { assert listed(raw)? == want }
     }
 }
+
+fn pause(ms: u64) {
+    let timer = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move timer)
+    assert !timer.wait_timeout(ms * 1_000_000)
+}
+
+/// "slow" is "null" behind a sound server that takes 300 ms.
+test "a slow device holds up neither the start nor the reads and then records" {
+    provide { VxMic } {
+        let out: Vec<f32> = Vec.filled(8, 1.0)
+        let before = std.perf.now_ns()
+        let m = NativeMic.open("slow")?
+        defer NativeMic.close(move m)
+        assert m.read(mut out)? == 0 && m.dropped() == 0
+        assert std.perf.now_ns() - before < 300_000_000
+        let n: u64 = 0
+        for _ in 0..100 {
+            pause(20)
+            n = m.read(mut out)?
+            if n > 0 { break }
+        }
+        assert n == 8 && out[0] == 0.0
+    }
+}
+
+test "stopping a device that is still opening returns at once and frees the slot" {
+    provide { VxMic, MiniaudioMic } {
+        let before = std.perf.now_ns()
+        for _ in 0..8 {
+            nounn.contracts.Mic.start("slow")?
+            nounn.contracts.Mic.stop()
+        }
+        assert std.perf.now_ns() - before < 300_000_000
+        // The threads that were given up finish beside a stream that has nothing to do with them.
+        nounn.contracts.Mic.start("null")?
+        pause(500)
+        let out: Vec<f32> = Vec.filled(8, 1.0)
+        assert nounn.contracts.Mic.read(mut out)? == 8 && nounn.contracts.Mic.dropped() == 0
+    }
+}
+
+/// A test host has no real devices, so the default one fails after the start has succeeded.
+test "a device that fails to open later says so on every read until it is closed" {
+    provide { VxMic, MiniaudioMic } {
+        nounn.contracts.Mic.start("")?
+        let out: Vec<f32> = Vec.filled(8, 1.0)
+        let lost: u64 = 0
+        for _ in 0..200 {
+            let read = try { nounn.contracts.Mic.read(mut out)? } catch { nounn.contracts.HostError.DeviceLost => 1, _ => ? }
+            lost += read
+            if lost == 2 { break }
+            pause(10)
+        }
+        assert lost == 2 && out[0] == 1.0
+        nounn.contracts.Mic.stop()
+        nounn.contracts.Mic.start("null")?
+    }
+}

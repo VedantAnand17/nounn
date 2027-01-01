@@ -57,6 +57,29 @@ test "a missing microphone falls back to the default one and is reported once" {
     }
 }
 
+test "a chosen microphone that fails to open in the background falls back too, once" {
+    provide { Desk } {
+        let s = session(false)?
+        for i in 0u64..2 {
+            let at = 1_000 + i * 10_000
+            edge(mut s, .Down, at)
+            nounn.fakes.MicCtl.fail_next(.DeviceLost)
+            let _ = s.tick(at + 15)
+            assert s.phase() is .Arming && nounn.fakes.NotifyCtl.messages().len() == 1
+            nounn.fakes.MicCtl.push([0.1])
+            let _ = s.tick(at + 30)
+            edge(mut s, .Up, at + 1_000)
+            answer(mut s, "words", at + 1_100)
+        }
+        assert nounn.fakes.InjectorCtl.sent() == ["Words", "Words"]
+        // The default one fails as well.
+        edge(mut s, .Down, 21_000)
+        for at in [21_015u64, 21_030] { nounn.fakes.MicCtl.fail_next(.DeviceLost); let _ = s.tick(at) }
+        assert nounn.fakes.MicCtl.devices() == ["mic", "", "mic", "", "mic", ""]
+        assert s.phase() is .Idle && s.error_end == 22_530
+    }
+}
+
 test "the fallback is tried once and only for a chosen microphone that is missing" {
     let cases: Vec<(str, nounn.contracts.HostError, Vec<str>)> = [
         ("mic", .DeviceLost, ["mic", ""]),

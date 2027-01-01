@@ -1,0 +1,36 @@
+/// A pill that is listening draws 60 frames a second, so a frame must not touch the heap.
+namespace nounn.ui.pill
+
+/// Every bar and the whole line of ink are there, so nothing has to grow any more.
+fn busy() -> (Pill, u64) {
+    let p = Pill {}
+    reset(mut p)
+    let now: u64 = 1_000
+    while p.motion.ink.len() < INKED { frame(mut p, mut now) }
+    for _ in 0..BARS { frame(mut p, mut now) }
+    (p, now)
+}
+
+fn frame(mut p: Pill, mut now: u64) {
+    now += 16
+    apply(mut p, .Listening, (now % 97).to_f32() / 97.0)
+    tick(mut p, now)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn frames_without_heap(mut p: Pill, mut now: u64) {
+    for _ in 0..240u64 { frame(mut p, mut now) }
+}
+
+test "a listening pill moves without touching the heap" {
+    let (p, now) = busy()
+    assert p.levels.len() == BARS && p.motion.ink.len() == INKED
+    frames_without_heap(mut p, mut now)
+    assert p.levels.len() == BARS && p.motion.ink.len() == INKED && p.motion.energy > 0.0
+}
+
+pub fn bench_frame(mut b: std.perf.Bencher) -> u64 {
+    let (p, now) = busy()
+    while b.step() { frame(mut p, mut now) }
+    (p.motion.energy * 1_000.0).to_u64() + now
+}

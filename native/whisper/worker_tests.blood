@@ -53,6 +53,9 @@ test "empty recognizer output leaves a blank transcript and no extra separators"
     append_text(mut u, " ")?
     append_text(mut u, "world")?
     assert u.text == "Hello world"
+    append_text(mut u, " , again")?
+    append_text(mut u, "。")?
+    assert u.text == "Hello world, again。"
 }
 
 test "a model folder must hold exactly one model" {

@@ -258,3 +258,65 @@ test "silence returns to idle without paste, history or polish" {
         assert s.pill.take() == .Some(nounn.contracts.Pill { session_id: 1, face: .Hidden, level: 0.0 })
     }
 }
+
+/// A session whose worker has finished one dictation and stays loaded.
+fn warmed(mode: nounn.contracts.ActivationMode) -> Session needs { Play, StoreCtl } fails { nounn.contracts.HostError } {
+    StoreCtl.put_settings({ let chosen = settings(mode); chosen.polish = false; chosen })
+    let s = session(true)?
+    dictate(mut s, 1_000)
+    answer(mut s, "", 2_100)
+    s
+}
+
+test "a short tap keeps the warm worker and leaves no sound behind" {
+    provide { Desk } {
+        let s = warmed(.Hold)?
+        edge(mut s, .Down, 3_000)
+        nounn.fakes.MicCtl.push([0.7, 0.8])
+        let _ = s.tick(3_020)
+        assert s.phase() is .Recording && s.capture.heard()
+        edge(mut s, .Up, 3_100)
+        assert s.phase() is .Idle && s.worker == .Some(2) && !s.capture.heard() && s.capture.level == 0.0
+        assert count(nounn.fakes.AsrLinkCtl.calls(), "kill") == 0 && count(nounn.fakes.AsrLinkCtl.calls(), "finish") == 1
+        // Its minute starts again at the tap.
+        assert s.tick(3_100) == .Some(60_000)
+        dictate(mut s, 4_000)
+        assert nounn.fakes.AsrLinkCtl.samples() == [0.1, 0.2, 0.3]
+        answer(mut s, "words", 5_100)
+        assert nounn.fakes.InjectorCtl.sent() == ["Words"] && nounn.fakes.NotifyCtl.messages().is_empty()
+        assert count(nounn.fakes.AsrLinkCtl.calls(), "kill") == 0
+    }
+}
+
+test "a double tap that latches records with the warm worker" {
+    provide { Desk } {
+        let s = warmed(.Lock)?
+        assert s.phase() is .Idle && s.id() == 1
+        edge(mut s, .Down, 3_000)
+        edge(mut s, .Up, 3_050)
+        assert s.phase() is .Idle && s.worker == .Some(2)
+        record(mut s, 3_200)
+        edge(mut s, .Up, 3_250)
+        assert s.phase() is .Recording && s.worker == .Some(3)
+        assert count(nounn.fakes.AsrLinkCtl.calls(), "kill") == 0 && count(nounn.fakes.AsrLinkCtl.calls(), "warm") == 3
+    }
+}
+
+test "a dead microphone, a cancelled decode and a failed worker still kill a warm worker" {
+    for case in 0u64..3 {
+        provide { Desk } {
+            let s = warmed(.Hold)?
+            if case == 1 {
+                dictate(mut s, 3_000)
+                s.control(.Cancel, 4_100)
+            } else {
+                record(mut s, 3_000)
+                if case == 0 { nounn.fakes.MicCtl.fail_next(.PermissionDenied) }
+                else { nounn.fakes.AsrLinkCtl.reply(.Failed { session_id: 2, code: -7 }) }
+                let _ = s.tick(3_040)
+            }
+            assert s.phase() is .Idle && s.worker is .None && (s.error_end != 0) == (case != 1)
+            assert count(nounn.fakes.AsrLinkCtl.calls(), "kill") == 1
+        }
+    }
+}

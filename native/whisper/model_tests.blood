@@ -57,6 +57,25 @@ test "speech without a pause is cut before the window is full and nothing is los
 }
 
 @tag("model")
+test "a clip with a pause at its end is decoded before the key comes up" {
+    provide { VxWhisper, std.sys.SystemFs } {
+        let r = Recognizer.open(whisper(1, "whisper-base-en-q5_1"))?
+        defer Recognizer.close(move r)
+        let d = Detector.open()?
+        defer Detector.close(move d)
+        let wav = audio.decode_wav_mono(std.sys.Fs.read("fixtures/wav/hello_en.wav")?)?
+        let u = Utterance.new("")
+        accept(mut u, d, r, wav.samples)?
+        accept(mut u, d, r, Vec.filled(16_000, 0.0))?
+        assert !u.speaking && u.ahead is .Some(_) && u.text == ""
+        let since = u.since
+        finish(mut u, d, r)?
+        // A decode would have started the count again.
+        assert words(u.text) == "hello world" && u.since >= since
+    }
+}
+
+@tag("model")
 test "framed worker reuses the model and emits exactly one Text per Finish" {
     provide { VxWhisper, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
         let wire = std.bytes.Bytes.new()

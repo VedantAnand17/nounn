@@ -64,19 +64,15 @@ void log_errors(ggml_log_level level, const char *text, void *) {
     if (level == GGML_LOG_LEVEL_ERROR) std::fputs(text, stderr);
 }
 
-/* The libraries are built for x86-64-v3. An older CPU would die on an illegal instruction. */
+/* The libraries are built for x86-64-v2. An older CPU would die on an illegal instruction. */
 bool cpu_supported() {
 #if defined(_WIN32) && defined(_M_X64)
     int regs[4];
     __cpuid(regs, 1);
-    constexpr int avx = (1 << 12) | (1 << 27) | (1 << 28) | (1 << 29); // FMA, OSXSAVE, AVX, F16C
-    if ((regs[2] & avx) != avx || (_xgetbv(0) & 6) != 6) return false;
-    __cpuidex(regs, 7, 0);
-    constexpr int avx2 = (1 << 5) | (1 << 8); // AVX2 and BMI2
-    return (regs[1] & avx2) == avx2;
+    constexpr int v2 = (1 << 20) | (1 << 23); // SSE4.2 and POPCNT
+    return (regs[2] & v2) == v2;
 #elif defined(__x86_64__)
-    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
-           __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("f16c");
+    return __builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt");
 #else
     return true;
 #endif

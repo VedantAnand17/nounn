@@ -164,3 +164,49 @@ test "an outdated worker is unloaded only between sessions" {
     let _ = e.step(.Text { session_id: id, text: "" }, 6)
     assert e.step(.Unload, 7) == [Action.KillWorker] && e.worker is .Absent
 }
+
+/// Idle after one finished dictation, with its worker still loaded.
+priv fn warmed() -> Engine {
+    let e = transcribing(false)
+    let _ = e.step(.Text { session_id: 1, text: "" }, 5)
+    e
+}
+
+test "giving up a capture keeps a loaded worker, which still unloads when its time is up" {
+    for heard in [false, true] {
+        for release in [true, false] {
+            // Releasing a key that was heard is a dictation, not a tap.
+            if heard && release { continue }
+            let e = warmed()
+            assert e.step(.KeyDown, 10) == [Action.StartMic(2), Action.WarmModel(2)]
+            if heard { let _ = e.step(.MicReady(2), 20) }
+            let actions = if release { e.step(.KeyUp, 100) } else { e.step(.Cancel, 100) }
+            assert actions == [Action.StopMic(2)]
+            assert e.phase is .Idle && e.worker is .Ready && e.idle_since_ms == 100
+            assert e.step(.Tick, 60_099).len() == 0
+            assert e.step(.Tick, 60_100) == [Action.KillWorker] && e.worker is .Absent
+        }
+    }
+}
+
+test "a double tap that latches keeps the worker of the first tap" {
+    let e = warmed()
+    let g = Gesture.new(.Lock)
+    let seen: Vec<Action> = []
+    for (edge, at) in [(nounn.contracts.HotkeyEdge.Down, 1_000u64), (.Up, 1_050), (.Down, 1_200), (.Up, 1_250)] {
+        if g.step(edge, at) is .Some(event) { seen.append_move(e.step(move event, at)) }
+    }
+    assert seen == [Action.StartMic(2), Action.WarmModel(2), Action.StopMic(2), Action.StartMic(3), Action.WarmModel(3)]
+    assert e.phase is .Arming && e.worker is .Ready
+}
+
+test "a failure kills even a loaded worker, and so does giving up a decode" {
+    for stage in [nounn.contracts.Stage.Mic, .Asr] {
+        let e = warmed()
+        let _ = e.step(.KeyDown, 10)
+        assert e.step(.Failed { session_id: 2, stage }, 20) == [Action.StopMic(2), Action.KillWorker, Action.FlashError(stage)]
+        assert e.phase is .Idle && e.worker is .Absent
+    }
+    let e = transcribing(false)
+    assert e.step(.Cancel, 5) == [Action.KillWorker] && e.worker is .Absent
+}

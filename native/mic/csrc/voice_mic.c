@@ -24,14 +24,25 @@ typedef struct {
     float samples[CAPACITY];
 } Ring;
 
+/* A failed open is its negative VX_E_ code. */
+enum { OPENING = 0, OPEN = 1, CLOSED = 2 };
+static const char hex[] = "0123456789abcdef";
+enum { ID_MAX = 3 + 2 * sizeof(ma_device_id) };
+
 typedef struct {
     Ring ring;
     ma_context context;
     ma_device device;
     atomic_bool lost;
-    bool stopped_test;
+    atomic_int state;
+    bool stopped_test, synthetic, slow_test;
+    ma_thread owner;
+    ma_event close;
+    size_t id_len;
+    uint8_t id[ID_MAX];
 } Mic;
 
+_Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_BOOL_LOCK_FREE == 2, "the audio callback never locks");
 uint32_t vx_abi_version(void) { return VX_ABI_VERSION; }
 
 /* Each side owns one cursor. Acquire observes the peer's completed copies
@@ -87,6 +98,8 @@ int32_t vx_test_notify(uint64_t handle, int32_t type) {
 int64_t vx_mic_read(uint64_t handle, float *out, size_t cap) {
     Mic *mic = (Mic *)(uintptr_t)handle;
     if (!mic || (!out && cap)) return VX_E_ARG;
+    int state = atomic_load_explicit(&mic->state, memory_order_acquire);
+    if (state <= OPENING) return state;
     /* A backend that fails to stop after unplugging may omit the notification. */
     if (atomic_load_explicit(&mic->lost, memory_order_acquire) ||
         (!mic->stopped_test && !ma_device_is_started(&mic->device))) {
@@ -130,16 +143,15 @@ static int32_t mic_error(ma_result result) {
 
 /* Blood's isolated test host has no physical microphones. Never probe or
  * start the user's hardware there. The null backend is opt-in for capture. */
+static bool test_host(void) { return getenv("BLOOD_WS_TEST_DB") != NULL; }
+
 static ma_result init_context(ma_context *context, bool synthetic) {
     const ma_backend backend = ma_backend_null;
-    if (synthetic || getenv("BLOOD_WS_TEST_DB")) {
+    if (synthetic || test_host()) {
         return ma_context_init(&backend, 1, NULL, context);
     }
     return ma_context_init(NULL, 0, NULL, context);
 }
-
-static const char hex[] = "0123456789abcdef";
-enum { ID_MAX = 3 + 2 * sizeof(ma_device_id) };
 
 /* Miniaudio compares the ID union byte-for-byte. Include its backend and
  * omit trailing zeroes. Re-enumerate on open so stale IDs cannot select
@@ -249,16 +261,15 @@ int64_t vx_mic_devices(uint8_t *out, size_t cap) {
     return result == MA_SUCCESS ? (int64_t)json.len : mic_error(result);
 }
 
-static int32_t find_device(ma_context *context, const uint8_t *dev, size_t len,
-                           ma_device_id *selected) {
+static int32_t find_device(Mic *mic, ma_device_id *selected) {
     ma_device_info *devices;
     ma_uint32 count;
-    ma_result result = ma_context_get_devices(context, NULL, NULL, &devices, &count);
+    ma_result result = ma_context_get_devices(&mic->context, NULL, NULL, &devices, &count);
     if (result != MA_SUCCESS) return mic_error(result);
     for (ma_uint32 i = 0; i < count; ++i) {
         char id[ID_MAX];
-        if (encode_id(context->backend, &devices[i].id, id) == len &&
-            !memcmp(dev, id, len)) {
+        if (encode_id(mic->context.backend, &devices[i].id, id) == mic->id_len &&
+            !memcmp(mic->id, id, mic->id_len)) {
             *selected = devices[i].id;
             return VX_OK;
         }
@@ -266,43 +277,22 @@ static int32_t find_device(ma_context *context, const uint8_t *dev, size_t len,
     return VX_E_LOST;
 }
 
-int32_t vx_mic_open(const uint8_t *dev, size_t len, uint64_t *out) {
-    if (!out) return VX_E_ARG;
-    *out = 0;
-    if (!dev && len) return VX_E_ARG;
-    bool stopped_test = len == 4 && !memcmp(dev, "test", 4);
-    bool synthetic = stopped_test || (len == 4 && !memcmp(dev, "null", 4));
-    if (len && !synthetic && (len < 3 || len > ID_MAX || dev[2] != ':')) {
-        return VX_E_UNSUPPORTED;
-    }
-
-    Mic *mic = calloc(1, sizeof(*mic));
-    if (!mic) return VX_E_NOMEM;
-    atomic_init(&mic->ring.read, 0);
-    atomic_init(&mic->ring.write, 0);
-    atomic_init(&mic->ring.dropped, 0);
-    atomic_init(&mic->lost, false);
-    if (!atomic_is_lock_free(&mic->ring.read) || !atomic_is_lock_free(&mic->ring.write) ||
-        !atomic_is_lock_free(&mic->ring.dropped) || !atomic_is_lock_free(&mic->lost)) {
-        free(mic);
-        return VX_E_UNSUPPORTED;
-    }
-
-    mic->stopped_test = stopped_test;
-    int32_t rc = mic_error(init_context(&mic->context, synthetic));
-    if (rc != VX_OK) goto free_mic;
-    if (!synthetic && mic->context.backend == ma_backend_null) {
-        rc = VX_E_LOST;
-        goto free_context;
-    }
-
+/* Leaves nothing behind unless it returns VX_OK. */
+static int32_t open_device(Mic *mic) {
+    if (mic->slow_test) ma_sleep(300);
+    int32_t rc = mic_error(init_context(&mic->context, mic->synthetic));
+    if (rc != VX_OK) return rc;
     ma_device_config config = ma_device_config_init(ma_device_type_capture);
     ma_device_id selected;
-    if (len && !synthetic) {
-        rc = find_device(&mic->context, dev, len, &selected);
-        if (rc != VX_OK) goto free_context;
+    if (!mic->synthetic && mic->context.backend == ma_backend_null) {
+        rc = VX_E_LOST;
+    } else if (mic->id_len) {
+        rc = find_device(mic, &selected);
         config.capture.pDeviceID = &selected;
     }
+    /* Given up meanwhile: do not even switch the microphone on. */
+    if (atomic_load(&mic->state) != OPENING) rc = VX_E_STATE;
+    if (rc != VX_OK) goto free_context;
     config.capture.format = ma_format_f32;
     config.capture.channels = 1;
     config.sampleRate = 16000;
@@ -311,28 +301,100 @@ int32_t vx_mic_open(const uint8_t *dev, size_t len, uint64_t *out) {
     config.pUserData = mic;
     rc = mic_error(ma_device_init(&mic->context, &config, &mic->device));
     if (rc != VX_OK) goto free_context;
+    rc = mic_error(ma_device_start(&mic->device));
+    if (rc == VX_OK) return VX_OK;
+    ma_device_uninit(&mic->device);
+free_context:
+    ma_context_uninit(&mic->context);
+    return rc;
+}
+
+/* One thread owns the backend from start to end, because a sound server or a wireless headset can
+ * take seconds and a Windows context belongs to the thread that made it. */
+static ma_thread_result MA_THREADCALL own_device(void *data) {
+    Mic *mic = data;
+    int32_t rc = open_device(mic);
+    int opening = OPENING;
+    bool wanted = atomic_compare_exchange_strong(&mic->state, &opening, rc == VX_OK ? OPEN : rc);
+    if (rc == VX_OK) {
+        if (wanted) ma_event_wait(&mic->close);
+        /* Uninit stops the backend and joins the device thread before returning. */
+        ma_device_uninit(&mic->device);
+        ma_context_uninit(&mic->context);
+    }
+    if (!wanted) {
+        ma_event_uninit(&mic->close);
+        free(mic);
+    }
+    return 0;
+}
+
+/* An ID from a backend that this process cannot use names no device here. */
+static bool backend_known(const uint8_t *dev) {
+    const char *high = memchr(hex, dev[0], 16), *low = memchr(hex, dev[1], 16);
+    if (!high || !low || test_host()) return false;
+    return ma_is_backend_enabled((ma_backend)((high - hex) << 4 | (low - hex)));
+}
+
+/* Returns before the device is open. Until then reads find no samples, and if it fails they say why. */
+int32_t vx_mic_open(const uint8_t *dev, size_t len, uint64_t *out) {
+    if (!out) return VX_E_ARG;
+    *out = 0;
+    if (!dev && len) return VX_E_ARG;
+    bool stopped_test = len == 4 && !memcmp(dev, "test", 4);
+    bool slow_test = len == 4 && !memcmp(dev, "slow", 4);
+    bool synthetic = stopped_test || slow_test || (len == 4 && !memcmp(dev, "null", 4));
+    if (len && !synthetic) {
+        if (len < 3 || len > ID_MAX || dev[2] != ':') return VX_E_UNSUPPORTED;
+        if (!backend_known(dev)) return VX_E_LOST;
+    }
+
+    Mic *mic = calloc(1, sizeof(*mic));
+    if (!mic) return VX_E_NOMEM;
+    atomic_init(&mic->ring.read, 0);
+    atomic_init(&mic->ring.write, 0);
+    atomic_init(&mic->ring.dropped, 0);
+    atomic_init(&mic->lost, false);
+    atomic_init(&mic->state, stopped_test ? OPEN : OPENING);
+    mic->stopped_test = stopped_test;
+    mic->device.pUserData = mic;
+    mic->synthetic = synthetic;
+    mic->slow_test = slow_test;
+    mic->id_len = synthetic ? 0 : len;
+    if (mic->id_len) memcpy(mic->id, dev, len);
     if (!stopped_test) {
-        rc = mic_error(ma_device_start(&mic->device));
-        if (rc != VX_OK) {
-            ma_device_uninit(&mic->device);
-            goto free_context;
+        ma_result result = ma_event_init(&mic->close);
+        if (result == MA_SUCCESS) {
+            result = ma_thread_create(&mic->owner, ma_thread_priority_normal, 0, own_device, mic, NULL);
+            if (result != MA_SUCCESS) ma_event_uninit(&mic->close);
+        }
+        if (result != MA_SUCCESS) {
+            free(mic);
+            return mic_error(result);
         }
     }
     *out = (uint64_t)(uintptr_t)mic;
     return VX_OK;
-
-free_context:
-    ma_context_uninit(&mic->context);
-free_mic:
-    free(mic);
-    return rc;
 }
 
+/* Waits for an open device to stop, but never for one that is still opening: its thread then
+ * closes it and frees the handle. */
 void vx_mic_close(uint64_t handle) {
     Mic *mic = (Mic *)(uintptr_t)handle;
     if (!mic) return;
-    /* Uninit stops the backend and joins the device thread before returning. */
-    ma_device_uninit(&mic->device);
-    ma_context_uninit(&mic->context);
+    if (!mic->stopped_test) {
+        ma_thread owner = mic->owner;
+        if (atomic_exchange(&mic->state, CLOSED) == OPENING) {
+#ifdef MA_POSIX
+            pthread_detach(owner);
+#else
+            CloseHandle((HANDLE)owner);
+#endif
+            return;
+        }
+        ma_event_signal(&mic->close);
+        ma_thread_wait(&owner);
+        ma_event_uninit(&mic->close);
+    }
     free(mic);
 }

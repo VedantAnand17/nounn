@@ -29,6 +29,7 @@ fn Session.show(mut s: Session, now: u64) needs { Effects } {
 
 fn Session.sleep(s: Session, now: u64) -> Option<u64> {
     if s.phase() is .Arming { return .Some(std.num.min(ACTIVE_MS, std.u64.saturating_sub(s.arming_end(), now))) }
+    if s.tail_end != 0 { return .Some(std.num.min(ACTIVE_MS, std.u64.saturating_sub(s.tail_end, now))) }
     if !(s.phase() is .Idle) { return .Some(ACTIVE_MS) }
     let wake = std.u64.MAX
     if s.cleanup_end != 0 { wake = now + CLEANUP_POLL_MS }

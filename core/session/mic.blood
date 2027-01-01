@@ -3,20 +3,35 @@ namespace nounn.session
 
 /// A microphone that opened but has delivered nothing by then never will.
 const ARMING_MS: u64 = 5_000
+/// A key often comes up inside the last word. Longest wait for that word to end.
+const TAIL_MS: u64 = 90
 
-/// An unplugged choice falls back to the default microphone. The setting stays, for when it returns.
 fn Session.start_mic(mut s: Session) needs { Effects } fails { nounn.contracts.HostError } {
+    s.mic_spare = false
     try { nounn.contracts.Mic.start(s.settings.device_id)? } catch {
         nounn.contracts.HostError.DeviceLost => {
             if s.settings.device_id == "" { fail nounn.contracts.HostError.DeviceLost }
-            nounn.contracts.Mic.start("")?
-            if !s.mic_told { alert("The chosen microphone is not connected. Nounn is using the default one.") }
-            s.mic_told = true
-            return
+            s.start_spare()?
         }
         _ => ?
     }
-    s.mic_told = false
+}
+
+/// An unplugged choice falls back to the default microphone. The setting stays, for when it returns.
+priv fn Session.start_spare(mut s: Session) needs { Effects } fails { nounn.contracts.HostError } {
+    nounn.contracts.Mic.start("")?
+    s.mic_spare = true
+    if !s.mic_told { alert("The chosen microphone is not connected. Nounn is using the default one.") }
+    s.mic_told = true
+}
+
+/// The device opens in the background, so the first read may be what finds the choice missing.
+priv fn Session.spared(mut s: Session) -> bool needs { Effects } {
+    if !s.capture.lost || s.capture.heard() || s.mic_spare || s.settings.device_id == "" { return false }
+    nounn.contracts.Mic.stop()
+    s.capture.reset()
+    s.start_spare() ?? return false
+    true
 }
 
 fn Session.arming_end(s: Session) -> u64 { s.started + ARMING_MS }
@@ -25,8 +40,9 @@ fn Session.listen(mut s: Session, now: u64) needs { Effects } {
     if !(s.phase() is .Arming | .Recording) { return }
     let session_id = s.id()
     if s.capture.read(session_id) is .Some(stage) {
-        s.dispatch(.Failed { session_id, stage }, now)
+        if !s.spared() { s.dispatch(.Failed { session_id, stage }, now) }
     } else if s.capture.heard() {
+        if !s.mic_spare { s.mic_told = false }
         s.dispatch(.MicReady { session_id }, now)
     } else if now >= s.arming_end() {
         s.dispatch(.Failed { session_id, stage: .Mic }, now)
@@ -37,4 +53,17 @@ fn Session.listen(mut s: Session, now: u64) needs { Effects } {
 fn Session.release(mut s: Session, now: u64) needs { Effects } {
     s.listen(now)
     s.dispatch(.KeyUp, now)
+}
+
+/// The key came up. Only a voice that is known to go on may delay the end of the recording.
+fn Session.key_up(mut s: Session, now: u64) needs { Effects } {
+    s.listen(now)
+    if s.phase() is .Recording && s.talking() { s.tail_end = now + TAIL_MS } else { s.dispatch(.KeyUp, now) }
+}
+
+/// The worker has heard speech in this session, and the newest samples still sound like it.
+priv fn Session.talking(s: Session) -> bool { s.speech && s.capture.loud }
+
+fn Session.settle(mut s: Session, now: u64) needs { Effects } {
+    if s.tail_end != 0 && (now >= s.tail_end || !s.talking()) { s.dispatch(.KeyUp, now) }
 }

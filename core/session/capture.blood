@@ -2,6 +2,10 @@ namespace nounn.session
 
 /// 200 ms at 16 kHz.
 const PRE_ROLL: u64 = 3_200
+/// 30 ms, short enough to hear a word end.
+const MOMENT: u64 = 480
+/// The newest moment of a voice that goes on has at least this much of the RMS of the last 200 ms.
+const GOES_ON: f32 = 0.25
 /// The meter runs from a quiet room to loud, close speech.
 const QUIET_DB: f32 = -50.0
 const LOUD_DB: f32 = -10.0
@@ -12,6 +16,10 @@ struct Capture {
     ring: audio.Ring
     chunk: Vec<f32>
     level: f32 = 0.0
+    /// The newest moment sounds like the ones before it, and not like a quiet room.
+    loud: bool = false
+    /// The microphone could not be opened or is gone.
+    lost: bool = false
 }
 
 fn new_capture() -> Capture {
@@ -21,6 +29,8 @@ fn new_capture() -> Capture {
 fn Capture.reset(mut c: Capture) {
     c.ring.clear()
     c.level = 0.0
+    c.loud = false
+    c.lost = false
 }
 
 /// True once the microphone has delivered anything in this session.
@@ -33,19 +43,30 @@ fn Capture.read(mut c: Capture, id: u64) -> Option<nounn.contracts.Stage>
     needs { nounn.contracts.Mic, nounn.contracts.AsrLink } {
     let read = false
     for _ in 0..nounn.contracts.PCM_QUEUE / nounn.contracts.PCM_CHUNK {
-        let n = nounn.contracts.Mic.read(mut c.chunk) ?? return .Some(.Mic)
+        let n = try { nounn.contracts.Mic.read(mut c.chunk)? } catch {
+            nounn.contracts.HostError.DeviceLost => { c.lost = true; return .Some(.Mic) }
+            nounn.contracts.HostError.PermissionDenied | nounn.contracts.HostError.Unsupported
+                | nounn.contracts.HostError.Failed { .. } => return .Some(.Mic)
+        }
         if n == 0 { break }
-        let pcm = c.chunk.view_of()[0..n]
-        nounn.contracts.AsrLink.feed(id, pcm) ?? return .Some(.Asr)
-        c.ring.push_overwrite(pcm)
+        nounn.contracts.AsrLink.feed(id, c.chunk.view_of()[0..n]) ?? return .Some(.Asr)
+        c.keep(n)
         read = true
     }
     if nounn.contracts.Mic.dropped() > 0 { return .Some(.Mic) }
-    if read {
-        let n = c.ring.snapshot_tail(PRE_ROLL, mut c.chunk)
-        c.level = meter(audio.measure_chunk(c.chunk.view_of()[0..n]).rms)
-    }
+    if read { c.measure() }
     .None
+}
+
+/// The first `n` samples of the chunk are the newest.
+fn Capture.keep(mut c: Capture, n: u64) { c.ring.push_overwrite(c.chunk.view_of()[0..n]) }
+
+fn Capture.measure(mut c: Capture) {
+    let n = c.ring.snapshot_tail(PRE_ROLL, mut c.chunk)
+    let rms = audio.measure_chunk(c.chunk.view_of()[0..n]).rms
+    let newest = audio.measure_chunk(c.chunk.view_of()[n - std.num.min(n, MOMENT)..n]).rms
+    c.level = meter(rms)
+    c.loud = meter(newest) > 0.0 && newest >= GOES_ON * rms
 }
 
 /// Speech has an RMS near 0.05, which a linear meter would show as silence.

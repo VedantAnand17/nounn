@@ -1,0 +1,85 @@
+/// When speech is decoded, without a detector or a model.
+namespace nounn.whisper
+
+/// Feeds windows of one speech probability. The text of a decode is its length, which `lengths` collects.
+fn say(mut u: Utterance, p: f32, windows: u64, mut lengths: Vec<u64>) fails { NativeError } {
+    let samples: Vec<f32> = Vec.filled(WINDOW, p)
+    for _ in 0..windows { window(mut u, p, samples, { pcm, _ => lengths.push(pcm.len()); .Ok("${pcm.len()}") })? }
+}
+
+/// What `finish` does once the last window is in.
+fn end(mut u: Utterance, mut lengths: Vec<u64>) fails { NativeError } {
+    let n = u.speech.len()
+    transcribe(mut u, n, { pcm, _ => lengths.push(pcm.len()); .Ok("${pcm.len()}") })?
+}
+
+/// What is left of the silence before a pause counts: 400 ms in whole windows, without the trim.
+const REST: u64 = 13 * WINDOW - TRIM
+
+test "sound from before the onset is capped, whatever the ring holds" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    say(mut u, 0.0, 100, mut decodes)?
+    say(mut u, 1.0, ONSET, mut decodes)?
+    assert u.speaking && u.speech.len() == LOOKBACK
+    // Less than that is all there is.
+    let short = Utterance.new("")
+    say(mut short, 1.0, ONSET, mut decodes)?
+    assert short.speech.len() == ONSET * WINDOW && decodes.is_empty()
+}
+
+test "a pause decodes a short clip ahead, and the end then decodes nothing" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    say(mut u, 1.0, 30, mut decodes)?
+    say(mut u, 0.0, 23, mut decodes)?
+    assert !u.speaking && decodes.is_empty()
+    say(mut u, 0.0, 1, mut decodes)?
+    let n = 30 * WINDOW + REST
+    assert decodes == [n] && u.text == ""
+    say(mut u, 0.0, 200, mut decodes)?
+    end(mut u, mut decodes)?
+    assert decodes == [n] && u.text == "$n" && u.speech.len() == 0 && u.ahead is .None
+}
+
+test "speech after such a pause is decoded together with what came before" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    say(mut u, 1.0, 30, mut decodes)?
+    say(mut u, 0.0, 30, mut decodes)?
+    assert u.ahead is .Some(_)
+    say(mut u, 1.0, 30, mut decodes)?
+    assert u.ahead is .None
+    end(mut u, mut decodes)?
+    let all = 60 * WINDOW + REST + LOOKBACK - ONSET * WINDOW
+    assert decodes == [30 * WINDOW + REST, all] && u.text == "$all"
+}
+
+test "from 5 s on a pause decodes for good, and talking on never cuts before 20 s" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    say(mut u, 1.0, 156, mut decodes)?
+    say(mut u, 0.0, 13, mut decodes)?
+    let n = 156 * WINDOW + REST
+    assert n >= PAUSE && decodes == [n] && u.text == "$n" && u.speech.len() == 0
+    say(mut u, 0.0, 100, mut decodes)?
+    assert decodes.len() == 1
+    say(mut u, 1.0, 860, mut decodes)?
+    assert decodes.len() == 1 && u.speech.len() < FULL
+    say(mut u, 1.0, 10, mut decodes)?
+    assert decodes.len() == 2 && decodes[1] >= ENOUGH && decodes[1] < FULL + WINDOW
+}
+
+test "a slow computer decodes early only as often as it can afford, but never misses a pause after 20 s" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    // A word and a pause, 1.3 s each time. The first decode took 2 s.
+    for i in 0u64..4 {
+        say(mut u, 1.0, 10, mut decodes)?
+        say(mut u, 0.0, 30, mut decodes)?
+        assert decodes.len() == (if i < 3 { 1 } else { 2 })
+        u.cost = 32_000
+    }
+    u.cost = 1_000_000
+    say(mut u, 1.0, 200, mut decodes)?
+    say(mut u, 0.0, 30, mut decodes)?
+    assert decodes.len() == 2 && u.speech.len() >= PAUSE
+    say(mut u, 1.0, 500, mut decodes)?
+    say(mut u, 0.0, 30, mut decodes)?
+    assert decodes.len() == 3 && u.speech.len() == 0
+}

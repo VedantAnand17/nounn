@@ -52,14 +52,14 @@ pub fn Engine.step(mut e: Engine, move ev: Event, now_ms: u64) -> Vec<Action> {
     match move ev {
         .KeyDown => e.begin()
         .KeyUp => match e.phase {
-            .Arming => e.abort(now_ms)
+            .Arming => e.abort(false, now_ms)
             .Recording => {
                 e.phase = .Transcribing
                 [.StopMic { session_id: e.session_id }, .Finish { session_id: e.session_id }]
             }
             .Idle | .Transcribing | .PostProcessing | .Injecting => []
         }
-        .Cancel => e.abort(now_ms)
+        .Cancel => e.abort(false, now_ms)
         .MicReady { session_id } => {
             if session_id == e.session_id && e.phase is .Arming { e.phase = .Recording }
             []
@@ -132,14 +132,15 @@ priv fn Engine.kill_worker(mut e: Engine) -> Vec<Action> {
     [.KillWorker]
 }
 
-/// Stops whatever the phase left running. A worker that already delivered its text stays warm.
-priv fn Engine.abort(mut e: Engine, now_ms: u64) -> Vec<Action> {
+/// Stops whatever the phase left running. A loaded worker stays warm, unless the session is `broken`
+/// or the worker is busy decoding a text that nobody wants any more.
+priv fn Engine.abort(mut e: Engine, broken: bool, now_ms: u64) -> Vec<Action> {
     let actions: Vec<Action> = []
     match e.phase {
         .Idle => return []
         .Arming | .Recording => {
             actions.push(.StopMic { session_id: e.session_id })
-            actions.append_move(e.kill_worker())
+            if broken || !(e.worker is .Ready) { actions.append_move(e.kill_worker()) }
         }
         .Transcribing => actions.append_move(e.kill_worker())
         .PostProcessing => actions.push(.CancelPolish { session_id: e.session_id })
@@ -154,7 +155,7 @@ priv fn Engine.failed(mut e: Engine, stage: nounn.contracts.Stage, now_ms: u64) 
     match stage {
         .Mic | .Asr => {
             if !(e.phase is .Arming | .Recording | .Transcribing) { return [] }
-            let actions = e.abort(now_ms)
+            let actions = e.abort(true, now_ms)
             actions.push(.FlashError { stage })
             actions
         }

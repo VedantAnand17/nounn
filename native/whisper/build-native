@@ -41,7 +41,20 @@ BACKEND_OPTIONS = (
     if MACOS
     else ()
 )
-# Portable code (x86-64-v3 or Apple M1) instead of this machine's, and no libgomp at run time.
+# x86-64-v2, as `cpu_supported` in voice_whisper.cpp expects. ggml turns every other extension on by itself.
+CPU_OPTIONS = (
+    ()
+    if MACOS
+    else (
+        "-DGGML_SSE42=ON",
+        "-DGGML_AVX=OFF",
+        "-DGGML_AVX2=OFF",
+        "-DGGML_BMI2=OFF",
+        "-DGGML_FMA=OFF",
+        "-DGGML_F16C=OFF",
+    )
+)
+# Portable code (x86-64-v2 or Apple M1) instead of this machine's, and no libgomp at run time.
 OPTIONS = (
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
@@ -49,6 +62,7 @@ OPTIONS = (
     f"-DGGML_VULKAN={'ON' if VULKAN else 'OFF'}",
     *BACKEND_OPTIONS,
     "-DGGML_NATIVE=OFF",
+    *CPU_OPTIONS,
     "-DGGML_OPENMP=OFF",
     "-DGGML_CCACHE=OFF",
     "-DWHISPER_BUILD_EXAMPLES=OFF",

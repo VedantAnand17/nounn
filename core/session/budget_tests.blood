@@ -1,0 +1,31 @@
+/// The capture path runs every 15 ms of a recording, so its own work must not touch the heap.
+namespace nounn.session
+
+/// A full ring and 15 ms of sound in the chunk.
+fn running() -> Capture {
+    let c = new_capture()
+    for i in 0..c.chunk.len() { c.chunk[i] = if i % 2 == 0 { 0.1 } else { -0.1 } }
+    c.keep(PRE_ROLL)
+    c
+}
+
+fn listen_once(mut c: Capture) {
+    c.keep(240)
+    c.measure()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn listen_without_heap(mut c: Capture) { for _ in 0..200u64 { listen_once(mut c) } }
+
+test "a running capture keeps and measures sound without touching the heap" {
+    let c = running()
+    listen_without_heap(mut c)
+    assert c.loud && c.level > 0.7 && c.ring.len() >= PRE_ROLL
+}
+
+pub fn bench_capture(mut b: std.perf.Bencher) -> u64 {
+    let c = running()
+    b.set_bytes_per_iter(240 * 4)
+    while b.step() { listen_once(mut c) }
+    (c.level * 1_000.0).to_u64()
+}

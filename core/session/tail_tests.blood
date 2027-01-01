@@ -1,0 +1,107 @@
+/// A key that comes up inside a word.
+namespace nounn.session
+
+/// 20 ms of a square wave.
+fn sound(amplitude: f32) needs { Play } {
+    let pcm: Vec<f32> = Vec.filled(320, amplitude)
+    for i in 0..160u64 { pcm[i] = -amplitude }
+    nounn.fakes.MicCtl.push(pcm)
+}
+
+fn hear(mut s: Session, active: bool, now: u64) needs { Play } {
+    nounn.fakes.AsrLinkCtl.reply(.Speech { session_id: s.id(), active })
+    let _ = s.tick(now)
+}
+
+/// Recording since 1000, with somebody in the middle of a word at 1100.
+fn speaking() -> Session needs { Play } fails { nounn.contracts.HostError } {
+    let s = session(false)?
+    record(mut s, 1_000)
+    for at in [1_040u64, 1_060, 1_080] { sound(0.2); let _ = s.tick(at) }
+    sound(0.2)
+    hear(mut s, true, 1_100)
+    s
+}
+
+test "a voice that goes on is recorded for 90 ms after the key" {
+    provide { Desk } {
+        let s = speaking()?
+        edge(mut s, .Up, 1_200)
+        assert s.phase() is .Recording && s.tail_end == 1_290
+        for at in [1_220u64, 1_240, 1_260, 1_280] {
+            sound(0.2)
+            assert s.tick(at) == .Some(std.num.min(15, 1_290 - at)) && s.phase() is .Recording
+        }
+        sound(0.2)
+        let sent = nounn.fakes.AsrLinkCtl.samples().len()
+        let _ = s.tick(1_290)
+        assert s.phase() is .Transcribing && s.tail_end == 0 && nounn.fakes.AsrLinkCtl.samples().len() == sent + 320
+        assert count(nounn.fakes.AsrLinkCtl.calls(), "finish") == 1 && count(nounn.fakes.MicCtl.calls(), "stop") == 1
+    }
+}
+
+test "the tail ends with the word, by its sound or by the worker" {
+    for quiet in [true, false] {
+        provide { Desk } {
+            let s = speaking()?
+            edge(mut s, .Up, 1_200)
+            assert s.phase() is .Recording
+            sound(0.2)
+            let _ = s.tick(1_215)
+            assert s.phase() is .Recording
+            if quiet { sound(0.001); sound(0.001); let _ = s.tick(1_230) } else { sound(0.2); hear(mut s, false, 1_230) }
+            assert s.phase() is .Transcribing
+        }
+    }
+}
+
+test "without a voice the release is immediate" {
+    for case in 0u64..4 {
+        provide { Desk } {
+            let s = if case == 0 {
+                // Loud, but the worker has not called it speech.
+                let s = session(false)?
+                record(mut s, 1_000)
+                sound(0.2)
+                s
+            } else { speaking()? }
+            if case == 1 { sound(0.0); sound(0.0) }
+            if case == 2 { hear(mut s, false, 1_150) }
+            if case == 3 { s.control(.Stop, 1_200) } else { edge(mut s, .Up, 1_200) }
+            assert s.phase() is .Transcribing
+        }
+    }
+}
+
+test "the voice of one session never delays the next" {
+    provide { Desk } {
+        let s = speaking()?
+        s.control(.Cancel, 1_200)
+        assert !s.speech && !s.capture.loud
+        edge(mut s, .Up, 1_210)
+        record(mut s, 2_000)
+        nounn.fakes.AsrLinkCtl.reply(.Speech { session_id: 1, active: true })
+        sound(0.2)
+        edge(mut s, .Up, 3_000)
+        assert s.phase() is .Transcribing
+    }
+}
+
+test "a cancel, a lost microphone and a new press cut the tail short" {
+    for case in 0u64..3 {
+        provide { Desk } {
+            let s = speaking()?
+            edge(mut s, .Up, 1_200)
+            assert s.phase() is .Recording
+            match case {
+                0 => s.control(.Cancel, 1_210)
+                1 => { nounn.fakes.MicCtl.fail_next(.DeviceLost); let _ = s.tick(1_210) }
+                _ => edge(mut s, .Down, 1_210)
+            }
+            assert s.tail_end == 0 && (s.phase() is .Transcribing) == (case == 2) && (s.error_end != 0) == (case == 1)
+            assert count(nounn.fakes.AsrLinkCtl.calls(), "finish") == (if case == 2 { 1 } else { 0 })
+            // A lost device mid-recording is a failure, not a reason to switch microphones.
+            assert nounn.fakes.MicCtl.devices() == ["mic"]
+        }
+    }
+}

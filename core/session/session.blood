@@ -41,6 +41,12 @@ pub struct Session {
     priv capture: Capture
     /// The user knows that the chosen microphone is missing.
     priv mic_told: bool = false
+    /// This session records from the default microphone instead.
+    priv mic_spare: bool = false
+    /// The worker's last word on whether somebody speaks in this session.
+    priv speech: bool = false
+    /// When a recording whose key is up ends at the latest. Zero while the key is down.
+    priv tail_end: u64 = 0
     /// Polish failures the user knows about.
     priv polish_told: Vec<PolishFailure> = []
     priv started: u64 = 0
@@ -130,6 +136,7 @@ pub fn Session.tick_with_start(mut s: Session, now: u64, starting: u64 -> ()) ->
     s.listen(now)
     s.inputs(now, starting)
     s.transcribe(now)
+    s.settle(now)
     s.clean(now)
     s.deliver(now)
     if s.outdated() { s.dispatch(.Unload, now) }
@@ -203,12 +210,14 @@ priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -
             s.started = now
             s.error_end = 0
             s.delivery = .None
-            s.capture.reset()
             s.engine.polish = s.v02 && s.settings.polish
             s.start_mic() ?? return .Some(.Failed { session_id, stage: .Mic })
         }
         .StopMic { .. } => {
             nounn.contracts.Mic.stop()
+            s.capture.reset()
+            s.speech = false
+            s.tail_end = 0
             s.duration = std.u64.saturating_sub(now, s.started)
         }
         .WarmModel { session_id } => if !s.warm() { return .Some(.Failed { session_id, stage: .Asr }) }
@@ -283,9 +292,11 @@ priv fn Session.key(mut s: Session, edge: nounn.contracts.HotkeyEdge, now: u64, 
     let down = edge is .Down
     if down && s.key_down { return }
     s.key_down = down
+    // The recording before this press is over.
+    if down && s.tail_end != 0 { s.release(now) }
     if down && s.phase() is .Transcribing | .PostProcessing | .Injecting { return }
     let .Some(event) = s.gesture.step(edge, now) else { return }
-    if event is .KeyUp { s.release(now) } else { s.dispatch_with_start(move event, now, starting) }
+    if event is .KeyUp { s.key_up(now) } else { s.dispatch_with_start(move event, now, starting) }
 }
 
 /// An idle worker is left alone: `kill` and `warm` are all it needs.
@@ -299,7 +310,7 @@ priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
         let .Some(event) = reply else { return }
         match move event {
             .Ready { session_id } => s.dispatch(.Ready { session_id }, now)
-            .Speech { .. } => {}
+            .Speech { session_id, active } => if session_id == s.id() { s.speech = active }
             .Text { session_id, text } => s.dispatch(.Text { session_id, text }, now)
             .Failed { session_id, .. } => s.dispatch(.Failed { session_id, stage: .Asr }, now)
             .Exited => if s.worker.take() is .Some(_) { s.dispatch(.WorkerExited, now) }
