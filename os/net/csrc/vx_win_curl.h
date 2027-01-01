@@ -116,7 +116,7 @@ static int collect(Job *j, HANDLE process, HANDLE pipes[2], HANDLE file, uint64_
                 diagnostic += n;
                 if (diagnostic > MAX_DIAG) return FAILED;
             } else {
-                if (n > (file ? 256 : MAX_BODY + 3) - j->length) return FAILED;
+                if (n > (file ? 256 : j->metadata ? MAX_METADATA + 3 : MAX_BODY + 3) - j->length) return FAILED;
                 memcpy(j->response + j->length, buf, n);
                 j->length += n;
             }
@@ -142,6 +142,10 @@ static int execute(Job *j, HANDLE file, uint64_t offset, uint64_t deadline) {
             L"--proto =https --proto-redir =https --max-time 1800 --max-filesize %llu "
             L"--continue-at %llu --output - --silent --write-out %%{stderr}%%{http_code}:%%header{content-range} "
             L"--url \"%ls\"", program, peer, (unsigned long long)j->limit, (unsigned long long)offset, url);
+    } else if (j->metadata) {
+        n = swprintf(cmd, 32768, L"\"%ls\"%ls -q --globoff --fail --location --max-redirs 5 "
+            L"--proto =https --proto-redir =https --max-time 10 --max-filesize 262144 "
+            L"--silent --write-out %%{http_code} --url \"%ls\"", program, peer, url);
     } else {
         n = swprintf(cmd, 32768, L"\"%ls\"%ls -q --config - --globoff --proto %ls --max-redirs 0 "
             L"--max-time 4 --max-filesize 1048576 --fail --header \"Content-Type: application/json\" "
@@ -174,7 +178,7 @@ static int execute(Job *j, HANDLE file, uint64_t offset, uint64_t deadline) {
             CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
             env, NULL, &si.StartupInfo, &proc)) goto done;
     for (int i = 0; i < 3; i++) drop(&child[i]);
-    if (file) drop(&input.pipe);
+    if (file || j->metadata) drop(&input.pipe);
     else if (!(writer = CreateThread(NULL, 0, send_config, &input, 0, NULL))) goto done;
     rc = collect(j, proc.hProcess, pipes, file, offset, deadline);
 done:

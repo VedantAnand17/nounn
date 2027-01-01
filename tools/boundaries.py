@@ -11,6 +11,7 @@ GRAPH = {
     "contracts": "nounn.contracts",
     "fakes": "nounn.fakes nounn.contracts",
     "core/engine": "nounn.engine nounn.contracts",
+    "core/update": "nounn.update",
     "core/text": "nounn.text",
     "core/store": "nounn.store sql sql.sqlite",
     "core/models": "nounn.models nounn.contracts",
@@ -23,6 +24,7 @@ GRAPH = {
     "native/whisper": "nounn.whisper nounn.contracts audio",
     "os/linux/keys": "nounn.linux.keys",
     "os/net": "nounn.net nounn.contracts",
+    "os/update": "nounn.os.update nounn.update",
     "ui/main": "nounn.ui.main ui nounn.contracts",
     "ui/pill": "nounn.ui.pill ui nounn.contracts",
     "ui/app": "nounn.ui.app ui ui.app nounn.contracts nounn.ui.main nounn.ui.pill",
@@ -38,6 +40,7 @@ FFI = {
     "native/asr",
     "native/whisper",
     "os/net",
+    "os/update",
     "os/linux/keys",
     "ui/web",
 }
@@ -251,6 +254,8 @@ def references(path, name, allowed, ffi):
     source = re.sub(r"\s*\.\s*", ".", TOKEN_SUB.sub(code, text)).replace("r#", "")
     if not ffi and re.search(r"\b(?:extern|Unsafe|std\.ffi)\b", source):
         raise ValueError(f"{path}: FFI outside a bridge")
+    if name == "nounn.update" and re.search(r"\b(?:needs|provide|std\.sys)\b", source):
+        raise ValueError(f"{path}: update policy must be pure")
     if name == "nounn.engine":
         if re.search(r"\bneeds\b", source):
             raise ValueError(f"{path}: engine must be pure")
@@ -321,6 +326,11 @@ def check():
         test = [d["name"] for d in p.get("test_deps", [])]
         if "caps" not in p or not isinstance(p["caps"], list):
             raise ValueError(f"{root}: explicit caps required")
+        if root == "core/update" and p["caps"]:
+            raise ValueError(f"{root}: update policy must be pure")
+        # Allow the shell to adopt both update packages together in Wave 3.
+        if root == "app/shell" and "nounn.update" in prod:
+            deps.extend(["nounn.update", "nounn.os.update"])
         if name != want or sorted(prod) != sorted(deps):
             raise ValueError(f"{root}: wrong production graph {name} -> {prod}")
         program = root in (
@@ -348,6 +358,7 @@ def check():
                 "native/asr",
                 "native/whisper",
                 "os/net",
+                "os/update",
                 "os/linux/portal",
                 "os/linux/tray",
                 "os/linux/evdev",

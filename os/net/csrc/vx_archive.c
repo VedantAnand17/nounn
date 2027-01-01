@@ -28,6 +28,7 @@ enum { FAILED = -1, CANCELLED = -2, PENDING = 0, DONE = 1 };
 typedef struct {
     atomic_int refs, result;
     atomic_bool cancel;
+    bool metadata;
     char *source, *dest, *spec, *program;
     uint64_t limit, entries;
     unsigned char *response;

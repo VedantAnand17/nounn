@@ -16,7 +16,7 @@
 
 #endif
 
-enum { MAX_BODY = 1048576, MAX_DIAG = 16384 };
+enum { MAX_BODY = 1048576, MAX_DIAG = 16384, MAX_METADATA = 262144 };
 
 #ifndef _WIN32
 static uint64_t milliseconds(void) {
@@ -211,7 +211,7 @@ static int execute(Job *j, char **argv, int body, uint64_t deadline) {
         if (dup2(input[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0) _exit(126);
         if (body >= 0) {
             if (dup2(body, 3) < 0 || fcntl(3, F_SETFD, 0)) _exit(126);
-        } else {
+        } else if (!j->metadata) {
             struct rlimit size = {j->limit, j->limit};
             if (setrlimit(RLIMIT_FSIZE, &size)) _exit(126);
         }
@@ -222,7 +222,8 @@ static int execute(Job *j, char **argv, int body, uint64_t deadline) {
     close_pair(input);
     close(out[1]); out[1] = -1;
     close(err[1]); err[1] = -1;
-    rc = collect(j, pid, out[0], err[0], body >= 0 ? MAX_BODY + 3 : 256, deadline);
+    rc = collect(j, pid, out[0], err[0],
+                 j->metadata ? MAX_METADATA + 3 : body >= 0 ? MAX_BODY + 3 : 256, deadline);
 done:
     close_pair(input);
     close_pair(out);
@@ -308,19 +309,47 @@ done:
 
 #endif
 
+// No credentials, request body or partial file for a metadata GET.
+// The pipe limit also applies when curl cannot determine the length in advance.
+static void *metadata_worker(void *arg) {
+    Job *j = arg;
+    j->response = malloc(MAX_METADATA + 3);
+    if (!j->response) return finish(j, FAILED);
+#ifdef _WIN32
+    int rc = execute(j, NULL, 0, j->limit);
+#else
+    char *argv[] = {"curl", "-q", "--globoff", "--fail", "--location", "--max-redirs", "5",
+        "--proto", "=https", "--proto-redir", "=https", "--max-time", "10",
+        "--max-filesize", "262144", "--silent", "--write-out", "%{http_code}", "--url", j->source, NULL};
+    int rc = execute(j, argv, -1, j->limit);
+#endif
+    if (rc || j->length <= 3) return finish(j, FAILED);
+    j->length -= 3;
+    return finish(j, memcmp(j->response + j->length, "200", 3) ? FAILED : DONE);
+}
+
+enum { DOWNLOAD, POST, METADATA };
+
 uint64_t vx_curl_start(const char *program, size_t pn, const char *url, size_t un,
                        const char *data, size_t dn, const char *key, size_t kn,
-                       uint64_t limit, int32_t post) {
+                       uint64_t limit, int32_t mode) {
     Job *j = new_job(url, un, data, dn, key, kn, limit);
     if (!j) return 0;
     char *name = copy_string(program, pn);
     j->program = name && *name ? resolve_program(name) : NULL;
     free(name);
+    bool post = mode == POST;
     bool local = post && loopback(j->source);
+    j->metadata = mode == METADATA;
     if (!j->program || !(https(j->source) || local) || (post && ((!kn && !local) || kn > 2000)) ||
-        (!post && (kn || dn < 6 || strcmp(j->dest + dn - 5, ".part")))) {
+        (j->metadata && (kn || dn)) || mode < DOWNLOAD || mode > METADATA ||
+        (mode == DOWNLOAD && (kn || dn < 6 || strcmp(j->dest + dn - 5, ".part")))) {
         release_job(j);
         return 0;
+    }
+    if (j->metadata) {
+        j->limit = milliseconds() + (limit < 10000 ? limit : 10000);
+        return launch(j, metadata_worker);
     }
     if (post) {
         for (size_t i = 0; i < kn; ++i) {

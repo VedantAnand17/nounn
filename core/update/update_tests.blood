@@ -1,0 +1,100 @@
+namespace nounn.update
+
+priv const NOW: str = "2027-01-01T00:00:00Z"
+priv const DIGEST: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+priv fn sample() -> Manifest {
+    let m = Manifest {
+        schema_version: 1, sequence: 5, channel: "stable", version: "1.10.2",
+        published_at: "2026-12-01T12:00:00Z", expires_at: "2027-02-01T12:00:00Z", assets: []
+    }
+    for kind in ["zip", "dmg", "setup", "appimage"] {
+        let system = match kind { "appimage" => "linux", "setup" => "windows", _ => "macos" }
+        m.assets.push(Asset {
+            os: system.clone(), arch: if system == "macos" { "arm64" } else { "x64" },
+            package_type: kind.clone(), filename: "app.${kind}", size: 3, sha256: DIGEST,
+            url: "https://host/v1/app.${kind}"
+        })
+    }
+    m
+}
+
+priv fn installed() -> Installation {
+    Installation { os: "linux", arch: "x64", package_type: "appimage", version: "1.9.9", sequence: 4 }
+}
+
+test "canonical upgrade selects one signed asset by system architecture and installation type" {
+    let m = parse(std.json.encode(sample()))?
+    let i = installed()
+    assert decide(m, i, NOW)? == .Available(m.assets[3].clone())
+    i.arch = "arm64"
+    assert decide(m, i, NOW)? is .Unsupported
+    i.os = "macos"
+    i.package_type = "dmg"
+    assert decide(m, i, NOW)? == .Available(m.assets[0].clone())
+    i.os = "windows"
+    i.arch = "x64"
+    i.package_type = "setup"
+    assert decide(m, i, NOW)? == .Available(m.assets[2].clone())
+    i.package_type = "zip"
+    assert decide(m, i, NOW)? is .ManualUpdate
+    i.os = "linux"
+    for kind in ["deb", "rpm"] {
+        i.package_type = kind.clone()
+        assert decide(m, i, NOW)? is .ManagedByPackageManager
+    }
+}
+
+test "assets with matching package type but foreign architecture or system are ignored" {
+    let m = sample()
+    m.assets[3].arch = "arm64"
+    assert decide(m, installed(), NOW)? is .Unsupported
+    m.assets[3].arch = "x64"
+    m.assets[3].os = "windows"
+    assert decide(m, installed(), NOW)? is .Unsupported
+}
+
+test "numeric versions guard downgrades independently of channel sequence and lifetime" {
+    let m = sample()
+    let i = installed()
+    i.version = "1.10.2"
+    i.sequence = 5
+    assert decide(m, i, NOW)? is .Current
+    i.version = "1.10.10"
+    assert (try decide(m, i, NOW)) is .Err(.Downgrade)
+    i.version = "1.1.1"
+    i.sequence = 6
+    assert (try decide(m, i, NOW)) is .Err(.Replay)
+    i.sequence = 0
+    assert (try decide(m, i, m.expires_at)) is .Err(.Expired)
+    assert (try decide(m, i, "2025-12-01T12:00:00Z")) is .Err(.Unpublished)
+    assert decide(m, i, m.published_at)? is .Available(_)
+    i.channel = "beta"
+    assert (try decide(m, i, NOW)) is .Err(.Channel)
+}
+
+test "invalid dates fields types duplicates and noncanonical metadata fail closed" {
+    let m = sample()
+    let data = std.json.encode(m)
+    for bad in ["1.2", "1.2.3.", "1.2.3.4", "1.2.-1", "1..3", "1.2.3-rc", "1.2.3 ", "1.2.18446744073709551616"] {
+        assert (try parse(data.replace(m.version, bad))).is_err()
+    }
+    for bad in [m.published_at.clone(), "2027-02-29T12:00:00Z", "2027-02-28T12:60:00Z",
+                "2027-02-28T24:00:00Z", "2027-02-28T00:00:00+00:00", "2027-02-28T12:00:60Z"] {
+        assert (try parse(data.replace(m.expires_at, bad))).is_err()
+    }
+    for bad in ["http://host", "file:///host", "https://", "https://user@host", "https://host:70000",
+                "https://host#x", "https://host?q", "https://host\u{0}"] {
+        assert (try parse(data.replace("https://host", bad))).is_err()
+    }
+    for bad in [data.replace("stable", "-beta"), data.replace("app.zip", "../app.zip"),
+                data.replace(DIGEST, "ab"), data.replace("ba78", "ga78"),
+                data.replace("size\":3", "size\":0"), data.replace("sequence\":5", "sequence\":0"),
+                data.replace("schema_version\":1", "schema_version\":2"),
+                data.replace("sequence\":5", "sequence\":5,\"sequence\":5"),
+                data.replace("size\":3", "size\":3,\"extra\":0"), "${data}\n", "{}"] {
+        assert (try parse(bad)).is_err()
+    }
+    m.assets.push(m.assets[0].clone())
+    assert (try parse(std.json.encode(m))).is_err()
+}

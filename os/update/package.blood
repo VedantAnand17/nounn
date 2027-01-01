@@ -1,0 +1,17 @@
+Package {
+    name: "nounn.os.update"
+    caps: [.Fs]
+    test_caps: [.Env]
+    deps: [Dep { name: "nounn.update" }]
+    ffi: Ffi {
+        symbols: ["vx_update_*"]
+        common: Link {
+            c_sources: ["csrc/ed25519.c", "csrc/install.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
+        }
+        windows: Link {
+            libs: ["wintrust", "bcrypt"]
+        }
+    }
+}

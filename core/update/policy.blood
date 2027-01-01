@@ -1,0 +1,64 @@
+namespace nounn.update
+
+@derive(Eq, Show)
+pub struct Installation {
+    pub os: str
+    pub arch: str
+    pub package_type: str
+    pub version: str
+    pub channel: str = "stable"
+    pub sequence: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Decision {
+    Current
+    Unsupported
+    ManagedByPackageManager
+    ManualUpdate
+    Available(Asset)
+}
+
+priv fn components(version: str) -> Vec<u64> fails { Error } {
+    let parts = version.split(".")
+    if parts.len() != 3 { fail .InvalidVersion }
+    let numbers: Vec<u64> = []
+    for part in parts {
+        if part.is_empty() { fail .InvalidVersion }
+        for i in 0..part.len() {
+            if !std.text.is_ascii_digit(part.byte(i)) { fail .InvalidVersion }
+        }
+        numbers.push(std.num.parse_u64(part) ?? fail .InvalidVersion)
+    }
+    numbers
+}
+
+/// sequence is the highest accepted release for this channel. Re-checking it is idempotent.
+pub fn decide(m: Manifest, current: Installation, now: str) -> Decision fails { Error } {
+    if m.channel != current.channel { fail .Channel }
+    if !utc(now) { fail .InvalidTime }
+    if now >= m.expires_at { fail .Expired }
+    if now < m.published_at { fail .Unpublished }
+    if m.sequence < current.sequence { fail .Replay }
+    let installed = components(current.version)?
+    let next = components(m.version)?
+    for i in 0..3 {
+        if next[i] < installed[i] { fail .Downgrade }
+        if next[i] > installed[i] { break }
+        if i == 2 { return .Current }
+    }
+    let kind = match (current.os, current.arch, current.package_type) {
+        ("linux", "x64", "deb" | "rpm") => return .ManagedByPackageManager
+        ("windows", "x64", "zip") => return .ManualUpdate
+        ("windows", "x64", "setup") => "setup"
+        ("macos", "arm64", "zip" | "dmg" | "app") => "zip"
+        ("linux", "x64", "appimage") => "appimage"
+        _ => return .Unsupported
+    }
+    for a in m.assets {
+        if a.os == current.os && a.arch == current.arch && a.package_type == kind {
+            return .Available(a.clone())
+        }
+    }
+    .Unsupported
+}
