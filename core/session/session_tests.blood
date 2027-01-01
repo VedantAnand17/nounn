@@ -288,6 +288,37 @@ test "a short tap keeps the warm worker and leaves no sound behind" {
     }
 }
 
+test "late replies to a cancelled capture are read while idle, and a dead worker is let go" {
+    for dead in [false, true] {
+        provide { Desk } {
+            let s = warmed(.Hold)?
+            edge(mut s, .Down, 3_000)
+            s.control(.Cancel, 3_010)
+            assert s.phase() is .Idle && s.worker == .Some(2)
+            nounn.fakes.AsrLinkCtl.reply(.Ready { session_id: 2 })
+            nounn.fakes.AsrLinkCtl.reply(.Speech { session_id: 2, active: true })
+            if dead { nounn.fakes.AsrLinkCtl.reply(.Exited) }
+            assert s.tick(3_100) == (if dead { Option.None } else { .Some(59_910) })
+            // An unread reply would keep the wake descriptor readable and the loop awake.
+            assert nounn.contracts.AsrLink.poll()? is .None
+            assert !s.speech && s.worker.is_none() == dead && nounn.fakes.NotifyCtl.messages().is_empty()
+            edge(mut s, .Up, 3_200)
+            dictate(mut s, 4_000)
+            answer(mut s, "words", 5_100)
+            assert nounn.fakes.InjectorCtl.sent() == ["Words"]
+        }
+    }
+}
+
+test "a worker that has answered is not polled, so that only the settings decide when it unloads" {
+    provide { Desk } {
+        let s = warmed(.Hold)?
+        let polls = count(nounn.fakes.AsrLinkCtl.calls(), "poll")
+        for at in [3_000u64, 30_000, 62_099] { let _ = s.tick(at) }
+        assert count(nounn.fakes.AsrLinkCtl.calls(), "poll") == polls && s.worker is .Some(_)
+    }
+}
+
 test "a double tap that latches records with the warm worker" {
     provide { Desk } {
         let s = warmed(.Lock)?

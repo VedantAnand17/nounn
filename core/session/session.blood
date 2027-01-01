@@ -53,6 +53,8 @@ pub struct Session {
     priv duration: u64 = 0
     /// Session that the live worker was last warmed for. `.None` once it is killed or gone.
     priv worker: Option<u64> = .None
+    /// The last capture was cancelled, so its worker may still reply to it.
+    priv abandoned: bool = false
     priv model: str = ""
     priv final: str = ""
     /// `final` still waits for the cleanup of an earlier injection.
@@ -136,6 +138,7 @@ pub fn Session.tick_with_start(mut s: Session, now: u64, starting: u64 -> ()) ->
     s.listen(now)
     s.inputs(now, starting)
     s.transcribe(now)
+    s.discard_late(now)
     s.settle(now)
     s.clean(now)
     s.deliver(now)
@@ -210,6 +213,7 @@ priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -
             s.started = now
             s.error_end = 0
             s.delivery = .None
+            s.speech = false
             s.engine.polish = s.v02 && s.settings.polish
             s.start_mic() ?? return .Some(.Failed { session_id, stage: .Mic })
         }
@@ -218,6 +222,8 @@ priv fn Session.perform(mut s: Session, action: nounn.engine.Action, now: u64) -
             s.capture.reset()
             s.speech = false
             s.tail_end = 0
+            // A capture that goes on to its text has left Recording for Transcribing.
+            s.abandoned = s.phase() is .Idle
             s.duration = std.u64.saturating_sub(now, s.started)
         }
         .WarmModel { session_id } => if !s.warm() { return .Some(.Failed { session_id, stage: .Asr }) }
@@ -299,7 +305,6 @@ priv fn Session.key(mut s: Session, edge: nounn.contracts.HotkeyEdge, now: u64, 
     if event is .KeyUp { s.key_up(now) } else { s.dispatch_with_start(move event, now, starting) }
 }
 
-/// An idle worker is left alone: `kill` and `warm` are all it needs.
 priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
     for _ in 0..nounn.contracts.CONTROL_QUEUE {
         if !(s.phase() is .Arming | .Recording | .Transcribing) { return }
@@ -310,10 +315,28 @@ priv fn Session.transcribe(mut s: Session, now: u64) needs { Effects } {
         let .Some(event) = reply else { return }
         match move event {
             .Ready { session_id } => s.dispatch(.Ready { session_id }, now)
-            .Speech { session_id, active } => if session_id == s.id() { s.speech = active }
+            .Speech { session_id, active } => {
+                // Once the recording has ended, its voice must not delay the release of the next one.
+                if session_id == s.id() && s.phase() is .Arming | .Recording { s.speech = active }
+            }
             .Text { session_id, text } => s.dispatch(.Text { session_id, text }, now)
             .Failed { session_id, .. } => s.dispatch(.Failed { session_id, stage: .Asr }, now)
             .Exited => if s.worker.take() is .Some(_) { s.dispatch(.WorkerExited, now) }
+        }
+    }
+}
+
+/// An unread reply keeps the wake descriptor readable, and the loop would never sleep.
+/// After a text there is none to come, and a poll would let the link retire a worker that the settings keep.
+priv fn Session.discard_late(mut s: Session, now: u64) needs { Effects } {
+    for _ in 0..nounn.contracts.CONTROL_QUEUE {
+        if !(s.phase() is .Idle) || !s.abandoned || s.worker is .None { return }
+        let reply = nounn.contracts.AsrLink.poll() ?? Option.Some(nounn.contracts.AsrEvent.Exited)
+        let .Some(event) = reply else { return }
+        match event {
+            .Ready { .. } | .Speech { .. } | .Text { .. } => {}
+            // Nobody waits for this worker, so it goes without an error.
+            .Failed { .. } | .Exited => s.dispatch(.Unload, now)
         }
     }
 }

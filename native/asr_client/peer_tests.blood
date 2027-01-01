@@ -63,6 +63,11 @@ while True:
         os.write(1, stale[7:])
         send(18, sid, b'late')
         continue
+    if mode == 'tardy':
+        for tag, tail in [(16, b''), (17, b'\x01')]:
+            time.sleep(.05)
+            send(tag, sid, tail)
+        continue
     send(16, sid)
     if mode == 'blocked':
         time.sleep(30)

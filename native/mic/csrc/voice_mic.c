@@ -290,7 +290,7 @@ static int32_t open_device(Mic *mic) {
         rc = find_device(mic, &selected);
         config.capture.pDeviceID = &selected;
     }
-    /* Given up meanwhile: do not even switch the microphone on. */
+    /* Given up meanwhile: do not even switch the microphone on. The same holds after a slow init. */
     if (atomic_load(&mic->state) != OPENING) rc = VX_E_STATE;
     if (rc != VX_OK) goto free_context;
     config.capture.format = ma_format_f32;
@@ -301,7 +301,7 @@ static int32_t open_device(Mic *mic) {
     config.pUserData = mic;
     rc = mic_error(ma_device_init(&mic->context, &config, &mic->device));
     if (rc != VX_OK) goto free_context;
-    rc = mic_error(ma_device_start(&mic->device));
+    rc = atomic_load(&mic->state) == OPENING ? mic_error(ma_device_start(&mic->device)) : VX_E_STATE;
     if (rc == VX_OK) return VX_OK;
     ma_device_uninit(&mic->device);
 free_context:

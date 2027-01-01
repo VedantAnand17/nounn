@@ -83,3 +83,15 @@ test "a slow computer decodes early only as often as it can afford, but never mi
     say(mut u, 0.0, 30, mut decodes)?
     assert decodes.len() == 3 && u.speech.len() == 0
 }
+
+test "a pause right after a forced cut has less sound left than the trim" {
+    let (u, decodes): (Utterance, Vec<u64>) = (Utterance.new(""), [])
+    say(mut u, 1.0, 863, mut decodes)?
+    // The 12th quiet window fills the 28 s and is cut with everything before it. The 13th is the pause.
+    say(mut u, 0.0, 13, mut decodes)?
+    assert decodes == [FULL] && !u.speaking && u.speech.len() == 0 && u.history.len() == WINDOW
+    // The next words start with what was left.
+    say(mut u, 1.0, 30, mut decodes)?
+    end(mut u, mut decodes)?
+    assert decodes == [FULL, 31 * WINDOW] && u.text == "$FULL ${31 * WINDOW}"
+}

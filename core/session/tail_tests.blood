@@ -87,6 +87,21 @@ test "the voice of one session never delays the next" {
     }
 }
 
+test "a voice heard while the text is made never delays the next release" {
+    provide { Desk } {
+        let s = speaking()?
+        s.control(.Stop, 1_200)
+        edge(mut s, .Up, 1_205)
+        hear(mut s, true, 1_210)
+        assert s.phase() is .Transcribing
+        answer(mut s, "words", 1_300)
+        record(mut s, 2_000)
+        sound(0.2)
+        edge(mut s, .Up, 3_000)
+        assert s.phase() is .Transcribing && s.tail_end == 0
+    }
+}
+
 test "a cancel, a lost microphone and a new press cut the tail short" {
     for case in 0u64..3 {
         provide { Desk } {

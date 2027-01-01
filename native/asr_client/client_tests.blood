@@ -325,6 +325,22 @@ test "the wake descriptor signals queued events without polling and drains after
     }
 }
 
+test "late replies to an abandoned capture wake the loop only until they are read" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        let .Some(fd) = nounn.contracts.AsrLink.wake_fd() else { assert std.os.target() is .Windows; return }
+        let pid = worker_pid(1, .Moonshine)?
+        nounn.contracts.AsrLink.warm(2, model("tardy"))?
+        for speech in [false, true] {
+            assert std.os.term_poll(fd, std.os.POLLIN, 3000) == 1
+            let .Some(event) = nounn.contracts.AsrLink.poll()? else { assert false; return }
+            assert event == (if speech { nounn.contracts.AsrEvent.Speech { session_id: 2, active: true } } else { .Ready { session_id: 2 } })
+            assert nounn.contracts.AsrLink.poll()? is .None
+        }
+        assert std.os.term_poll(fd, std.os.POLLIN, 100) == 0
+        assert worker_pid(3, .Moonshine)? == pid
+    }
+}
+
 test "Warm sends the bounded half CPU count on both programs" {
     provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         let expected = std.num.clamp(std.os.cpu_count() / 2, 1, 8)

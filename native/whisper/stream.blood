@@ -110,11 +110,13 @@ fn window(mut u: Utterance, p: f32, samples: [f32], read: ([f32], str) -> Result
     u.speech.append_copy(samples.to_vec())
     let n = u.speech.len()
     if !voiced && u.endpoint.tail_settled(RELEASE_MS) {
-        u.history.push_overwrite(u.speech.view_of()[n - TRIM..n])
-        u.speech = u.speech.slice(0, n - TRIM)
+        // A forced cut may have left less than the trim.
+        let keep = std.u64.saturating_sub(n, TRIM)
+        u.history.push_overwrite(u.speech.view_of()[keep..n])
+        u.speech = u.speech.slice(0, keep)
         u.speaking = false
         u.voiced = 0
-        if n - TRIM >= ENOUGH || n - TRIM >= PAUSE && can_spare(u) { transcribe(mut u, n - TRIM, read)? }
+        if keep >= ENOUGH || keep >= PAUSE && can_spare(u) { transcribe(mut u, keep, read)? }
         return
     }
     if n >= ENOUGH && p <= u.quiet {
