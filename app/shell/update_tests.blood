@@ -148,3 +148,39 @@ test "an update is downloaded, waits for the dictation to end and only then repl
         }
     }
 }
+
+test "Windows setup reserves idle before verification and consumes all start requests until failure" {
+    if !(std.os.host_cpu() is .X86_64) { return }
+    provide { std.sys.Host, std.sys.Threads.Live, nounn.mic.VxMic, Fakes } {
+        let tmp = scratch()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let shelf = stocked(tmp.path())?
+        defer std.sync.Shared.release_mutex(move shelf)
+        let doors = doors_in(tmp.path())?
+        defer Doors.close(move doors)
+        provide { AppStore(shelf), nounn.asr_client.BackgroundReaper, SharedGpu(NO_WHISPER), SoleAsr } {
+            let app = new_app(.X11)?
+            defer App.close(move app)
+            app.bind(shelf)
+            Stage.change({ mut s => s.package = .WindowsSetup })
+            publish(tmp.path(), test_feed(), TEST_SIGNATURE)?
+            assert app.looks(mut doors, shelf, tmp.path()) == .Available("9.9.9")
+            assert ask(mut app, shelf, .InstallUpdate) == ok()
+            std.sys.write_text(app.updates.part, "bad")?
+            nounn.fakes.NetCtl.download_reply(.Done)
+            let _ = app.turn(mut doors, shelf, 10)
+            assert app.updates.thread is .Some(_) && app.session.phase() is .Idle
+            let id = app.session.id()
+            let client = send("${tmp.path()}/nounn.sock", "start\n")?
+            nounn.fakes.HotkeysCtl.push(.Down)
+            nounn.fakes.TrayCtl.push(.Toggle)
+            let _ = app.turn(mut doors, shelf, 20)
+            assert heard(move client)? == "ok\n"
+            assert app.session.phase() is .Idle && app.session.id() == id
+            assert app.waits(mut doors, shelf, 30) == .Unavailable(DAMAGED)
+            nounn.fakes.HotkeysCtl.push(.Down)
+            let _ = app.turn(mut doors, shelf, 40)
+            assert !(app.session.phase() is .Idle)
+        }
+    }
+}

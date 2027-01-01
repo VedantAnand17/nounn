@@ -37,27 +37,19 @@ jobs:
         run: |
           # Git refuses a checkout owned by the runner's user while this container runs as root.
           chown -R root:root "$HOME" "$GITHUB_WORKSPACE"
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" != refs/heads/main ]]; then
-            # A new branch or a tag has no previous commit to trust, so compare with main.
-            BASE_SHA=$(git merge-base origin/main HEAD)
-            export BASE_SHA
-          fi
-          trusted=$(mktemp -d)
-          if [[ "$BASE_SHA" == 391b3b57400924faaa0343745892fb0829be4134 && "$GITHUB_EVENT_NAME" == push ]]; then
-            # The reviewed F1 tree predates the checker. Bootstrap only on main.
-            NOUNN_CARD=F2 python3 tools/gate
-          elif [[ "$BASE_SHA" == 0461b818d094bf2f1b5e77408e47db2d53244b2f && "$GITHUB_EVENT_NAME" == push ]]; then
-            # That tree still has the old product name, so its checker rejects this one. Bootstrap only on main.
-            NOUNN_CARD=Main setpriv --bounding-set=-dac_override,-dac_read_search python3 tools/gate
-          elif [[ "$BASE_SHA" == 923ac24058682ac59f7af974dfc70eae22a35d41 && "$GITHUB_EVENT_NAME" == push ]]; then
-            # The 0.0.25 tree predates native/asr_worker and the 0.0.28 gate. Bootstrap only on main.
-            NOUNN_CARD=Main setpriv --bounding-set=-dac_override,-dac_read_search python3 tools/gate
-          else
+          gate=tools/gate
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            trusted=$(mktemp -d)
             for file in gate owns.py boundaries.py cards.json; do
               git show "$BASE_SHA:tools/$file" > "$trusted/$file"
             done
-            # Permission tests need file modes to apply, and root normally skips them.
-            setpriv --bounding-set=-dac_override,-dac_read_search python3 - "$trusted/gate" <<'PY'
+            gate="$trusted/gate"
+          elif [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            # A dispatch or new tag has no previous push to compare for ownership.
+            BASE_SHA=$(git merge-base origin/main HEAD)
+          fi
+          # Permission tests need file modes to apply, and root normally skips them.
+          setpriv --bounding-set=-dac_override,-dac_read_search python3 - "$gate" <<'PY'
           import json, os, sys
           assignment = json.loads(os.environ["ASSIGNMENTS"] or "{}").get(os.environ["ASSIGNMENT"])
           if assignment is None:
@@ -68,7 +60,6 @@ jobs:
           os.environ["NOUNN_PREP"] = assignment.get("prep", "")
           os.execv(sys.executable, [sys.executable, sys.argv[1]])
           PY
-          fi
       - name: Benchmark pill animation and microphone capture
         run: |
           blood bench --samples 10 --warmup-ms 100 --min-ms 150 --json ui/pill core/session | tee "$RUNNER_TEMP/bench.json"

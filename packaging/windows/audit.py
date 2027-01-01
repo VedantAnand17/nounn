@@ -16,7 +16,7 @@ SYSTEM = re.compile(
     r"(?:advapi32|bcrypt|cfgmgr32|comctl32|comdlg32|crypt32|d3d12|dbghelp|dcomp|"
     r"dwrite|dwmapi|dxgi|gdi32|imm32|iphlpapi|kernel32|ntdll|ole32|oleaut32|"
     r"powrprof|psapi|rpcrt4|secur32|setupapi|shell32|shlwapi|user32|userenv|"
-    r"version|winmm|ws2_32|wtsapi32|avrt|ucrtbase|msvcrt|normaliz|"
+    r"version|winmm|wintrust|ws2_32|wtsapi32|avrt|ucrtbase|msvcrt|normaliz|"
     r"api-ms-win-(?:core|crt)-[a-z0-9-]+)\.dll",
     re.IGNORECASE,
 )

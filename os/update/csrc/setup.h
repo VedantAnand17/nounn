@@ -7,15 +7,18 @@
 
 typedef struct {
     WCHAR dir[MAX_PATH], exe[MAX_PATH];
-    HANDLE file;
-    bool launched;
+    HANDLE file, process;
 } Stage;
 
 void vx_update_dispose(uint64_t handle) {
     Stage *s = (Stage *)(uintptr_t)handle;
     if (!s) return;
     if (s->file != INVALID_HANDLE_VALUE) CloseHandle(s->file);
-    if (!s->launched) {
+    // Setup asks the resident to quit before it can replace the executable.
+    // Detach promptly on that path, but reclaim a cancelled setup on normal exit.
+    bool finished = !s->process || WaitForSingleObject(s->process, 0) == WAIT_OBJECT_0;
+    if (s->process) CloseHandle(s->process);
+    if (finished) {
         DeleteFileW(s->exe);
         RemoveDirectoryW(s->dir);
     }
@@ -121,8 +124,16 @@ int32_t vx_update_commit(uint64_t handle, const char *team, size_t tn, int32_t t
     if (!CreateProcessW(s->exe, command, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
                         NULL, s->dir, &start, &proc)) return 0;
     CloseHandle(proc.hThread);
-    CloseHandle(proc.hProcess);
-    s->launched = true;
+    s->process = proc.hProcess;
+    return 1;
+}
+
+// The worker checks for resident shutdown between waits. Never wait indefinitely.
+int32_t vx_update_wait(uint64_t handle) {
+    Stage *s = (Stage *)(uintptr_t)handle;
+    DWORD result = WaitForSingleObject(s->process, 50), code;
+    if (result == WAIT_TIMEOUT) return 0;
+    if (result != WAIT_OBJECT_0 || !GetExitCodeProcess(s->process, &code) || code != 0) return -1;
     return 1;
 }
 

@@ -70,6 +70,8 @@ test "artifacts require an exact nonzero length and matching SHA-256" {
     }
 }
 
+priv fn unexpected_setup() -> bool { assert false; false }
+
 test "AppImage publication preserves rollback and cleans failed stages without following symlinks" {
     if std.os.target() != .Linux { return }
     provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
@@ -81,30 +83,30 @@ test "AppImage publication preserves rollback and cleans failed stages without f
         let asset = appimage()
         std.sys.write_text(path, "old")?
         std.sys.write_text(source, "bad")?
-        assert (try install(source, asset, dest)) is .Err(.Digest)
+        assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Digest)
         assert std.sys.Fs.read_text(path)? == "old" && !std.sys.Fs.exists("${path}.new")?
         std.sys.write_text(source, "abc")?
-        install(source, asset, dest)?
+        install(source, asset, dest, unexpected_setup)?
         assert std.sys.Fs.read_text(path)? == "abc" && std.sys.Fs.stat(path)?.mode & 0o777 == 0o755
         assert std.sys.Fs.read_text("${path}.prev")? == "old" && !std.sys.Fs.exists("${path}.new")?
         rollback(path)?
         assert std.sys.Fs.read_text(path)? == "old"
         assert (try rollback(path)) is .Err(.Install)
         std.sys.Fs.symlink(source, "${path}.prev")?
-        assert (try install(source, asset, dest)) is .Err(.Install)
+        assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Install)
         assert !std.sys.Fs.exists("${path}.new")? && std.sys.Fs.read_text(path)? == "old"
         std.sys.Fs.symlink(source, "${path}.new")?
-        assert (try install(source, asset, dest)) is .Err(.Stage)
+        assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Stage)
         assert std.sys.Fs.read_text("${path}.new")? == "abc"
         let locked = temp.join("readonly.AppImage")?
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(locked), .CreateNew, 0o444)?
         std.sys.Fs.close(move fd)?
-        assert (try install(source, asset, .AppImage(locked))) is .Err(.Stage)
+        assert (try install(source, asset, .AppImage(locked), unexpected_setup)) is .Err(.Stage)
         let link = temp.join("link.AppImage")?
         std.sys.Fs.symlink(path, link)?
-        assert (try install(source, asset, .AppImage(link))) is .Err(.Stage)
+        assert (try install(source, asset, .AppImage(link), unexpected_setup)) is .Err(.Stage)
         asset.package_type = "deb"
-        assert (try install(source, asset, dest)) is .Err(.Platform)
+        assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Platform)
         assert std.sys.Fs.read_text(path)? == "old"
     }
 }
@@ -124,14 +126,14 @@ test "the platform installer refuses unusable packages without replacing a live 
                 asset.arch = "arm64"
                 asset.package_type = "zip"
                 let dest = Destination.MacBundle { path: target.clone(), team_id: "" }
-                assert (try install(source, asset, dest)) is .Err(.Install)
+                assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Install)
                 assert std.sys.Fs.exists(target)? && std.sys.Fs.list(temp.path())?.len() == 2
             }
             .Windows => {
                 asset.os = "windows"
                 asset.package_type = "setup"
                 let dest = Destination.WindowsSetup { authenticode: true }
-                assert (try install(source, asset, dest)) is .Err(.Install)
+                assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Install)
             }
             .Linux => {
                 let path = temp.join("Nounn.AppImage")?
@@ -140,10 +142,85 @@ test "the platform installer refuses unusable packages without replacing a live 
                 let handle = Native.stage(path)
                 assert handle != 0
                 defer Native.dispose(handle)
-                assert (try install(source, asset, dest)) is .Err(.Stage)
+                assert (try install(source, asset, dest, unexpected_setup)) is .Err(.Stage)
                 assert std.sys.Fs.read_text(path)? == "old"
             }
             .Wasm => {}
         }
+    }
+}
+
+test "an interrupted AppImage transaction can be retried at each staging step" {
+    if std.os.target() != .Linux { return }
+    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("nounn-retry")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = temp.join("Nounn.AppImage")?
+        let source = temp.join("download")?
+        std.sys.write_text(source, "abc")?
+        std.sys.write_text(path, "old")?
+        for suffix in ["", ".save", ".prev"] {
+            std.sys.write_text("$path.new", "partial")?
+            if suffix != "" {
+                std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str("$path$suffix"))?
+            }
+            if suffix == ".save" {
+                std.sys.write_text("$path.prev", "older")?
+                std.sys.write_text(source, "bad")?
+                assert (try install(source, appimage(), .AppImage(path.clone()), unexpected_setup)) is .Err(.Digest)
+                assert std.sys.Fs.read_text(path)? == "old" && std.sys.Fs.read_text("$path.prev")? == "older"
+                assert !std.sys.Fs.exists("$path.save")?
+                std.sys.write_text(source, "abc")?
+            }
+            install(source, appimage(), .AppImage(path.clone()), unexpected_setup)?
+            assert std.sys.Fs.read_text(path)? == "abc" && std.sys.Fs.read_text("$path.prev")? == "old"
+            assert !std.sys.Fs.exists("$path.save")? && !std.sys.Fs.exists("$path.new")?
+            rollback(path)?
+        }
+    }
+}
+
+test "recovery leaves unrelated files and links untouched" {
+    if std.os.target() != .Linux { return }
+    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("nounn-safe")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = temp.join("Nounn.AppImage")?
+        let source = temp.join("download")?
+        std.sys.write_text(source, "abc")?
+        std.sys.write_text(path, "old")?
+        for suffix in [".other", ".new"] {
+            std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str("$path$suffix"))?
+            assert (try install(source, appimage(), .AppImage(path.clone()), unexpected_setup)) is .Err(.Stage)
+            assert std.sys.Fs.read_text("$path$suffix")? == "old"
+            std.sys.Fs.remove("$path$suffix")?
+        }
+        std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str("$path.new"))?
+        assert (try install(source, appimage(), .AppImage(path.clone()), unexpected_setup)) is .Err(.Stage)
+        assert std.sys.Fs.read_text("$path.new")? == "abc"
+        std.sys.Fs.remove("$path.new")?
+        std.sys.write_text("$path.save", "unrelated")?
+        assert (try install(source, appimage(), .AppImage(path.clone()), unexpected_setup)) is .Err(.Stage)
+        assert std.sys.Fs.read_text("$path.save")? == "unrelated" && std.sys.Fs.read_text(path)? == "old"
+    }
+}
+
+@target(os: "windows")
+test "a launched setup that exits unsuccessfully is not an installed update" {
+    provide { Native, std.sys.SystemFs } {
+        // The shell test peer exits with code 3 when its .mode file is absent.
+        let source = "build/test-peer.exe"
+        let data = std.sys.Fs.read(source)?
+        let hash = std.crypto.Sha256.new()
+        hash.update(data)
+        let asset = appimage()
+        asset.os = "windows"
+        asset.package_type = "setup"
+        asset.size = data.len()
+        asset.sha256 = std.enc.hex_32(hash.finish())
+        let dest = Destination.WindowsSetup { authenticode: false }
+        let launched = std.sync.Atomic.new(false)
+        assert (try install(source, asset, dest, { => launched.store(true, .Release); true })) is .Err(.Install)
+        assert launched.load(.Acquire)
     }
 }

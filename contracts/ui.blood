@@ -34,6 +34,7 @@ pub enum UpdateState {
     Available(str)
     Downloading(Progress)
     Installing
+    InstallerRunning
     Installed
     ManagedByPackageManager
     ManualUpdate

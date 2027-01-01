@@ -13,7 +13,7 @@ test "the row offers the one step that is possible now" {
     let steps: Vec<(Option<nounn.contracts.UpdateState>, Option<nounn.contracts.CommandAction>)> = [
         (.None, .Some(.CheckForUpdates)), (.Some(.Current), .Some(.CheckForUpdates)), (.Some(.Unavailable("No.")), .Some(.CheckForUpdates))
         (.Some(.ManagedByPackageManager), .Some(.CheckForUpdates)), (.Some(.ManualUpdate), .Some(.CheckForUpdates))
-        (.Some(.Available("9.9.9")), .Some(.InstallUpdate)), (.Some(.Checking), .None), (.Some(.Installing), .None)
+        (.Some(.Available("9.9.9")), .Some(.InstallUpdate)), (.Some(.Checking), .None), (.Some(.Installing), .None), (.Some(.InstallerRunning), .None)
         (.Some(.Downloading(nounn.contracts.Progress { received: 1, total: 2 })), .None), (.Some(.Installed), .None)
     ]
     for (update, want) in steps {
@@ -34,6 +34,7 @@ test "the row offers the one step that is possible now" {
 
 test "the status names the version, the progress and the reason" {
     assert update_detail(.Some(.Available("9.9.9"))) == "Version 9.9.9 is available." && update_detail(.Some(.Unavailable("Why"))) == "Why"
+    assert update_detail(.Some(.InstallerRunning)) == "Finish the update in Nounn Setup."
     for (received, total, want) in [(0u64, 0u64, "Downloading 0%"), (1, 3, "Downloading 33%"), (3, 3, "Downloading 100%")] {
         assert update_detail(.Some(.Downloading(nounn.contracts.Progress { received, total }))) == want
     }

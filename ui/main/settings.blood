@@ -95,7 +95,7 @@ fn draw_update(update: Option<nounn.contracts.UpdateState>, mut v: ui.View<TabMs
     rule(mut v, "rule-updates")
     section(mut v, "updates", "Updates", 4.0) { mut v =>
         line(mut v, "version", "Nounn $VERSION", update_detail(update)) { mut v =>
-            let busy = update is .Some(.Checking | .Downloading(_) | .Installing)
+            let busy = update is .Some(.Checking | .Downloading(_) | .Installing | .InstallerRunning)
             if update is .Some(.Available(_)) { button(mut v, "install", "Install", .Primary, .InstallUpdate) }
             else if !(update is .Some(.Installed)) {
                 btn(mut v, "check", "Check for updates", .Secondary, busy, .Submit { action: .CheckForUpdates })
@@ -112,6 +112,7 @@ fn update_detail(update: Option<nounn.contracts.UpdateState>) -> str {
         .Available(version) => "Version $version is available."
         .Downloading(p) => "Downloading ${if p.total == 0 { 0 } else { p.received * 100 / p.total }}%"
         .Installing => "Installing…"
+        .InstallerRunning => "Finish the update in Nounn Setup."
         .Installed => "Installed. Quit Nounn and open it again to finish."
         .ManagedByPackageManager => "Update Nounn with your package manager."
         .ManualUpdate => "A new version is out. Replace this folder with the new ZIP."

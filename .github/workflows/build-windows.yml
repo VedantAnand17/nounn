@@ -63,13 +63,15 @@ jobs:
       - name: Test the tools
         if: matrix.suite == 'shared'
         run: python -m unittest discover -s tools
-      - name: Test shared code
-        if: matrix.suite == 'shared'
+      - name: Build the shell and setup test peer
+        if: matrix.suite == 'shared' || matrix.suite == 'net'
         run: |
-          New-Item -ItemType Directory build
+          New-Item -ItemType Directory build -Force
           cl /nologo /W4 /WX /O2 packaging/windows/test-peer.c /Febuild/test-peer.exe
           if ($LASTEXITCODE) { exit 1 }
-          blood test --skip-tag model core ui/pill ui/main ui/app app/shell native/asr_client
+      - name: Test shared code
+        if: matrix.suite == 'shared'
+        run: blood test --skip-tag model core ui/pill ui/main ui/app app/shell native/asr_client
       - name: Test the Windows hook without installing it
         if: matrix.suite == 'shared'
         run: |
@@ -83,7 +85,7 @@ jobs:
         run: python packaging/windows/build-archive.py
       - name: Test Windows adapters and app
         if: matrix.suite == 'net'
-        run: blood test os/net os/windows app/windows
+        run: blood test os/net os/update os/windows app/windows
       - name: Build the Windows entry point
         if: matrix.suite == 'net'
         run: |
@@ -223,6 +225,9 @@ jobs:
           $target = "$root\Programs\Nounn"
           $data = New-Item -ItemType Directory "$env:LOCALAPPDATA\Nounn"
           Set-Content "$data\keep.txt" 'user data'
+          # A fresh install must ignore an existing executable in the chosen directory.
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Set-Content "$target\nounn.exe" 'unrelated file'
           $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           $install = Start-Process $setup.FullName -ArgumentList "$silent /DIR=`"$target`"" -Wait -PassThru
           if ($install.ExitCode) { throw "Setup exited $($install.ExitCode)" }
