@@ -43,33 +43,36 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory ui/web/dist
 
 ## Install
 
-[**Download Nounn 0.2.1**](https://github.com/VedantAnand17/nounn/releases/latest) for your system.
+[**Download Nounn from GitHub Releases**](https://github.com/VedantAnand17/nounn/releases/latest).
+Use the notes and `SHA256SUMS.txt` from the same release as your download.
+The table describes packages built from this branch.
+[Version 0.2.1](https://github.com/VedantAnand17/nounn/releases/tag/v0.2.1) predates the lower Linux requirements and the Windows installer.
 
-| System | Download |
+| System | Package |
 | --- | --- |
-| Ubuntu 26.04, x86-64 | [`nounn_0.2.1_amd64.deb`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn_0.2.1_amd64.deb) |
-| Fedora 44, x86-64 | [`nounn-0.2.1-1.fc44.x86_64.rpm`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-1.fc44.x86_64.rpm) |
-| Other Linux with glibc 2.43 or newer, x86-64 | [`nounn-0.2.1-x86_64.AppImage`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-x86_64.AppImage) |
-| macOS 15 or later, Apple Silicon | [`nounn-0.2.1-macos-arm64.dmg`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.dmg) or [`.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.zip) |
-| Windows 10 or 11, x64 | [`nounn-0.2.1-windows-x64.zip`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-windows-x64.zip) |
+| Ubuntu 24.04 or later, x86-64 | `nounn_*_amd64.deb` |
+| Fedora 44, x86-64 | `nounn-*-1.fc44.x86_64.rpm` |
+| Other x86-64 Linux with glibc 2.39 or newer | `nounn-*-x86_64.AppImage` |
+| macOS 15 or later, Apple Silicon | `nounn-*-macos-arm64.dmg` or `.zip` |
+| Windows 10 or 11, x64 | `nounn-*-windows-x64-setup.exe` or portable `nounn-*-windows-x64.zip` |
 
-Check a download against [`SHA256SUMS.txt`](https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/SHA256SUMS.txt).
+Linux and Windows builds target x86-64-v2.
+Whisper also requires a CPU with AVX2, FMA, BMI2 and F16C on these systems.
+
+Check the download in the folder where you saved the checksums.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
 **On macOS**, drag `Nounn.app` to Applications and open it.
-The app is not notarized, so macOS blocks it the first time.
-Choose Open Anyway in System Settings, Privacy & Security.
-Then allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
+Allow Accessibility in Nounn's Settings, Advanced, and the microphone when macOS asks.
+With Apple credentials, the release workflow signs the app with Developer ID and notarizes both the app and disk image.
+Local and pull request builds use ad-hoc signatures.
 
-**On Windows**, extract the whole ZIP and start `nounn.exe`.
-Releases are unsigned until SignPath Foundation approves Nounn for free code signing.
-SmartScreen may stop them the first time.
-Choose More info, then Run anyway.
-On Windows 11, Smart App Control may block them too, and it cannot allow a single app.
-See the [code signing policy](CODE_SIGNING.md).
+**On Windows**, run the per-user Inno Setup installer or extract the whole portable ZIP and start `nounn.exe`.
+When SignPath signing is enabled, it covers the programs, installer and uninstaller engine.
+See [how to check signatures](CODE_SIGNING.md) before opening a download.
 
 See [what we have verified](#platform-support) on each system.
 Nobody has dictated with the macOS or Windows app on a real computer yet.
@@ -78,6 +81,15 @@ Nobody has dictated with the macOS or Windows app on a real computer yet.
 | --- | --- | --- |
 | **macOS** | [`app/macos/README.md`](app/macos/README.md) | Right Option |
 | **Windows** | [`app/windows/README.md`](app/windows/README.md) | Right Alt |
+
+### Updates and launch at login
+
+The [release workflow](.github/workflows/release.yml) publishes `updates.json` with the size and SHA-256 of each package.
+When the release key is configured, it adds an Ed25519 signature in `updates.json.sig`.
+The feed is designed for self-updates on AppImage, macOS and Windows installer builds.
+Use your package manager for DEB and RPM installs, and replace the full folder for a portable Windows ZIP.
+
+Planned support for launch at login uses `SMAppService` on macOS and the current user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` key on Windows.
 
 ## Benchmarks
 
@@ -159,15 +171,14 @@ The worker exits after 60 seconds idle by default, freeing its RAM and VRAM.
 Handy has a similar download and takes less space on disk.
 Multiples are relative to Nounn.
 We measured the 0.2.0 package on December 30.
-The Nounn install totals 128.9 MB (122.9 MiB) and includes six native binaries.
-Three statically linked speech workers account for 108.6 MB (84.2%).
-The others are `nounn` (7.1 MB), `nounn-ui` (2.5 MB) and `nounn-keys` (0.13 MB).
+Current Linux builds ship five native binaries.
+Moving Qwen3-ASR into the same worker as Parakeet and Moonshine saves about 31.9 MB on disk compared with shipping a separate copy of the runtime.
 There is no Electron, Chromium or WebView.
 
 ### Checks and cost
 
 On December 29, all 382 Linux tests passed (344 default Blood tests, 7 model tests, 22 tooling tests and 9 packaging tests).
-We reran 126 tests under AddressSanitizer and audited the ELF link dependencies of all 6 release binaries.
+We reran 126 tests under AddressSanitizer and audited the ELF link dependencies of that release.
 Boundary checks passed for all 25 packages.
 Lint reported zero findings.
 
@@ -179,7 +190,8 @@ An optional text polish provider may charge separately.
 
 These steps build the Linux packages.
 For the other systems follow the [macOS](app/macos/README.md#build) and [Windows](app/windows/README.md#build) guides.
-The Linux x86-64 packages require **glibc 2.43** (Ubuntu 26.04, Fedora 44 or newer).
+Build Linux x86-64 releases on **Ubuntu 24.04 (Noble)** to keep them compatible with glibc 2.39.
+[Package staging](packaging/linux/stage.py) rejects binaries and libraries that require GLIBC symbols newer than 2.39.
 
 Start in the repository root.
 Install the [Ubuntu build dependencies from CI](.github/actions/linux-toolchain/action.yml) or their equivalents on your distribution.
@@ -207,46 +219,49 @@ python3 native/whisper/build-native
 blood pkg fetch
 ```
 
-Build all six programs expected by [the package staging script](packaging/linux/stage.py).
+Build the five programs expected by [the package staging script](packaging/linux/stage.py).
 
 ```sh
+export BLOOD_CPU=x86-64-v2
 mkdir -p dist/linux-x64
 blood build nounn.app.linux.main --release -o dist/linux-x64/nounn
 blood build nounn.linux.keys.main --release -o dist/linux-x64/nounn-keys
 blood build nounn.asr_worker.main --release -o dist/linux-x64/nounn-asr
 blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
-blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
 blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui
 ```
 
 ### Install a locally built package
 
-Run the pair of commands for your distribution.
+Run the commands for your distribution.
 
 ```sh
-# Ubuntu 26.04
-packaging/linux/build-deb.sh 0.2.1 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/nounn_0.2.1_amd64.deb
+# Ubuntu 24.04 or later
+version=$(python3 tools/version)
+packaging/linux/build-deb.sh "$version" dist/linux-x64 dist/packages
+sudo apt install "./dist/packages/nounn_${version}_amd64.deb"
 
 # Fedora 44
-packaging/linux/build-rpm.sh 0.2.1 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/nounn-0.2.1-1.fc44.x86_64.rpm
+version=$(python3 tools/version)
+packaging/linux/build-rpm.sh "$version" dist/linux-x64 dist/packages
+sudo dnf install "./dist/packages/nounn-$version-1.fc44.x86_64.rpm"
 ```
 
 ## Speech models
 
 Every model in [`core/models/models.json`](core/models/models.json) is downloaded over HTTPS with strict size bounds, verified by SHA-256 before extraction, and published atomically.
 **Silero VAD** (`644 KB`, MIT) ships bundled to filter silence locally.
-Whisper runs on the GPU through Vulkan on Linux and Windows and through Metal on macOS.
+The pinned static sherpa-onnx 2.0.4 SDK is CPU-only.
+Whisper can use the GPU through Vulkan on Linux and Windows or Metal on macOS, with a CPU fallback.
 
 | Model | Worker | Compute | Languages | Download | Installed | License |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| **Whisper Large v3 Turbo** (`q5_0`) | `nounn-whisper` | GPU | Multilingual + Dictionary prompt | 574 MB | 574 MB | MIT |
-| **Whisper Small** (`q5_1`) | `nounn-whisper` | GPU | English + Dictionary prompt | 190 MB | 190 MB | MIT |
-| **Whisper Base** (`q5_1`) | `nounn-whisper` | GPU | English + Dictionary prompt | 60 MB | 60 MB | MIT |
+| **Whisper Large v3 Turbo** (`q5_0`) | `nounn-whisper` | GPU or CPU | Multilingual + Dictionary prompt | 574 MB | 574 MB | MIT |
+| **Whisper Small** (`q5_1`) | `nounn-whisper` | GPU or CPU | English + Dictionary prompt | 190 MB | 190 MB | MIT |
+| **Whisper Base** (`q5_1`) | `nounn-whisper` | GPU or CPU | English + Dictionary prompt | 60 MB | 60 MB | MIT |
 | **NVIDIA Parakeet TDT v3** (`int8`) | `nounn-asr` | Static ONNX CPU | 25 European languages | 488 MB | 672 MB | CC-BY-4.0 |
 | **NVIDIA Parakeet TDT v2** (`int8`) | `nounn-asr` | Static ONNX CPU | English | 482 MB | 661 MB | CC-BY-4.0 |
-| **Qwen3-ASR 0.6B** (`int8`) | `nounn-qwen-asr` | ONNX CPU | Multilingual | 879 MB | 987 MB | Apache-2.0 |
+| **Qwen3-ASR 0.6B** (`int8`) | `nounn-asr` | Static ONNX CPU | Multilingual | 879 MB | 987 MB | Apache-2.0 |
 | **Moonshine Tiny English** (`v2`) | `nounn-asr` | Static ONNX CPU | English | 30 MB | 44 MB | MIT |
 
 ## How it runs
@@ -257,9 +272,19 @@ Each frame starts with a little-endian 32-bit length and an 8-bit tag.
 | Program | Job | Lifetime |
 | --- | --- | --- |
 | `nounn` | Microphone, history, tray and text delivery | Resident |
-| `nounn-keys` | Supervises the keyboard filter | While exclusive forwarding is enabled |
+| `nounn-keys` | Supervises the Linux keyboard filter | While exclusive forwarding is enabled |
 | `nounn-ui` | Window and pill | Exits after 10 seconds with neither visible |
-| `nounn-asr`, `nounn-whisper` or `nounn-qwen-asr` | Runs the selected model | Exits after 60 seconds idle by default |
+| `nounn-asr` | Parakeet, Moonshine or Qwen3-ASR | Exits after 60 seconds idle by default |
+| `nounn-whisper` | Whisper | Exits after 60 seconds idle by default |
+
+Nounn opens the microphone in the background.
+A short tap or the first tap of a Lock double-tap discards that recording while keeping the worker warm.
+If you release the key mid-word, recording continues until speech stops or another 90 ms elapse.
+
+Whisper splits longer recordings at pauses and can decode a short clip after 750 ms of silence while you still hold the key.
+If you resume speaking, it discards that provisional text and decodes the full phrase.
+Nounn sets the recognition thread count to half the available CPU count, with a minimum of one and a maximum of eight.
+On POSIX systems, `AsrLink.wake_fd()` wakes the main loop when a worker reply arrives.
 
 On a first run, Nounn picks Right Alt if the layout is plain US, the language is English and the desktop allows it.
 Otherwise it picks F8.
@@ -309,9 +334,18 @@ python3 tools/gate
 python3 tools/gate core/text
 ```
 
+The Ubuntu CI job also runs the pill and capture benchmarks.
+The gate requires both benchmarks to complete with positive iteration counts.
+Separate `@budget(max_heap_allocs: 0)` tests enforce zero heap allocations during steady-state animation and capture.
+
+```sh
+blood bench --samples 10 --warmup-ms 100 --min-ms 150 --json ui/pill core/session > bench.json
+python3 tools/perf_gate.py bench bench.json nounn.ui.pill.bench_frame nounn.session.bench_capture
+```
+
 ## Security and code signing
 
-- **[Code signing policy](CODE_SIGNING.md)** - What gets signed on Windows, who approves it, privacy, and how to check a download.
+- **[Code signing policy](CODE_SIGNING.md)** - Windows and macOS signing, update signatures, privacy and download verification.
 - **[Security policy](SECURITY.md)** - How to report a vulnerability in private.
 
 ## Acknowledgments and licenses

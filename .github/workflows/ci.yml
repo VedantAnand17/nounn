@@ -69,3 +69,7 @@ jobs:
           os.execv(sys.executable, [sys.executable, sys.argv[1]])
           PY
           fi
+      - name: Benchmark pill animation and microphone capture
+        run: |
+          blood bench --samples 10 --warmup-ms 100 --min-ms 150 --json ui/pill core/session | tee "$RUNNER_TEMP/bench.json"
+          python3 tools/perf_gate.py bench "$RUNNER_TEMP/bench.json" nounn.ui.pill.bench_frame nounn.session.bench_capture

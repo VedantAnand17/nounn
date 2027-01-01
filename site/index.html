@@ -301,8 +301,8 @@ footer span { margin-right: auto; }
   <div class="pair">
     <div>
       <h3>How much goes on disk?</h3>
-      <p class="dim">Handy has a similar download and takes less space on disk. It uses the system WebKitGTK. The Nounn package includes six native binaries, with no Electron, Chromium or WebView.</p>
-      <p class="fine">Three statically linked speech workers take 108.6 MB, or 84.2% of the 128.9 MB install. The other programs are nounn (7.1 MB), nounn-ui (2.5 MB) and nounn-keys (0.13 MB).</p>
+      <p class="dim">We measured the 0.2.0 Linux package without any speech models. Handy uses the system WebKitGTK. Nounn ships without Electron, Chromium or a WebView.</p>
+      <p class="fine">New Linux builds ship five native binaries. Parakeet, Moonshine and Qwen3-ASR now share one worker, saving about 31.9 MB on disk by removing a duplicate runtime.</p>
     </div>
     <figure>
       <figcaption>Installed size in MiB without speech models</figcaption>
@@ -330,15 +330,16 @@ footer span { margin-right: auto; }
     <div>
       <h2>Pick a model. Swap it later.</h2>
       <p class="dim">Each download is checked against a known SHA-256 before it is unpacked.</p>
+      <p class="fine">Parakeet, Moonshine and Qwen3-ASR run on the CPU with the static sherpa-onnx 2.0.4 SDK. Whisper uses Vulkan on Linux and Windows or Metal on macOS, with a CPU fallback.</p>
       <p class="fine">During transcription the worker used 121–149 MiB RSS for Moonshine Tiny, 265 MiB RSS plus 832 MiB VRAM for Whisper Turbo, 728 MiB RSS for Parakeet v3 or 1,402 MiB RSS for Qwen3-ASR. The worker exits after 60 seconds idle by default, freeing its RAM and VRAM.</p>
     </div>
     <section class="scroll" tabindex="0" aria-label="Speech models">
       <table>
         <thead><tr><th>Model</th><th>Runs on</th><th>Languages</th><th class="n">On disk</th><th>License</th></tr></thead>
         <tbody>
-          <tr><td>Whisper Large v3 Turbo</td><td>GPU</td><td>Many</td><td class="n">574 MB</td><td>MIT</td></tr>
-          <tr><td>Whisper Small</td><td>GPU</td><td>English</td><td class="n">190 MB</td><td>MIT</td></tr>
-          <tr><td>Whisper Base</td><td>GPU</td><td>English</td><td class="n">60 MB</td><td>MIT</td></tr>
+          <tr><td>Whisper Large v3 Turbo</td><td>GPU or CPU</td><td>Many</td><td class="n">574 MB</td><td>MIT</td></tr>
+          <tr><td>Whisper Small</td><td>GPU or CPU</td><td>English</td><td class="n">190 MB</td><td>MIT</td></tr>
+          <tr><td>Whisper Base</td><td>GPU or CPU</td><td>English</td><td class="n">60 MB</td><td>MIT</td></tr>
           <tr><td>Parakeet v3</td><td>CPU</td><td>25 European</td><td class="n">672 MB</td><td>CC-BY-4.0</td></tr>
           <tr><td>Parakeet v2</td><td>CPU</td><td>English</td><td class="n">661 MB</td><td>CC-BY-4.0</td></tr>
           <tr><td>Qwen3-ASR 0.6B</td><td>CPU</td><td>Many</td><td class="n">987 MB</td><td>Apache-2.0</td></tr>
@@ -373,7 +374,9 @@ footer span { margin-right: auto; }
       <div><dt>KDE, Sway and Hyprland</dt><dd>No live verification yet.</dd></div>
       <div><dt>macOS</dt><dd>A native app for macOS 15 or later on Apple Silicon. Whisper runs on the GPU through Metal, and CI transcribes a recording with it.</dd></div>
       <div><dt>Windows</dt><dd>A native app for Windows 10 or 11, x64. Whisper runs on the GPU through Vulkan, or on the CPU without it. CI has no GPU there, so it checks only the CPU path and transcribes no speech.</dd></div>
-      <div><dt>Linux checks</dt><dd>On December 29, all 382 Linux tests passed (344 default Blood tests, 7 model tests, 22 tooling tests and 9 packaging tests). We reran 126 tests under AddressSanitizer and audited the ELF link dependencies of all 6 release binaries. Boundary checks passed for all 25 packages. Lint reported zero findings.</dd></div>
+      <div><dt>Recording</dt><dd>The microphone opens in the background. A short tap keeps the model warm for the next press, including a Lock double-tap. Release mid-word and Nounn listens for up to 90 ms more.</dd></div>
+      <div><dt>Whisper</dt><dd>Whisper splits long recordings at pauses. After 750 ms of silence it can start transcribing a short phrase while you still hold the key.</dd></div>
+      <div><dt>Linux checks</dt><dd>CI benchmarks microphone capture and the pill animation. Tests check that neither loop allocates on the heap after warmup.</dd></div>
       <div><dt>Three years of use</dt><dd>Nounn costs $0 under the <a href="https://github.com/VedantAnand17/nounn/blob/main/LICENSE">MIT license</a>. At the rates compared in December 2026, Wispr Flow Pro, Willow or Monologue cost $432–$540 over three years. An optional polish provider may charge separately.</dd></div>
     </dl>
   </div>
@@ -383,35 +386,49 @@ footer span { margin-right: auto; }
   <div class="pair">
     <div>
       <h2>Download Nounn 0.2.1.</h2>
-      <p>Free and MIT licensed. Every file is on <a href="https://github.com/VedantAnand17/nounn/releases/latest">GitHub Releases</a>, with <a href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 sums</a> to check it.</p>
-      <p>The Linux packages are for x86-64 and need glibc 2.43 or newer.</p>
+      <p>Free and MIT licensed. Check the <a href="https://github.com/VedantAnand17/nounn/releases/tag/v0.2.1">0.2.1 system requirements</a> and verify your download with the <a href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 sums</a>.</p>
+      <p>The lower Linux requirements and per-user Windows installer apply to builds after 0.2.1. Check <a href="https://github.com/VedantAnand17/nounn/releases/latest">GitHub Releases</a> for newer packages.</p>
     </div>
     <ul class="get">
-      <li><span>Ubuntu 26.04 (.deb)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn_0.2.1_amd64.deb" aria-label="Download the .deb for Ubuntu 26.04">Download</a></li>
+      <li><span>Ubuntu x86-64 (.deb)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn_0.2.1_amd64.deb" aria-label="Download the Ubuntu x86-64 .deb">Download</a></li>
       <li><span>Fedora 44 (.rpm)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-1.fc44.x86_64.rpm" aria-label="Download the .rpm for Fedora 44">Download</a></li>
       <li><span>Other Linux (.AppImage)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-x86_64.AppImage" aria-label="Download the AppImage for other Linux distributions">Download</a></li>
-      <li><span>macOS 15 or later, Apple Silicon (.dmg)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.dmg" aria-label="Download the .dmg for macOS">Download</a><p>The app is not notarized, so macOS blocks the first start. Choose Open Anyway in System Settings, Privacy &amp; Security.</p></li>
-      <li><span>Windows 10 or 11, x64 (.zip)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-windows-x64.zip" aria-label="Download the .zip for Windows">Download</a><p>Extract all of it and start nounn.exe. If SmartScreen stops it, choose More info, then Run anyway.</p></li>
+      <li><span>macOS 15 or later, Apple Silicon (.dmg)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-macos-arm64.dmg" aria-label="Download the .dmg for macOS">Download</a><p>Drag Nounn to Applications. Version 0.2.1 uses an ad-hoc signature.</p></li>
+      <li><span>Windows 10 or 11, x64 (portable .zip)</span><a class="key" href="https://github.com/VedantAnand17/nounn/releases/download/v0.2.1/nounn-0.2.1-windows-x64.zip" aria-label="Download the .zip for Windows">Download</a><p>Extract the entire ZIP and open nounn.exe. Version 0.2.1 is unsigned.</p></li>
     </ul>
   </div>
   <div class="pair">
     <div>
-      <h2>Or build it.</h2>
-      <p>On Linux, follow the <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md#build-from-source">setup instructions</a> first, then build all six programs from the repository root.</p>
+      <h2>What’s changed since 0.2.1?</h2>
+      <p>See the <a href="https://github.com/VedantAnand17/nounn/blob/main/CODE_SIGNING.md">signing policy</a> for the checks that apply to each release.</p>
+    </div>
+    <ul class="get">
+      <li><span>Linux</span><p>Ubuntu 24.04 or later, Fedora 44 or another distribution with glibc 2.39 or newer. Linux and Windows target x86-64-v2. Whisper also needs AVX2, FMA, BMI2 and F16C.</p></li>
+      <li><span>macOS</span><p>With Developer ID credentials, the release workflow signs and notarizes the app and disk image. Local builds use ad-hoc signatures.</p></li>
+      <li><span>Windows</span><p>Run the per-user Inno Setup installer (nounn-*-windows-x64-setup.exe) or use the portable ZIP. When enabled, SignPath signs the programs, installer and uninstaller.</p></li>
+      <li><span>Updates</span><p>Releases can include an Ed25519-signed feed for AppImage, macOS and Windows installer updates. Use your package manager for DEB and RPM.</p></li>
+    </ul>
+  </div>
+  <div class="pair">
+    <div>
+      <h2>Build from source.</h2>
+      <p>On Linux, follow the <a href="https://github.com/VedantAnand17/nounn/blob/main/README.md#build-from-source">setup instructions</a> first, then build all five programs from the repository root.</p>
       <p>There are guides for <a href="https://github.com/VedantAnand17/nounn/blob/main/app/macos/README.md#build">macOS</a> and <a href="https://github.com/VedantAnand17/nounn/blob/main/app/windows/README.md#build">Windows</a>.</p>
     </div>
     <ul class="get">
-      <li><span>Build all six</span><code>mkdir -p dist/linux-x64
+      <li><span>Build all five</span><code>export BLOOD_CPU=x86-64-v2
+mkdir -p dist/linux-x64
 blood build nounn.app.linux.main --release -o dist/linux-x64/nounn
 blood build nounn.linux.keys.main --release -o dist/linux-x64/nounn-keys
 blood build nounn.asr_worker.main --release -o dist/linux-x64/nounn-asr
 blood build nounn.whisper.main --release -o dist/linux-x64/nounn-whisper
-blood build nounn.qwen_asr.main --release -o dist/linux-x64/nounn-qwen-asr
 blood build nounn.ui.app.main --release -o dist/linux-x64/nounn-ui</code><button class="key" type="button" aria-label="Copy build commands">Copy</button></li>
-      <li><span>Package and install on Ubuntu 26.04</span><code>packaging/linux/build-deb.sh 0.2.1 dist/linux-x64 dist/packages
-sudo apt install ./dist/packages/nounn_0.2.1_amd64.deb</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
-      <li><span>Package and install on Fedora 44</span><code>packaging/linux/build-rpm.sh 0.2.1 dist/linux-x64 dist/packages
-sudo dnf install ./dist/packages/nounn-0.2.1-1.fc44.x86_64.rpm</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
+      <li><span>Package and install on Ubuntu 24.04</span><code>version=$(python3 tools/version)
+packaging/linux/build-deb.sh "$version" dist/linux-x64 dist/packages
+sudo apt install "./dist/packages/nounn_${version}_amd64.deb"</code><button class="key" type="button" aria-label="Copy Ubuntu commands">Copy</button></li>
+      <li><span>Package and install on Fedora 44</span><code>version=$(python3 tools/version)
+packaging/linux/build-rpm.sh "$version" dist/linux-x64 dist/packages
+sudo dnf install "./dist/packages/nounn-$version-1.fc44.x86_64.rpm"</code><button class="key" type="button" aria-label="Copy Fedora commands">Copy</button></li>
     </ul>
   </div>
 </section>
