@@ -1,11 +1,13 @@
 """Offline packaging tests with stub programs: python3 packaging/macos/test_packaging.py"""
 
+import os
 import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import bundle
 
@@ -14,7 +16,6 @@ EXPECTED = {
     "Info.plist",
     "MacOS/nounn",
     "MacOS/nounn-asr",
-    "MacOS/nounn-qwen-asr",
     "MacOS/nounn-ui",
     "MacOS/nounn-whisper",
     "Resources/archive-policy.json",
@@ -57,6 +58,114 @@ class Packaging(unittest.TestCase):
                 text=True,
                 check=True,
             )
+
+    def test_partial_credentials_fail_before_packaging(self):
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            bundle.Signing("Developer ID", "chain", "key", "", "issuer")
+        result = subprocess.run(
+            [bundle.HERE / "credentials.sh", VERSION, self.bins, self.tmp / "out"],
+            env={"PATH": os.environ["PATH"], "APPLE_API_KEY_ID": "partial"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must all be supplied", result.stderr)
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_import_failure_cleans_up_credentials(self):
+        private = self.tmp / "private"
+        private.mkdir()
+        for name, script in {
+            "base64": "cat",
+            "security": """
+                echo "$1" >> "$LOG"
+                if [ "$1" = import ]; then
+                    ls -l "$TMPDIR"/*/AuthKey.p8 >> "$LOG"
+                    exit 42
+                fi
+            """,
+        }.items():
+            tool = self.bins / name
+            tool.write_text("#!/bin/sh\n" + script)
+            tool.chmod(0o755)
+        log = self.tmp / "log"
+        result = subprocess.run(
+            [bundle.HERE / "credentials.sh", VERSION, self.bins, self.tmp / "out"],
+            env={
+                "PATH": f"{self.bins}:{os.environ['PATH']}",
+                "TMPDIR": str(private),
+                "LOG": str(log),
+                "APPLE_CERTIFICATE_P12_BASE64": "certificate",
+                "APPLE_CERTIFICATE_PASSWORD": "password",
+                "APPLE_API_KEY_BASE64": "api",
+                "APPLE_API_KEY_ID": "id",
+                "APPLE_API_ISSUER_ID": "issuer",
+            },
+            check=False,
+        )
+        self.assertEqual(result.returncode, 42)
+        self.assertIn("-rw-------", log.read_text())
+        self.assertEqual(log.read_text().splitlines()[-1], "delete-keychain")
+        self.assertEqual(list(private.iterdir()), [])
+
+    def test_signing_order_and_stapled_release(self):
+        app = self.tmp / "Nounn.app"
+        signing = bundle.Signing("identity", "chain", "key", "id", "issuer")
+        with patch.object(bundle, "run", return_value='{"status":"Accepted"}') as run:
+            bundle.distribute(app, self.tmp / "release", signing)
+        calls = [call.args for call in run.call_args_list]
+        signed = [c for c in calls if c[:2] == ("codesign", "--force")]
+        dmg = self.tmp / "release.dmg"
+        self.assertEqual(
+            [c[-1] for c in signed],
+            [
+                *(app / "Contents/MacOS" / name for name in bundle.PROGRAMS[:-1]),
+                app,
+                dmg,
+            ],
+        )
+        for command in signed:
+            self.assertIn("--timestamp", command)
+            self.assertIn("identity", command)
+        for command in signed[:-1]:
+            self.assertIn("runtime", command)
+        self.assertIn(bundle.HERE / "nounn.entitlements", signed[-2])
+        submissions = [c for c in calls if c[:3] == ("xcrun", "notarytool", "submit")]
+        self.assertEqual(
+            [c[3].name for c in submissions], ["submission.zip", "release.dmg"]
+        )
+        for command in submissions:
+            self.assertIn("--wait", command)
+        archives = [c for c in calls if c[:2] == ("ditto", "-c")]
+        self.assertEqual(archives[0][-1], submissions[0][3])
+        self.assertEqual(archives[1][-1], self.tmp / "release.zip")
+        image = next(c for c in calls if c[0] == "hdiutil")
+        self.assertIn("APFS", image)
+        self.assertIn("ULFO", image)
+        expected = [
+            signed[-2],
+            archives[0],
+            submissions[0],
+            ("xcrun", "stapler", "staple", app),
+            ("xcrun", "stapler", "validate", app),
+            archives[1],
+            image,
+            signed[-1],
+            submissions[1],
+            ("xcrun", "stapler", "staple", dmg),
+            ("xcrun", "stapler", "validate", dmg),
+        ]
+        self.assertEqual([c for c in calls if c in expected], expected)
+
+    def test_rejected_notarization_stops_distribution(self):
+        signing = bundle.Signing("identity", "chain", "key", "id", "issuer")
+        with (
+            patch.object(bundle, "run", return_value='{"status":"Invalid"}') as run,
+            self.assertRaisesRegex(ValueError, "Invalid"),
+        ):
+            bundle.distribute(self.tmp / "Nounn.app", self.tmp / "release", signing)
+        self.assertEqual(run.call_args.args[:3], ("xcrun", "notarytool", "submit"))
 
     def test_contents(self):
         for name in bundle.PROGRAMS:

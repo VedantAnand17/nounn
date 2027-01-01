@@ -1,7 +1,6 @@
 #!/bin/sh
-# Put the bundled workers and nounn-ui on PATH. nounn finds the bundled Silero model in ../share/nounn
-# beside its own folder, and starts nounn-asr and nounn-qwen-asr there. The cd is the fallback for a worker
-# that nounn starts without a folder.
+# Keep the bundled workers and nounn-ui on PATH.
+# Start in the Silero model directory so nounn-asr can also find it by a relative path.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 export PATH="$here/usr/bin:$PATH"

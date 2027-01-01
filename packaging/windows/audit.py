@@ -35,6 +35,48 @@ def subsystem(program):
     return struct.unpack_from("<H", data, pe + 24 + 68)[0]
 
 
+def check_icon(program):
+    """Locate RT_ICON and RT_GROUP_ICON in the PE32+ resource directory."""
+    data = program.read_bytes()
+    try:
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        header = pe + 24
+        if struct.unpack_from("<H", data, header)[0] != 0x20B:
+            raise ValueError(f"{program.name} is not PE32+")
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        sections = header + struct.unpack_from("<H", data, pe + 20)[0]
+        # Data directory #2 is addressed by RVA, even for a renamed section.
+        rva, size = struct.unpack_from("<II", data, header + 112 + 2 * 8)
+        for index in range(count):
+            address, length, offset = struct.unpack_from(
+                "<III", data, sections + 40 * index + 12
+            )
+            if not (address <= rva and rva + size <= address + length):
+                continue
+            root = offset + rva - address
+            named, numbered = struct.unpack_from("<HH", data, root + 12)
+            if 16 + 8 * (named + numbered) > size or root + size > len(data):
+                break
+            types = set()
+            for i in range(named, named + numbered):
+                kind, child = struct.unpack_from("<II", data, root + 16 + 8 * i)
+                subdir = child & 0x7FFFFFFF
+                if (
+                    child & 0x80000000
+                    and subdir + 16 <= size
+                    and any(struct.unpack_from("<HH", data, root + subdir + 12))
+                ):
+                    types.add(kind)
+            if {3, 14} <= types:
+                return
+            break
+    except struct.error as error:
+        raise ValueError(f"{program.name} has a malformed PE header") from error
+    raise ValueError(
+        f"{program.name} needs embedded RT_ICON and RT_GROUP_ICON resources"
+    )
+
+
 def product(program):
     """The name and version that SignPath compares before it signs."""
     data = program.read_bytes()
@@ -82,6 +124,8 @@ def audit(folder):
         print(f"{program.name} has PE subsystem {kind}", flush=True)
         if kind != (WINDOWS_GUI if program.name in WINDOWED else WINDOWS_CUI):
             raise ValueError(f"{program.name} has the wrong PE subsystem {kind}")
+        if program.name in WINDOWED:
+            check_icon(program)
         if (found := product(program)) != ("Nounn", VERSION):
             raise ValueError(f"{program.name} calls itself {found}")
 

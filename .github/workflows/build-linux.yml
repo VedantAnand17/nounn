@@ -19,8 +19,10 @@ defaults:
 
 jobs:
   build:
+    env:
+      BLOOD_CPU: x86-64-v2
     runs-on: ubuntu-latest
-    container: ubuntu:26.04
+    container: ubuntu:24.04
     timeout-minutes: 45
     steps:
       - name: Install git
@@ -46,13 +48,16 @@ jobs:
           nounn-ui nounn.ui.app.main
           nounn-asr nounn.asr_worker.main
           nounn-whisper nounn.whisper.main
-          nounn-qwen-asr nounn.qwen_asr.main
           PROGRAMS
       - name: Build the .deb and the AppImage
         run: |
           version=$(python3 tools/version)
           packaging/linux/build-deb.sh "$version" dist/linux-x64 dist/package
           packaging/linux/build-appimage.sh "$version" dist/linux-x64 dist/package
+      - name: Check the staged binary sizes
+        run: |
+          dpkg-deb -x dist/package/*.deb "$RUNNER_TEMP/staged"
+          python3 tools/perf_gate.py sizes linux "$RUNNER_TEMP/staged/usr/bin"
       # The archive keeps file modes, which an artifact drops.
       - name: Collect what the .rpm needs
         run: |

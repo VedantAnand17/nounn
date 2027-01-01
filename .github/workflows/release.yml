@@ -34,11 +34,17 @@ jobs:
   macos:
     needs: version
     uses: ./.github/workflows/build-macos.yml
+    secrets:
+      APPLE_CERTIFICATE_P12_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_CERTIFICATE_P12_BASE64 || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_API_KEY_BASE64: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_API_KEY_BASE64 || '' }}
+      APPLE_API_KEY_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_API_KEY_ID || '' }}
+      APPLE_API_ISSUER_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_API_ISSUER_ID || '' }}
   windows:
     needs: version
     uses: ./.github/workflows/build-windows.yml
     secrets:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_API_TOKEN: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN || '' }}
 
   assets:
     needs: [version, linux, macos, windows]
@@ -64,6 +70,7 @@ jobs:
             "nounn-$VERSION-macos-arm64.dmg"
             "nounn-$VERSION-macos-arm64.zip"
             "nounn-$VERSION-windows-x64.zip"
+            "nounn-$VERSION-windows-x64-setup.exe"
           )
           mkdir release
           (cd built && mv -- "${files[@]}" ../release/)
@@ -73,6 +80,24 @@ jobs:
           [ -z "$(ls -A built)" ] || { echo "::error::unexpected files: $(ls -A built)"; exit 1; }
           (cd release && sha256sum -- "${files[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           sed "s/@VERSION@/$VERSION/g" .github/release-notes.md > release-notes.md
+      - name: Generate update metadata and verify the signed release when configured
+        env:
+          UPDATE_SIGNING_KEY: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.UPDATE_SIGNING_KEY || '' }}
+        run: |
+          args=()
+          if [[ -n "$UPDATE_SIGNING_KEY" ]]; then
+            key=$(mktemp)
+            trap 'rm -f "$key"' EXIT
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+            unset UPDATE_SIGNING_KEY
+            args+=(--signing-key "$key")
+          fi
+          published=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          expires=$(date -u -d "$published +30 days" +%Y-%m-%dT%H:%M:%SZ)
+          python3 tools/update_manifest.py release --version "$VERSION" \
+            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
+            --sequence "$GITHUB_RUN_NUMBER" --published-at "$published" --expires-at "$expires" "${args[@]}"
+          (cd release && sha256sum updates.json* >> SHA256SUMS.txt)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release
@@ -82,7 +107,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [version, gate, assets]
     runs-on: ubuntu-latest
     timeout-minutes: 10

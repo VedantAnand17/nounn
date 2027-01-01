@@ -1,0 +1,57 @@
+name: Sign Windows executables
+description: Submit the executables to SignPath and verify the returned files before replacing them.
+inputs:
+  folder:
+    description: Directory with the executables
+    required: true
+  configuration:
+    description: SignPath artifact configuration slug
+    default: ''
+  kind:
+    description: Name for the unsigned artifact
+    required: true
+  token:
+    description: SignPath API token
+    required: true
+  version:
+    description: Release version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      id: unsigned
+      with:
+        name: windows-unsigned-${{ inputs.kind }}
+        path: ${{ inputs.folder }}/*.exe
+        if-no-files-found: error
+        overwrite: true
+    - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+      with:
+        api-token: ${{ inputs.token }}
+        organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'nounn' }}
+        signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+        artifact-configuration-slug: ${{ inputs.configuration }}
+        github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+        parameters: |
+          version: "${{ inputs.version }}"
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 14400
+        output-artifact-directory: signed-${{ inputs.kind }}
+    - shell: pwsh
+      env:
+        SOURCE: ${{ inputs.folder }}
+        SIGNED: signed-${{ inputs.kind }}
+      run: |
+        $programs = @(Get-ChildItem "$env:SOURCE/*.exe" -File | ForEach-Object Name)
+        $signed = @(Get-ChildItem $env:SIGNED -Recurse -File | ForEach-Object Name)
+        if (Compare-Object $programs $signed) { throw "SignPath returned $signed" }
+        foreach ($name in $programs) {
+          $signature = Get-AuthenticodeSignature "$env:SIGNED/$name"
+          if ($signature.Status -ne 'Valid') { throw "${name}: $($signature.StatusMessage)" }
+          if ($signature.SignerCertificate.Subject -notmatch '(^|, )CN=SignPath Foundation(,|$)') {
+            throw "$name has another signer"
+          }
+        }
+        Copy-Item "$env:SIGNED/*.exe" $env:SOURCE -Force
