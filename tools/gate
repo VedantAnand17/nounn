@@ -316,7 +316,6 @@ def main(args):
                 ("nounn", f"app/{HOST}"),
                 ("nounn-asr", "native/asr_worker"),
                 ("nounn-whisper", "native/whisper"),
-                ("nounn-qwen-asr", "native/qwen_asr"),
                 ("nounn-ui", "ui/app"),
                 *([("nounn-keys", "os/linux/keys")] if HOST == "linux" else []),
             ]:

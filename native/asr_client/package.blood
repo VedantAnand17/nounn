@@ -1,6 +1,8 @@
 Package {
     name: "nounn.asr_client"
     caps: [.Clock, .Process]
+    test_caps: [.Net, .Scheduler]
+    ffi: Ffi {}
     deps: [
         Dep { name: "nounn.contracts" }
     ]

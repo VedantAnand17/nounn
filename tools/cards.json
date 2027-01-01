@@ -92,13 +92,10 @@
       "allow": ["core/models/install.blood", "core/models/install_tests.blood", "os/net/curl.blood", "os/net/curl_tests.blood", "os/net/csrc/vx_archive.c", "os/net/csrc/vx_curl.h", "os/net/archive_tests.blood", "os/net/archive_fixtures.py", "os/net/fake_curl.py"]
     },
     "N2": {
-      "allow": ["native/asr/*.blood", "native/asr/csrc/voice_asr.c", "native/asr_client/*.blood"]
+      "allow": ["native/asr/*.blood", "native/asr/csrc/voice_asr.c", "native/asr_client/*.blood", "native/asr_worker/main.blood", "native/asr/qwen_smoke.py", "native/asr/QWEN.md"]
     },
     "N3": {
       "allow": ["native/whisper/*.blood", "native/whisper/csrc/voice_whisper.cpp", "native/whisper/csrc/whisper_bridge.h", "native/whisper/build-native", "native/whisper/pins.json"]
-    },
-    "N4": {
-      "allow": ["native/qwen_asr/*.blood", "native/qwen_asr/csrc/qwen.c", "native/qwen_asr/smoke.py", "native/qwen_asr/README.md"]
     },
     "U1": {
       "allow": ["ui/pill/pill.blood", "ui/pill/motion.blood"],

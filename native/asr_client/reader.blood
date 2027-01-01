@@ -1,0 +1,145 @@
+namespace nounn.asr_client
+
+struct Wake { reader: std.os.Fd, writer: std.os.Fd }
+
+fn open_client(move workers: Workers) -> Shared<Mutex<Client>> needs { std.os.Libc } fails { std.sys.IoError } {
+    let wake: Option<Wake> = if std.os.target() is .Linux | .MacOs {
+        let (reader, writer) = try { std.os.unix_pair_nonblocking()? } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, "ASR wake socket")
+        }
+        .Some(Wake { reader: move reader, writer: move writer })
+    } else { .None }
+    Shared.new_mutex(Client { workers: move workers, session: idle(), events: std.VecDeque.new(), wake: move wake })
+}
+
+fn close_client(move state: Shared<Mutex<Client>>) needs { Reaper, std.sys.Net, std.sys.Process } {
+    state.with_mutex { mut c => retire(mut c) }
+    release_client(move state)
+}
+
+fn release_client(move state: Shared<Mutex<Client>>) needs { std.sys.Process, std.sys.Net } {
+    std.sync.Shared.release_mutex_with(move state) { move client =>
+        let Client { child, wake, .. } = move client
+        if move child is .Some(worker) { std.sys.IoChild.abort(move worker) }
+        if move wake is .Some(w) {
+            let Wake { reader, writer } = move w
+            std.sys.Net.close_quiet(move reader)
+            std.sys.Net.close_quiet(move writer)
+        }
+    }
+}
+
+/// Keep one byte readable while the queue is nonempty. Both transitions run
+/// under the same lock, so a concurrent publication cannot lose its wake.
+fn publish(mut c: Client, move e: nounn.contracts.AsrEvent) needs { std.sys.Net } {
+    c.events.push_back(move e)
+    if c.events.len() == 1 && c.wake is .Some(w) {
+        std.sys.Net.send(w.writer, [1]) ?? ()
+    }
+}
+
+fn drain_wake(c: Client) needs { std.sys.Net } {
+    if c.wake is .Some(w) {
+        let byte = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(w.reader, mut byte, 1) ?? 0
+    }
+}
+
+fn discard_events(mut c: Client) needs { std.sys.Net } {
+    if c.events.len() > 0 {
+        c.events = std.VecDeque.new()
+        drain_wake(c)
+    }
+}
+
+fn cycle(state: Shared<Mutex<Client>>, timeout: u64) needs { std.sys.Process, std.sys.Net } {
+    let next: Option<(std.sys.IoChild, u64)> = state.with_mutex { mut c =>
+        if c.session.id == 0 || c.events.len() >= nounn.contracts.CONTROL_QUEUE { return .None }
+        let .Some(child) = c.child.take() else { return .None }
+        let pending = c.events.len()
+        advance(mut c, mut child)
+        if c.events.len() != pending {
+            if std.mem.replace(mut c.child, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
+            return .None
+        }
+        c.reading = true
+        .Some((move child, c.session.id))
+    }
+    let .Some((worker, owner)) = move next else { return }
+    let bytes = std.bytes.Bytes.new()
+    let alive = read_pipe(mut worker, mut bytes, timeout) ?? false
+    let discarded: Option<std.sys.IoChild> = state.with_mutex { mut c =>
+        if !c.reading { return .Some(move worker) }
+        c.reading = false
+        // A Warm may supersede a capture while the child is checked out.
+        // If it died during that read, the new Warm is still wholly unsent.
+        if owner != c.session.id && (!alive || (worker.try_wait() ?? Option.Some(std.sys.Exit.Unknown)).is_some()) {
+            c.input = []
+            if (try c.workers.start(c.program)) is .Ok(fresh) {
+                if std.mem.replace(mut c.child, .Some(move fresh)) is .Some(old) { std.sys.IoChild.abort(move old) }
+                return .Some(move worker)
+            }
+        } else if alive {
+            c.input.push_bytes(bytes.view_of())
+            advance(mut c, mut worker)
+            return std.mem.replace(mut c.child, .Some(move worker))
+        }
+        c.failed = true
+        c.session = idle()
+        publish(mut c, .Exited)
+        std.mem.replace(mut c.child, .Some(move worker))
+    }
+    // An invalidated read belongs to a killed or replaced child. Never
+    // wait for that process while holding the capture loop's lock.
+    if move discarded is .Some(old) { std.sys.IoChild.abort(move old) }
+}
+
+struct Reader {
+    state: Shared<Mutex<Client>>
+    commands: std.sync.Receiver<()>
+}
+
+fn read_loop(move job: Reader) needs { std.sys.Process, std.sys.Net } {
+    let Reader { state, commands } = move job
+    defer std.sync.Receiver.release(move commands)
+    defer release_client(move state)
+    loop {
+        let active = state.with_mutex { mut c =>
+            c.session.id != 0 && c.events.len() < nounn.contracts.CONTROL_QUEUE
+        }
+        if active {
+            if commands.try_recv() is .Err(.Closed) { return }
+        } else {
+            commands.recv() ?? return
+        }
+        cycle(state, 4_000_000)
+    }
+}
+
+struct ReaderHandle { thread: std.sys.Thread<()>, commands: std.sync.Channel<()> }
+
+fn start_reader(state: Shared<Mutex<Client>>) -> Option<ReaderHandle>
+    needs { std.sys.Threads, std.sys.Process, std.sys.Net } fails { std.sys.IoError } {
+    if !(std.os.target() is .Linux | .MacOs) { return .None }
+    let commands = std.sync.Channel.new<()>(1)
+    errdefer std.sync.Channel.release(move commands)
+    let job = Reader { state: state.share(), commands: commands.with_receiver({ r => r.share() }) }
+    match std.sys.Thread.spawn(move job, std.sys.Thread.Options {}, read_loop) {
+        .Ok(thread) => .Some(ReaderHandle { thread: move thread, commands: move commands })
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error } = move err
+            let Reader { state: shared, commands: rx } = move arg
+            std.sync.Receiver.release(move rx)
+            release_client(move shared)
+            fail error
+        }
+    }
+}
+
+fn stop_reader(move reader: Option<ReaderHandle>) {
+    let .Some(r) = move reader else { return }
+    let ReaderHandle { commands, thread } = move r
+    commands.close()
+    std.sys.Thread.join(move thread)
+    std.sync.Channel.release(move commands)
+}

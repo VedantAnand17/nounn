@@ -32,36 +32,78 @@ static int model_path(char *path, const uint8_t *base, size_t n, const char *suf
                ? VX_OK : VX_E_UNSUPPORTED;
 }
 
+// Private worker code. The public voice_bridge.h backend numbers stay fixed.
+enum { VX_QWEN = 4 };
+
+typedef struct {
+    char tokens[PATH_MAX], encoder[PATH_MAX], decoder[PATH_MAX];
+    union { char frontend[PATH_MAX]; char joiner[PATH_MAX]; };
+} ModelPaths;
+
+// Keep a distinct, reachable symbol in the linked worker for the link audit.
+__attribute__((noinline))
+static int vx_qwen_configure(SherpaOnnxOfflineRecognizerConfig *config, ModelPaths *paths,
+                             const uint8_t *dir, size_t n) {
+    int rc = model_path(paths->frontend, dir, n, "/conv_frontend.onnx");
+    if (!rc) rc = model_path(paths->encoder, dir, n, "/encoder.int8.onnx");
+    if (!rc) rc = model_path(paths->decoder, dir, n, "/decoder.int8.onnx");
+    if (!rc) rc = model_path(paths->tokens, dir, n, "/tokenizer/merges.txt");
+    if (!rc) rc = model_path(paths->tokens, dir, n, "/tokenizer/tokenizer_config.json");
+    if (!rc) rc = model_path(paths->tokens, dir, n, "/tokenizer/vocab.json");
+    if (rc) return rc;
+    *strrchr(paths->tokens, '/') = '\0';
+
+    config->feat_config.feature_dim = 128;
+    config->model_config.qwen3_asr = (SherpaOnnxOfflineQwen3ASRModelConfig){
+        .conv_frontend = paths->frontend,
+        .encoder = paths->encoder,
+        .decoder = paths->decoder,
+        .tokenizer = paths->tokens,
+        // Reserve room for the audio and prompt alongside 448 generated tokens.
+        .max_total_len = 768,
+        .max_new_tokens = 448,
+        .temperature = 1e-6f,
+        .top_p = 0.8f,
+        .seed = 42,
+    };
+    return VX_OK;
+}
+
 int32_t vx_asr_open(int32_t backend, const uint8_t *dir, size_t dir_len, int32_t threads, uint64_t *out) {
     if (!out) return VX_E_ARG;
     *out = 0;
-    if (backend != VX_PARAKEET && backend != VX_MOONSHINE) return VX_E_UNSUPPORTED;
+    if (backend != VX_PARAKEET && backend != VX_MOONSHINE && backend != VX_QWEN) return VX_E_UNSUPPORTED;
     if (threads <= 0) return VX_E_ARG;
 
-    char tokens[PATH_MAX], encoder[PATH_MAX], decoder[PATH_MAX], joiner[PATH_MAX];
-    int para = backend == VX_PARAKEET;
-    int rc = para ? model_path(tokens, dir, dir_len, "/encoder.int8.weights") : VX_OK;
-    if (!rc) rc = model_path(tokens, dir, dir_len, "/tokens.txt");
-    if (!rc) rc = model_path(encoder, dir, dir_len, para ? "/encoder.int8.onnx" : "/encoder_model.ort");
-    if (!rc) rc = model_path(decoder, dir, dir_len, para ? "/decoder.int8.onnx" : "/decoder_model_merged.ort");
-    if (!rc && para) rc = model_path(joiner, dir, dir_len, "/joiner.int8.onnx");
-    if (rc) return rc;
-
+    ModelPaths paths;
     SherpaOnnxOfflineRecognizerConfig config = {0};
     config.feat_config.sample_rate = 16000;
-    config.feat_config.feature_dim = 80;
-    config.model_config.tokens = tokens;
     config.model_config.provider = "cpu";
     config.model_config.num_threads = threads;
     config.decoding_method = "greedy_search";
-    if (para) {
-        config.model_config.model_type = "nemo_transducer";
-        config.model_config.transducer.encoder = encoder;
-        config.model_config.transducer.decoder = decoder;
-        config.model_config.transducer.joiner = joiner;
+    if (backend == VX_QWEN) {
+        int rc = vx_qwen_configure(&config, &paths, dir, dir_len);
+        if (rc) return rc;
     } else {
-        config.model_config.moonshine.encoder = encoder;
-        config.model_config.moonshine.merged_decoder = decoder;
+        int para = backend == VX_PARAKEET;
+        int rc = para ? model_path(paths.tokens, dir, dir_len, "/encoder.int8.weights") : VX_OK;
+        if (!rc) rc = model_path(paths.tokens, dir, dir_len, "/tokens.txt");
+        if (!rc) rc = model_path(paths.encoder, dir, dir_len, para ? "/encoder.int8.onnx" : "/encoder_model.ort");
+        if (!rc) rc = model_path(paths.decoder, dir, dir_len, para ? "/decoder.int8.onnx" : "/decoder_model_merged.ort");
+        if (!rc && para) rc = model_path(paths.joiner, dir, dir_len, "/joiner.int8.onnx");
+        if (rc) return rc;
+
+        config.feat_config.feature_dim = 80;
+        config.model_config.tokens = paths.tokens;
+        if (para) {
+            config.model_config.model_type = "nemo_transducer";
+            config.model_config.transducer.encoder = paths.encoder;
+            config.model_config.transducer.decoder = paths.decoder;
+            config.model_config.transducer.joiner = paths.joiner;
+        } else {
+            config.model_config.moonshine.encoder = paths.encoder;
+            config.model_config.moonshine.merged_decoder = paths.decoder;
+        }
     }
 
     Asr *a = calloc(1, sizeof(*a));
@@ -77,7 +119,7 @@ int32_t vx_asr_open(int32_t backend, const uint8_t *dir, size_t dir_len, int32_t
 
 int32_t vx_asr_decode(uint64_t asr, const float *pcm, size_t n, int32_t sample_rate,
                       const uint8_t *lang, size_t lang_len, const uint8_t *prompt, size_t prompt_len) {
-    /* These two backends have no per-stream language or prompt controls. */
+    /* These backends have no per-stream language or prompt controls. */
     (void)lang, (void)lang_len, (void)prompt, (void)prompt_len;
     if (sample_rate <= 0 || n > INT32_MAX || (!pcm && n)) return VX_E_ARG;
     Asr *a = (Asr *)(uintptr_t)asr;

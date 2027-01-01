@@ -1,12 +1,11 @@
-# nounn-qwen-asr
+# Qwen3-ASR in nounn-asr
 
 The Linux x64 worker uses the existing static sherpa-onnx 2.0.4 C API, ONNX Runtime 1.28.2 CPU provider and Silero VAD.
-It requires the same native SDK, header, VAD and Blood audio dependency as `nounn-asr`.
 Run these commands from the repository root with those dependencies already installed.
 The model's pins are its entries in [models.json](../../core/models/models.json) and [archive-policy.json](../../core/models/archive-policy.json).
 
 ```sh
-q=native/qwen_asr
+q=native/asr
 id=qwen3-asr-0.6b-int8
 model=$(jq -c --arg id "$id" '.. | objects | select(.id? == $id)' core/models/models.json)
 root=$(printf '%s' "$model" | jq -r .archive_root)
@@ -16,8 +15,8 @@ gh-axi release download asr-models -R k2-fsa/sherpa-onnx --pattern "$root.tar.bz
 printf '%s  %s\n' "$(printf '%s' "$model" | jq -r .download.sha256)" "$archive" | sha256sum --check - &&
 tar -xjf "$archive" -C "$q/build" --no-same-owner --no-same-permissions \
     "$root/conv_frontend.onnx" "$root/encoder.int8.onnx" "$root/decoder.int8.onnx" "$root/tokenizer" &&
-blood build nounn.qwen_asr.main -o nounn-qwen-asr &&
-python3 "$q/smoke.py" ./nounn-qwen-asr "$q/build/$root"
+blood build nounn.asr_worker.main -o nounn-asr &&
+python3 "$q/qwen_smoke.py" ./nounn-asr "$q/build/$root"
 ```
 
 The smoke test sends 997-sample PCM chunks, checks every session ID, tests duplicate Finish, checks silence and reaps the child after EOF.
@@ -47,7 +46,7 @@ Neither pair has a measured 4 GiB fit here.
 | [1.7B Q8_0](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/Qwen3-ASR-1.7B-Q8_0.gguf) | 2165035232 | `cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d` |
 | [1.7B Q8_0 projector](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf) | 355709376 | `24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883` |
 
-## Local smoke result on 2026-12-29
+## Standalone worker smoke result on 2026-12-29
 
 On the Ryzen 7 6800H, four CPU threads, cold startup through Ready took 4,173.672 ms.
 All six model files showed zero resident pages in `fincore` before launch.

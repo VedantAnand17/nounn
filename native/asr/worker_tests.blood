@@ -1,16 +1,18 @@
 namespace nounn.asr
 
-test "failed Warm reports its session and permits another load without stdout logs" {
+test "failed loads can be retried and commands for an inactive session are ignored" {
     provide { VxAsr, std.sys.Stdio.Capture } {
         let input = std.bytes.Bytes.new()
-        for session_id in 1u64..=2 {
-            let w = nounn.contracts.Warm { session_id, backend: .Moonshine, dir: "/missing/model", threads: 4 }
+        for (session_id, backend) in [(1u64, nounn.contracts.Backend.Moonshine), (2, .Qwen), (3, .Qwen), (4, .Parakeet)] {
+            let w = nounn.contracts.Warm { session_id, backend, dir: "/missing/model", threads: 4 }
             nounn.contracts.put_asr_command(mut input, .Warm(w))?
+            nounn.contracts.put_pcm(mut input, session_id, [0.0])?
+            nounn.contracts.put_asr_command(mut input, .Finish { session_id })?
         }
         std.sys.Stdio.Capture.feed(input.view_of())
         serve()?
         let buf = std.sys.Stdio.Capture.stdout_bytes()
-        for session_id in 1u64..=2 {
+        for session_id in 1u64..=4 {
             let .Some(frame) = nounn.contracts.take_frame(mut buf)? else { assert false; return }
             assert nounn.contracts.read_asr_event(frame)? == nounn.contracts.AsrEvent.Failed { session_id, code: -2 }
         }
@@ -18,13 +20,37 @@ test "failed Warm reports its session and permits another load without stdout lo
     }
 }
 
-test "a truncated body or oversized header is rejected without any output" {
+test "a backend of another worker is refused" {
+    provide { VxAsr } {
+        let w = nounn.contracts.Warm { session_id: 1, backend: .Whisper, dir: "native/asr", threads: 4 }
+        assert try {
+            let m = Recognizer.open(w)?
+            Recognizer.close(move m)
+            false
+        } catch { NativeError { code } => code == -2 }
+    }
+}
+
+test "truncated, oversized and UI Cancel frames are not ASR commands" {
     provide { VxAsr, std.sys.Stdio.Capture } {
-        std.sys.Stdio.Capture.feed([8, 0, 0, 0, 3, 1])
-        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
-        std.sys.Stdio.Capture.feed([1, 0, 16, 0, 2])
-        assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        let invalid: Vec<Vec<u8>> = [[8, 0, 0, 0, 3, 1], [1, 0, 16, 0, 2], [8, 0, 0, 0, 48, 1, 0, 0, 0, 0, 0, 0, 0]]
+        for bytes in invalid {
+            std.sys.Stdio.Capture.feed(bytes)
+            assert try { serve()?; false } catch { std.Malformed { .. } => true, _ => ? }
+        }
         assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+    }
+}
+
+test "bridge fails closed for invalid handles, paths and thread counts" {
+    provide { VxAsr } {
+        let handle: u64 = 1
+        assert VxAsr.open(4, "", 4, mut handle) == -4
+        assert handle == 0
+        assert VxAsr.open(4, [47, 0, 97], 4, mut handle) == -4
+        assert VxAsr.open(4, "/model", 0, mut handle) == -4
+        assert VxAsr.decode(handle, [0.1], 16000, "", "") == -2
+        VxAsr.close(handle)
     }
 }
 
