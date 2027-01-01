@@ -9,8 +9,10 @@ extern service VxWinInject {
     fn close(board: u64) = "vx_win_board_close"
     fn save(board: u64) -> bool = "vx_win_board_save"
     fn write(board: u64, text: [u8], transient: bool) -> i64 = "vx_win_board_write"
+    fn keep(board: u64, text: [u8], generation: i64) -> i64 = "vx_win_board_keep"
     fn restore(board: u64, generation: i64) = "vx_win_board_restore"
     fn target_elevated() -> bool = "vx_win_target_elevated"
+    fn target_prefers_paste() -> bool = "vx_win_target_prefers_paste"
     fn type_text(text: [u8]) -> bool = "vx_win_type_text"
     fn press_paste(shift: bool) -> bool = "vx_win_press_paste"
     fn shift_insert() -> bool = "vx_win_shift_insert"
@@ -18,9 +20,14 @@ extern service VxWinInject {
 
 pub service WinBoard {
     fn save() -> bool
+    /// Returns the generation of the write. A permanent write replaces whatever is there.
     fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError }
+    /// Turns a transient write into a permanent one, and fails if anything was copied since.
+    fn keep(text: str, generation: i64) fails { nounn.contracts.HostError }
     fn restore(generation: i64)
     fn target_elevated() -> bool
+    /// True when the focused editor garbles typed text although Windows accepts it.
+    fn target_prefers_paste() -> bool
     fn type_text(text: str) -> bool
     fn press_paste(paste: nounn.contracts.PasteChord) -> bool
 }
@@ -36,11 +43,16 @@ pub layer SystemWinBoard: WinBoard needs { VxWinInject } {
     fn save() -> bool { board.with { mut b => VxWinInject.save(b) } }
     fn write(text: str, transient: bool) -> i64 fails { nounn.contracts.HostError } {
         let generation = board.with { mut b => VxWinInject.write(b, text, transient) }
-        if generation < 0 { fail .Failed { code: E_CLIPBOARD } }
+        if generation <= 0 { fail .Failed { code: E_CLIPBOARD } }
         generation
+    }
+    fn keep(text: str, generation: i64) fails { nounn.contracts.HostError } {
+        let kept = board.with { mut b => VxWinInject.keep(b, text, generation) }
+        if kept <= 0 { fail .Failed { code: E_CLIPBOARD } }
     }
     fn restore(generation: i64) { board.with { mut b => VxWinInject.restore(b, generation) } }
     fn target_elevated() -> bool { VxWinInject.target_elevated() }
+    fn target_prefers_paste() -> bool { VxWinInject.target_prefers_paste() }
     fn type_text(text: str) -> bool { VxWinInject.type_text(text) }
     fn press_paste(paste: nounn.contracts.PasteChord) -> bool {
         match paste {
@@ -86,15 +98,17 @@ pub layer WinInjector: nounn.contracts.Injector, InjectStatus needs { WinBoard, 
             match std.mem.replace(mut st.step, .Idle) {
                 .Idle => .None
                 .Queued { text, paste, .. } => {
+                    // Empty text must not replace the clipboard.
+                    if text == "" { return .Some(.Typed) }
                     if WinBoard.target_elevated() {
                         let _ = WinBoard.write(text, false)?
                         return .Some(.ClipboardOnly)
                     }
-                    if WinBoard.type_text(text) { return .Some(.Typed) }
+                    if !WinBoard.target_prefers_paste() && WinBoard.type_text(text) { return .Some(.Typed) }
                     let saved = WinBoard.save()
                     let generation = WinBoard.write(text, true)?
                     if !WinBoard.press_paste(paste) {
-                        let _ = WinBoard.write(text, false)?
+                        WinBoard.keep(text, generation)?
                         return .Some(.ClipboardOnly)
                     }
                     if saved {

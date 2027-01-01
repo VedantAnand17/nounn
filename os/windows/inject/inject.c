@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 /* Keep in sync with the hook's state.h. Blood keeps C includes inside each package. */
 #define VX_INJECT_TAG UINT32_C(0x564f5850)
@@ -130,15 +131,15 @@ static bool still_ours(const Board *b, DWORD generation) {
            GetClipboardSequenceNumber() == generation;
 }
 
-int64_t vx_win_board_write(uint64_t handle, const uint8_t *text, size_t len, bool transient) {
-    Board *b = (Board *)(uintptr_t)handle;
-    if (!b) return -1;
+/* A nonzero expect allows the write only while the clipboard still holds that generation of ours. */
+static int64_t replace(Board *b, const uint8_t *text, size_t len, bool transient, DWORD expect) {
     int units;
     WCHAR *wide = utf16(text, len, &units);
     HGLOBAL data = wide ? copy_data(wide, ((size_t)units + 1) * sizeof(WCHAR)) : NULL;
     free(wide);
     HGLOBAL flags[FORMATS] = {0};
     int64_t result = -1;
+    bool published = false;
     if (!data) goto done;
     if (transient) {
         for (int i = 0; i < FORMATS; i++) {
@@ -148,28 +149,49 @@ int64_t vx_win_board_write(uint64_t handle, const uint8_t *text, size_t len, boo
         }
     }
     if (!acquire(b)) goto done;
-    /* Check for a concurrent copy both before paste and when a failed paste becomes permanent. */
     if (transient && b->before && GetClipboardSequenceNumber() != b->before) goto close;
-    if (!transient && b->saved && !still_ours(b, b->written)) goto close;
+    if (expect && !still_ours(b, expect)) goto close;
+    /* A rollback must not bring back text saved before a newer copy. */
+    if (!transient && !still_ours(b, b->written)) discard(b);
     if (!EmptyClipboard()) goto close;
     if (transient) {
         for (int i = 0; i < FORMATS; i++)
             if (!publish(b->formats[i], &flags[i])) goto rollback;
     }
     if (!publish(CF_UNICODETEXT, &data)) goto rollback;
-    b->written = GetClipboardSequenceNumber();
-    result = (int64_t)b->written;
+    published = true;
     goto close;
 rollback:
     if (EmptyClipboard() && b->saved) publish(CF_UNICODETEXT, &b->saved);
 close:
-    CloseClipboard();
+    if (CloseClipboard() && published) {
+        /* Closing can add synthesized text formats and advance the sequence number.
+           Another app can also copy right after it, so take the number only while we stay the owner. */
+        DWORD seq = GetClipboardSequenceNumber();
+        if (seq && GetClipboardOwner() == b->owner && GetClipboardSequenceNumber() == seq) {
+            b->written = seq;
+            result = (int64_t)seq;
+        }
+    }
 done:
     if (data) GlobalFree(data);
     for (int i = 0; i < FORMATS; i++)
         if (flags[i]) GlobalFree(flags[i]);
     if (!transient || result < 0) discard(b);
     return result;
+}
+
+int64_t vx_win_board_write(uint64_t handle, const uint8_t *text, size_t len, bool transient) {
+    Board *b = (Board *)(uintptr_t)handle;
+    return b ? replace(b, text, len, transient, 0) : -1;
+}
+
+int64_t vx_win_board_keep(uint64_t handle, const uint8_t *text, size_t len, int64_t generation) {
+    Board *b = (Board *)(uintptr_t)handle;
+    if (!b) return -1;
+    if (generation > 0 && generation <= UINT32_MAX) return replace(b, text, len, false, (DWORD)generation);
+    discard(b);
+    return -1;
 }
 
 void vx_win_board_restore(uint64_t handle, int64_t generation) {
@@ -201,6 +223,32 @@ bool vx_win_target_elevated(void) {
     bool above = process ? elevated(process) : GetLastError() == ERROR_ACCESS_DENIED;
     if (process) CloseHandle(process);
     return above && !elevated(GetCurrentProcess());
+}
+
+static bool has_class(HWND window, const WCHAR *name) {
+    WCHAR class[32];
+    return GetClassNameW(window, class, sizeof class / sizeof *class) && !_wcsicmp(class, name);
+}
+
+static BOOL CALLBACK find_modern_editor(HWND child, LPARAM found) {
+    if (!has_class(child, L"RichEditD2DPT") && !has_class(child, L"NotepadTextBox")) return TRUE;
+    *(bool *)found = true;
+    return FALSE;
+}
+
+/* The editor in Windows 11 Notepad drops and repeats characters of a Unicode burst that SendInput reports as sent. */
+bool vx_win_target_prefers_paste(void) {
+    DWORD pid = 0;
+    HWND target = GetForegroundWindow();
+    DWORD thread = target ? GetWindowThreadProcessId(target, &pid) : 0;
+    if (!thread || pid == GetCurrentProcessId()) return false;
+    GUITHREADINFO info = {0};
+    info.cbSize = sizeof info;
+    if (GetGUIThreadInfo(thread, &info) && info.hwndFocus && has_class(info.hwndFocus, L"RichEditD2DPT")) return true;
+    /* Focus can sit in a XAML island or on another thread. Windows 10 Notepad has only an Edit child. */
+    bool found = false;
+    if (has_class(target, L"Notepad")) EnumChildWindows(target, find_modern_editor, (LPARAM)&found);
+    return found;
 }
 
 static INPUT key(WORD vk, WORD scan, DWORD flags) {

@@ -81,9 +81,11 @@ layer FakeDesktop: DesktopCtl, nounn.windows.hotkeys.HookStatus, nounn.windows.i
         state.with { mut d => d.copy = text.clone() }
         1
     }
+    fn keep(_text: str, _generation: i64) fails { nounn.contracts.HostError } { assert false }
     fn save() -> bool { assert false; false }
     fn restore(_generation: i64) { assert false }
     fn target_elevated() -> bool { assert false; false }
+    fn target_prefers_paste() -> bool { assert false; false }
     fn type_text(_text: str) -> bool { assert false; false }
     fn press_paste(_paste: nounn.contracts.PasteChord) -> bool { assert false; false }
 }
