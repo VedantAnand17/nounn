@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from base64 import b64encode
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 import bundle
@@ -76,19 +78,29 @@ class Packaging(unittest.TestCase):
     def test_import_failure_cleans_up_credentials(self):
         private = self.tmp / "private"
         private.mkdir()
-        for name, script in {
-            "base64": "cat",
-            "security": """
-                echo "$1" >> "$LOG"
-                if [ "$1" = import ]; then
-                    ls -l "$TMPDIR"/*/AuthKey.p8 >> "$LOG"
-                    exit 42
-                fi
-            """,
-        }.items():
-            tool = self.bins / name
-            tool.write_text("#!/bin/sh\n" + script)
-            tool.chmod(0o755)
+        security = self.bins / "security"
+        security.write_text(
+            dedent("""\
+                #!/usr/bin/env python3
+                import os, stat, sys
+                from pathlib import Path
+
+                with open(os.environ["LOG"], "a") as log:
+                    print(sys.argv[1], file=log)
+                    if sys.argv[1] == "import":
+                        cert = Path(sys.argv[2])
+                        key = cert.with_name("AuthKey.p8")
+                        if cert.parent.parent != Path(os.environ["TMPDIR"]):
+                            sys.exit("credentials outside TMPDIR")
+                        for path, expected in ((cert, b"certificate"), (key, b"api")):
+                            if stat.S_IMODE(path.stat().st_mode) != 0o600:
+                                sys.exit(f"expected mode 0600 for {path}")
+                            if path.read_bytes() != expected:
+                                sys.exit(f"incorrectly decoded {path}")
+                        sys.exit(42)
+            """)
+        )
+        security.chmod(0o755)
         log = self.tmp / "log"
         result = subprocess.run(
             [bundle.HERE / "credentials.sh", VERSION, self.bins, self.tmp / "out"],
@@ -96,17 +108,18 @@ class Packaging(unittest.TestCase):
                 "PATH": f"{self.bins}:{os.environ['PATH']}",
                 "TMPDIR": str(private),
                 "LOG": str(log),
-                "APPLE_CERTIFICATE_P12_BASE64": "certificate",
+                "APPLE_CERTIFICATE_P12_BASE64": b64encode(b"certificate").decode(),
                 "APPLE_CERTIFICATE_PASSWORD": "password",
-                "APPLE_API_KEY_BASE64": "api",
+                "APPLE_API_KEY_BASE64": b64encode(b"api").decode(),
                 "APPLE_API_KEY_ID": "id",
                 "APPLE_API_ISSUER_ID": "issuer",
             },
             check=False,
         )
         self.assertEqual(result.returncode, 42)
-        self.assertIn("-rw-------", log.read_text())
-        self.assertEqual(log.read_text().splitlines()[-1], "delete-keychain")
+        self.assertEqual(
+            log.read_text().splitlines()[-2:], ["import", "delete-keychain"]
+        )
         self.assertEqual(list(private.iterdir()), [])
 
     def test_signing_order_and_stapled_release(self):

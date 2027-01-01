@@ -16,7 +16,8 @@ elif [[ $count != 5 ]]; then
 fi
 
 umask 077
-tmp=$(mktemp -d)
+# On macOS, bare mktemp -d can prefer the Darwin user temp directory over TMPDIR.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/nounn.XXXXXXXXXX")
 chain="$tmp/nounn.keychain-db"
 key="$tmp/AuthKey.p8"
 cleanup() {
@@ -25,8 +26,8 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$tmp/id.p12"
-printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$key"
+printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$tmp/id.p12"
+printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$key"
 unset APPLE_CERTIFICATE_P12_BASE64 APPLE_API_KEY_BASE64
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$chain"
