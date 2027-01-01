@@ -4,6 +4,7 @@ Package {
     windows: Windows { product: "Nounn" }
     entry: "nounn.app.windows.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {}
     deps: [
         Dep { name: "nounn.contracts" }
         Dep { name: "nounn.app.shell", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
@@ -14,7 +15,7 @@ Package {
         Dep { name: "nounn.models", caps: [.Fs, .Process] }
         Dep { name: "nounn.polish" }
         Dep { name: "nounn.mic", allow_ffi: true }
-        Dep { name: "nounn.asr_client", caps: [.Clock, .Process] }
+        Dep { name: "nounn.asr_client", caps: [.Clock, .Process], allow_ffi: true }
         Dep { name: "nounn.net", caps: [.Clock, .Fs, .Process], allow_ffi: true }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "nounn.windows.hotkeys", allow_ffi: true }

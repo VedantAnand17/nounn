@@ -50,7 +50,9 @@ fn stop_reaper(queue: std.sync.Channel<Retired>, move thread: std.sys.Thread<()>
 
 /// Start the reaper before accepting any work. Failure to create the thread
 /// prevents startup instead of making cancellation wait on the capture loop.
-pub layer BackgroundReaper: Reaper needs { std.sys.Process, std.sys.Threads } fails { std.sys.IoError } {
+pub layer BackgroundReaper = { std.os.Libc, ReaperThread }
+
+layer ReaperThread: Reaper needs { std.sys.Process, std.sys.Threads } fails { std.sys.IoError } {
     let queue: std.sync.Channel<Retired> = std.sync.Channel.unbounded()
     defer drain(move queue)
     let thread: std.sys.Thread<()> = start_reaper(queue)?

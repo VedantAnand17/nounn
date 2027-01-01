@@ -1,4 +1,4 @@
-/// The program around `nounn.asr`, which `nounn.qwen_asr` also uses.
+/// Serve Parakeet, Moonshine and Qwen in one process. The worker loop owns model changes.
 namespace nounn.asr_worker
 
 pub fn main() -> u8 needs { std.sys.Stdio } {

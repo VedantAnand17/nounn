@@ -1,0 +1,105 @@
+namespace nounn.asr_client
+
+/// The peer checks framing itself, including every sample on short writes.
+/// A one-page pipe forces the first PCM chunk to span multiple polls.
+fn peer(name: str) -> std.sys.Command {
+    let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "python3" })
+    cmd.args = ["-u", "-c", r#"
+import json, os, select, struct, sys, time
+if os.name == "nt":
+    import ctypes, msvcrt
+    for fd in [0, 1]:
+        msvcrt.setmode(fd, os.O_BINARY)
+else:
+    import fcntl
+if os.name != "nt" and hasattr(fcntl, 'F_SETPIPE_SZ'):
+    fcntl.fcntl(0, fcntl.F_SETPIPE_SZ, 4096)
+
+def read(n):
+    buf = bytearray()
+    while len(buf) < n:
+        part = os.read(0, n - len(buf))
+        if not part:
+            sys.exit()
+        buf.extend(part)
+    return buf
+
+def send(tag, sid, tail=b''):
+    os.write(1, struct.pack('<IBQ', 8 + len(tail), tag, sid) + tail)
+
+loads = 0
+while True:
+    n, tag = struct.unpack('<IB', read(5))
+    assert tag == 1
+    warm = json.loads(read(n))
+    sid, mode = warm['session_id'], warm['dir']
+    loads += 1
+    if mode == 'hang':
+        time.sleep(30)
+    if mode == 'exit':
+        sys.exit()
+    if mode == 'late':
+        send(16, sid - 1)
+        send(18, sid - 1, b'late')
+    if mode == 'fifo':
+        if os.name == "nt":
+            time.sleep(.05)
+            n = ctypes.c_ulong()
+            handle = ctypes.c_void_p(msvcrt.get_osfhandle(0))
+            assert ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(n), None)
+            assert n.value == 0
+        else:
+            assert not select.select([0], [], [], .05)[0]
+        os.write(2, b'log' * 10000)
+    if mode == 'abandon':
+        # No Ready. A replacement Warm must be the very next frame.
+        continue
+    if mode == 'blocked':
+        time.sleep(.05)
+    if mode == 'cancel':
+        stale = struct.pack('<IBQB', 9, 17, sid, 1)
+        os.write(1, struct.pack('<IBQ', 8, 16, sid) + stale[:7])
+        time.sleep(.05)
+        os.write(1, stale[7:])
+        send(18, sid, b'late')
+        continue
+    send(16, sid)
+    if mode == 'blocked':
+        time.sleep(30)
+    if mode == 'partial':
+        time.sleep(.25)
+    sizes = []
+    while True:
+        n, tag, owner = struct.unpack('<IBQ', read(13))
+        assert owner == sid
+        if tag == 3:
+            assert n == 8
+            break
+        assert tag == 2 and 8 < n <= 8 + 4096 * 4
+        data = read(n - 8)
+        if mode == 'fifo':
+            assert data == [struct.pack('<ff', .1, .2), struct.pack('<f', .3)][len(sizes)]
+        else:
+            assert data == struct.pack('<f', .5) * (len(data) // 4)
+        sizes.append(len(data) // 4)
+    if mode == 'decode':
+        send(17, sid, b'\x01')
+        time.sleep(30)
+    if mode == 'threads':
+        send(18, sid, str(warm['threads']).encode())
+        continue
+    if mode == 'burst':
+        for i in range(64):
+            send(17, sid, bytes([i % 2]))
+    if mode == 'pid':
+        send(18, sid, str(os.getpid()).encode())
+        continue
+    if mode == 'name':
+        send(18, sid, sys.argv[1].encode())
+        continue
+    send(18, sid, (str(loads) + '/' + ','.join(map(str, sizes))).encode())
+"#, name.clone()]
+    cmd
+}
+
+fn peers() -> Workers { Workers { asr: peer("asr"), whisper: peer("whisper") } }

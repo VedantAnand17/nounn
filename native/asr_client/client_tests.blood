@@ -1,94 +1,5 @@
 namespace nounn.asr_client
 
-/// A deterministic reaper for tests. The client package cannot grant Scheduler.
-layer TestReaper: Reaper needs { std.sys.Process } {
-    fn retire(move child: std.sys.IoChild, idle: bool) { dispose(Retired { child: move child, idle }) }
-}
-
-/// The peer checks framing itself, including every sample on short writes.
-/// A one-page pipe forces the first PCM chunk to span multiple polls.
-fn peer(name: str) -> std.sys.Command {
-    let cmd = std.sys.command(if std.os.target() is .Windows { "python" } else { "python3" })
-    cmd.args = ["-u", "-c", r#"
-import json, os, select, struct, sys, time
-if os.name == "nt":
-    import ctypes, msvcrt
-    for fd in [0, 1]:
-        msvcrt.setmode(fd, os.O_BINARY)
-else:
-    import fcntl
-if os.name != "nt" and hasattr(fcntl, 'F_SETPIPE_SZ'):
-    fcntl.fcntl(0, fcntl.F_SETPIPE_SZ, 4096)
-
-def read(n):
-    buf = bytearray()
-    while len(buf) < n:
-        part = os.read(0, n - len(buf))
-        if not part:
-            sys.exit()
-        buf.extend(part)
-    return buf
-
-def send(tag, sid, tail=b''):
-    os.write(1, struct.pack('<IBQ', 8 + len(tail), tag, sid) + tail)
-
-loads = 0
-while True:
-    n, tag = struct.unpack('<IB', read(5))
-    assert tag == 1
-    warm = json.loads(read(n))
-    sid, mode = warm['session_id'], warm['dir']
-    loads += 1
-    if mode == 'hang':
-        time.sleep(30)
-    if mode == 'exit':
-        sys.exit()
-    if mode == 'late':
-        send(16, sid - 1)
-        send(18, sid - 1, b'late')
-    if mode == 'fifo':
-        if os.name == "nt":
-            time.sleep(.05)
-            n = ctypes.c_ulong()
-            handle = ctypes.c_void_p(msvcrt.get_osfhandle(0))
-            assert ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(n), None)
-            assert n.value == 0
-        else:
-            assert not select.select([0], [], [], .05)[0]
-        os.write(2, b'log' * 10000)
-    send(16, sid)
-    if mode == 'partial':
-        time.sleep(.25)
-    sizes = []
-    while True:
-        n, tag, owner = struct.unpack('<IBQ', read(13))
-        assert owner == sid
-        if tag == 3:
-            assert n == 8
-            break
-        assert tag == 2 and 8 < n <= 8 + 4096 * 4
-        data = read(n - 8)
-        if mode == 'fifo':
-            assert data == [struct.pack('<ff', .1, .2), struct.pack('<f', .3)][len(sizes)]
-        else:
-            assert data == struct.pack('<f', .5) * (len(data) // 4)
-        sizes.append(len(data) // 4)
-    if mode == 'decode':
-        send(17, sid, b'\x01')
-        time.sleep(30)
-    if mode == 'pid':
-        send(18, sid, str(os.getpid()).encode())
-        continue
-    if mode == 'name':
-        send(18, sid, sys.argv[1].encode())
-        continue
-    send(18, sid, (str(loads) + '/' + ','.join(map(str, sizes))).encode())
-"#, name.clone()]
-    cmd
-}
-
-fn peers() -> Workers { Workers { asr: peer("asr"), whisper: peer("whisper"), qwen: peer("qwen") } }
-
 fn model(mode: str) -> nounn.contracts.ModelRef {
     nounn.contracts.ModelRef { id: "test", backend: .Moonshine, dir: mode.clone() }
 }
@@ -102,8 +13,8 @@ fn next_event() -> nounn.contracts.AsrEvent needs { nounn.contracts.AsrLink, std
 }
 
 test "slow Ready gates FIFO PCM and Finish while stderr drains" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
-        assert nounn.contracts.AsrLink.wake_fd() is .None
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        assert nounn.contracts.AsrLink.wake_fd().is_none() == (std.os.target() is .Windows)
         nounn.contracts.AsrLink.warm(1, model("fifo"))?
         nounn.contracts.AsrLink.feed(1, [0.1, 0.2])?
         nounn.contracts.AsrLink.feed(1, [0.3])?
@@ -115,7 +26,7 @@ test "slow Ready gates FIFO PCM and Finish while stderr drains" {
 }
 
 test "short writes resume at the suffix before the final sample and Finish" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         nounn.contracts.AsrLink.warm(1, model("partial"))?
         let pcm: Vec<f32> = Vec.filled(nounn.contracts.PCM_CHUNK + 1, 0.5)
         nounn.contracts.AsrLink.feed(1, pcm)?
@@ -126,7 +37,7 @@ test "short writes resume at the suffix before the final sample and Finish" {
 }
 
 test "overflow counts a partially written chunk and aborts the session" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         let full: Vec<f32> = Vec.filled(nounn.contracts.PCM_QUEUE, 0.5)
         for id in 1u64..=2 {
             nounn.contracts.AsrLink.warm(id, model("partial"))?
@@ -147,7 +58,7 @@ test "overflow counts a partially written chunk and aborts the session" {
 }
 
 test "kill during loading or decode discards the generation and late replies" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         nounn.contracts.AsrLink.warm(1, model("hang"))?
         nounn.contracts.AsrLink.feed(1, [0.1])?
         nounn.contracts.AsrLink.finish(1)?
@@ -168,7 +79,7 @@ test "kill during loading or decode discards the generation and late replies" {
 }
 
 test "a dead worker reports exit and a new generation can start" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         nounn.contracts.AsrLink.warm(1, model("exit"))?
         assert next_event()? is .Exited
         nounn.contracts.AsrLink.warm(2, model("normal"))?
@@ -205,7 +116,7 @@ fn kill_idle(pid: str) needs { std.sys.Process } fails { std.sys.IoError, std.sy
 }
 
 test "a worker that dies while idle is replaced before the next session" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         nounn.contracts.AsrLink.warm(1, model("pid"))?
         nounn.contracts.AsrLink.finish(1)?
         assert next_event()? is .Ready { .. }
@@ -227,10 +138,10 @@ fn gone(pid: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Non
     let _ = std.sys.Process.run(cmd)?
 }
 
-test "each backend runs its own program, which takes the place of the idle one" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Live, TestReaper, WorkerAsr(peers()) } {
+test "Sherpa backends share a program and Whisper runs separately" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         let id: u64 = 0
-        for (backend, name) in [(nounn.contracts.Backend.Parakeet, "asr"), (.Moonshine, "asr"), (.Whisper, "whisper"), (.Qwen, "qwen"), (.Moonshine, "asr")] {
+        for (backend, name) in [(nounn.contracts.Backend.Parakeet, "asr"), (.Moonshine, "asr"), (.Whisper, "whisper"), (.Qwen, "asr"), (.Moonshine, "asr")] {
             let pids: Vec<str> = []
             for mode in ["name", "pid"] {
                 id += 1
@@ -242,8 +153,8 @@ test "each backend runs its own program, which takes the place of the idle one" 
                 let .Text { text, .. } = next_event()? else { assert false; return }
                 if mode == "name" { assert text == name } else { pids.push(text) }
             }
-            // The next backend has another program, except for the first two.
-            if backend is .Whisper | .Qwen {
+            // Switching back to Moonshine must retire Whisper.
+            if backend is .Whisper {
                 nounn.contracts.AsrLink.warm(id + 100, model("name"))?
                 gone(pids[0])?
                 nounn.contracts.AsrLink.kill()
@@ -253,7 +164,7 @@ test "each backend runs its own program, which takes the place of the idle one" 
 }
 
 test "load deadline terminates a stalled worker" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         nounn.contracts.AsrLink.warm(1, model("hang"))?
         assert nounn.contracts.AsrLink.poll()? is .None
         std.sys.Clock.Test.advance(std.time.millis(30_000))
@@ -263,7 +174,7 @@ test "load deadline terminates a stalled worker" {
 }
 
 test "decode deadline grows with the audio and terminates a wedged worker" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         // One second gets the floor and twenty seconds get four times their length.
         for (id, samples, limit) in [(1u64, 16_000u64, 45_000i64), (2, 320_000, 80_000)] {
             nounn.contracts.AsrLink.warm(id, model("decode"))?
@@ -292,7 +203,7 @@ test "decode deadline grows with the audio and terminates a wedged worker" {
 }
 
 test "reuse until the sixty second idle deadline then start a clean worker" {
-    provide { std.sys.SystemProcess, std.sys.Clock.Test, TestReaper, WorkerAsr(peers()) } {
+    provide { std.sys.SystemProcess, std.sys.Clock.Test, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
         for id in 1u64..=3 {
             if id == 2 { std.sys.Clock.Test.advance(std.time.millis(59_999)) }
             if id == 3 { std.sys.Clock.Test.advance(std.time.millis(60_000)) }
@@ -318,5 +229,123 @@ test "an unavailable reaper thread fails before taking any child" {
             stop_reaper(queue, move thread)
             false
         } catch { std.sys.IoError { kind: .Denied, .. } => true, _ => ? }
+    }
+}
+
+fn worker_pid(id: u64, backend: nounn.contracts.Backend) -> str needs { nounn.contracts.AsrLink, std.sys.Clock } fails { nounn.contracts.HostError } {
+    let m = model("pid")
+    m.backend = backend
+    nounn.contracts.AsrLink.warm(id, m)?
+    nounn.contracts.AsrLink.finish(id)?
+    assert next_event()? == nounn.contracts.AsrEvent.Ready { session_id: id }
+    let .Text { session_id, text } = next_event()? else { assert false; return "" }
+    assert session_id == id
+    text
+}
+
+test "superseding Warm reuses the PID and skips a split stale reply" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        for backend in [nounn.contracts.Backend.Moonshine, .Whisper] {
+            let pid = worker_pid(1, backend)?
+            let m = model("cancel")
+            m.backend = backend
+            nounn.contracts.AsrLink.warm(2, m)?
+            assert next_event()? == nounn.contracts.AsrEvent.Ready { session_id: 2 }
+            assert worker_pid(3, backend)? == pid
+        }
+    }
+}
+
+test "a new Sherpa backend purges abandoned PCM before Ready and keeps the worker" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        let pid = worker_pid(1, .Parakeet)?
+        nounn.contracts.AsrLink.warm(2, model("abandon"))?
+        nounn.contracts.AsrLink.feed(2, [0.1, 0.2])?
+        assert nounn.contracts.AsrLink.poll()? is .None
+        assert worker_pid(3, .Qwen)? == pid
+        assert worker_pid(4, .Moonshine)? == pid
+        assert worker_pid(5, .Whisper)? != pid
+    }
+}
+
+test "a partial frame or in-flight Finish forces a fresh worker" {
+    let pending = idle()
+    pending.offset = 1
+    assert !reusable(pending)
+    pending.offset = 0
+    pending.finishing = true
+    assert !reusable(pending)
+    enqueue(mut pending, .Finish { session_id: 1 })?
+    assert reusable(pending)
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        let pid = worker_pid(1, .Moonshine)?
+        nounn.contracts.AsrLink.warm(2, model("decode"))?
+        nounn.contracts.AsrLink.finish(2)?
+        assert next_event()? is .Ready { session_id: 2 }
+        assert next_event()? is .Speech { session_id: 2, active: true }
+        let replacement = worker_pid(3, .Moonshine)?
+        assert replacement != pid
+        gone(pid)?
+        // Linux lets the peer shrink its pipe to one page before Ready.
+        if std.os.target() is .Linux {
+            nounn.contracts.AsrLink.warm(4, model("blocked"))?
+            let pcm: Vec<f32> = Vec.filled(nounn.contracts.PCM_CHUNK, 0.5)
+            nounn.contracts.AsrLink.feed(4, pcm)?
+            assert next_event()? is .Ready { session_id: 4 }
+            assert worker_pid(5, .Moonshine)? != replacement
+            gone(replacement)?
+        }
+    }
+}
+
+test "the wake descriptor signals queued events without polling and drains after the last one" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        if std.os.target() is .Windows { assert nounn.contracts.AsrLink.wake_fd() is .None; return }
+        let .Some(fd) = nounn.contracts.AsrLink.wake_fd() else { assert false; return }
+        assert std.os.term_poll(fd, std.os.POLLIN, 0) == 0
+        nounn.contracts.AsrLink.warm(1, model("burst"))?
+        nounn.contracts.AsrLink.finish(1)?
+        for i in 0u64..66 {
+            assert std.os.term_poll(fd, std.os.POLLIN, 3000) == 1
+            let .Some(event) = nounn.contracts.AsrLink.poll()? else { assert false; return }
+            if i == 0 { assert event is .Ready { session_id: 1 } }
+            else if i == 65 { assert event is .Text { session_id: 1, .. } }
+            else { assert event == nounn.contracts.AsrEvent.Speech { session_id: 1, active: i % 2 == 0 } }
+        }
+        assert std.os.term_poll(fd, std.os.POLLIN, 0) == 0
+        nounn.contracts.AsrLink.warm(2, model("normal"))?
+        assert std.os.term_poll(fd, std.os.POLLIN, 3000) == 1
+        nounn.contracts.AsrLink.kill()
+        assert std.os.term_poll(fd, std.os.POLLIN, 0) == 0
+        nounn.contracts.AsrLink.warm(3, model("exit"))?
+        assert nounn.contracts.AsrLink.wake_fd() == .Some(fd)
+        assert std.os.term_poll(fd, std.os.POLLIN, 3000) == 1
+        assert nounn.contracts.AsrLink.poll()? is .Some(.Exited)
+        assert std.os.term_poll(fd, std.os.POLLIN, 0) == 0
+    }
+}
+
+test "Warm sends the bounded half CPU count on both programs" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper, WorkerAsr(peers()) } {
+        let expected = std.num.clamp(std.os.cpu_count() / 2, 1, 8)
+        for (session_id, backend) in [(1u64, nounn.contracts.Backend.Qwen), (2, .Whisper)] {
+            let m = model("threads")
+            m.backend = backend
+            nounn.contracts.AsrLink.warm(session_id, m)?
+            nounn.contracts.AsrLink.finish(session_id)?
+            assert next_event()? is .Ready { .. }
+            assert next_event()? == nounn.contracts.AsrEvent.Text { session_id, text: "$expected" }
+        }
+    }
+}
+
+test "a denied reader launch releases both socket ends and leaves no worker" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.Net.Live, BackgroundReaper } {
+        provide { std.sys.Threads.Denied } {
+            assert try {
+                provide { WorkerAsr(peers()) } { false }
+            } catch { std.sys.IoError { kind: .Denied, .. } => true, _ => ? }
+        }
     }
 }

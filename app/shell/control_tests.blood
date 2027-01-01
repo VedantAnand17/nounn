@@ -210,12 +210,10 @@ test "the sherpa worker starts beside the speech detector, wherever Nounn is ins
             let found = std.sys.Process.run(workers.asr)?
             assert found.stdout == "here\n"
             let .Some(dir) = p.detector() else { assert false; return }
-            assert workers.asr.cwd == dir && workers.qwen.cwd == dir && workers.whisper.cwd == ""
+            assert workers.asr.cwd == dir && workers.whisper.cwd == ""
             let bare = p.workers(.None)
-            assert bare.asr.program == "" && bare.qwen.program == "" && bare.whisper == workers.whisper
-            for cmd in [bare.asr, bare.qwen] {
-                assert try { let _ = std.sys.Process.run(cmd)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
-            }
+            assert bare.asr.program == "" && bare.whisper == workers.whisper
+            assert try { let _ = std.sys.Process.run(bare.asr)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         }
     }
 }

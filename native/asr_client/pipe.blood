@@ -19,7 +19,6 @@ struct Session {
     pcm: u64 = 0
     offset: u64 = 0
     queue: std.VecDeque<Frame>
-    input: Vec<u8> = []
 }
 
 fn idle() -> Session { Session { queue: std.VecDeque.new() } }
@@ -68,39 +67,36 @@ fn pump(mut s: Session, mut child: std.sys.IoChild) fails { std.sys.IoError } {
     }
 }
 
-fn receive(mut s: Session, mut child: std.sys.IoChild) -> Option<nounn.contracts.AsrEvent>
-    fails { std.Malformed, std.sys.IoError } {
-    let bytes = std.bytes.Bytes.new()
+/// Read without holding the session lock. A timeout is different from EOF.
+fn read_pipe(mut child: std.sys.IoChild, mut bytes: std.bytes.Bytes, timeout: u64) -> bool fails { std.sys.IoError } {
     let _ = try { child.read_stderr_within(mut bytes, 0)? } catch {
         std.sys.IoError { kind: .TimedOut, .. } => 0u64
         _ => ?
     }
-    let read = false
-    loop {
-        while nounn.contracts.take_frame(mut s.input)? is .Some(frame) {
-            let e = nounn.contracts.read_asr_event(frame)?
-            if e.session() != Option.Some(s.id) { continue }
-            match e {
-                .Ready { .. } => {
-                    if !s.sent_warm || s.ready { continue }
-                    s.ready = true
-                    pump(mut s, mut child)?
-                }
-                .Speech { .. } => if !s.ready { continue }
-                .Text { .. } => if !s.ready || !s.finishing || s.queue.len() != 0 { continue }
-                .Failed { .. } => {}
-                .Exited => {}
-            }
-            return .Some(move e)
-        }
-        if read { return .None }
-        bytes.clear()
-        let n = try { child.read_stdout_within(mut bytes, 0)? } catch {
-            std.sys.IoError { kind: .TimedOut, .. } => return .None
-            _ => ?
-        }
-        if n == 0 { return .Some(.Exited) }
-        s.input.push_bytes(bytes.view_of())
-        read = true
+    bytes.clear()
+    try { child.read_stdout_within(mut bytes, timeout)? != 0 } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => true
+        _ => ?
     }
+}
+
+fn receive(mut s: Session, mut input: Vec<u8>, mut child: std.sys.IoChild) -> Option<nounn.contracts.AsrEvent>
+    fails { std.Malformed, std.sys.IoError } {
+    while nounn.contracts.take_frame(mut input)? is .Some(frame) {
+        let e = nounn.contracts.read_asr_event(frame)?
+        if e.session() != Option.Some(s.id) { continue }
+        match e {
+            .Ready { .. } => {
+                if !s.sent_warm || s.ready { continue }
+                s.ready = true
+                pump(mut s, mut child)?
+            }
+            .Speech { .. } => if !s.ready { continue }
+            .Text { .. } => if !s.ready || !s.finishing || s.queue.len() != 0 { continue }
+            .Failed { .. } => {}
+            .Exited => {}
+        }
+        return .Some(move e)
+    }
+    .None
 }

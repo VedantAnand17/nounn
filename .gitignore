@@ -33,7 +33,6 @@
 /nounn-keys
 /nounn-asr
 /nounn-whisper
-/nounn-qwen-asr
 .blood-cache/
 .blood/
 target/

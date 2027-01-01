@@ -21,7 +21,6 @@ GRAPH = {
     "native/asr_worker": "nounn.asr_worker nounn.asr",
     "native/asr_client": "nounn.asr_client nounn.contracts",
     "native/whisper": "nounn.whisper nounn.contracts audio",
-    "native/qwen_asr": "nounn.qwen_asr nounn.contracts nounn.asr",
     "os/linux/keys": "nounn.linux.keys",
     "os/net": "nounn.net nounn.contracts",
     "ui/main": "nounn.ui.main ui nounn.contracts",
@@ -38,7 +37,6 @@ FFI = {
     "native/mic",
     "native/asr",
     "native/whisper",
-    "native/qwen_asr",
     "os/net",
     "os/linux/keys",
     "ui/web",
@@ -281,7 +279,34 @@ NAMES = {item for row in GRAPH.values() for item in row.split()}
 C_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".m", ".mm", ".s"}
 VENDORED = {"native/mic/csrc/miniaudio.h", "native/asr/csrc/c-api.h"}
 # What build-native and a model download leave behind, out of Git.
-FETCHED = ("native/whisper/lib/", "native/qwen_asr/build/", "os/net/lib/")
+FETCHED = ("native/whisper/lib/", "native/asr/build/", "os/net/lib/")
+
+
+def check_link_options(root, package):
+    gui = root in ("app/windows", "ui/app")
+    if "windows" in package:
+        keys = {"icon", "product", "description"} if gui else set()
+        if root in ("native/asr_worker", "native/whisper"):
+            keys = {"product"}
+        meta = package["windows"]
+        if (
+            not keys
+            or not isinstance(meta, dict)
+            or not meta.keys() <= keys
+            or not all(isinstance(value, str) for value in meta.values())
+        ):
+            raise ValueError(f"{root}: unexpected Windows metadata")
+
+    # Neither the GUI linker flag nor the empty std.os.Libc declaration
+    # grants permission to add package-local C sources or extern services.
+    ffi = package.get("ffi")
+    if gui and ffi == {"windows": {"ld_flags": ["-Wl,/SUBSYSTEM:WINDOWS"]}}:
+        return
+    if root in ("native/asr_client", "app/linux", "app/macos", "app/windows"):
+        if ffi != {}:
+            raise ValueError(f"{root}: expected empty FFI declaration")
+    elif "ffi" in package and root not in FFI:
+        raise ValueError(f"{root}: FFI outside a bridge")
 
 
 def check():
@@ -304,7 +329,6 @@ def check():
             "app/windows",
             "native/asr_worker",
             "native/whisper",
-            "native/qwen_asr",
             "ui/app",
             "ui/web",
             "os/windows/probe",
@@ -323,7 +347,6 @@ def check():
                 "native/mic",
                 "native/asr",
                 "native/whisper",
-                "native/qwen_asr",
                 "os/net",
                 "os/linux/portal",
                 "os/linux/tray",
@@ -339,8 +362,7 @@ def check():
         ):
             raise ValueError(f"{root}: missing FFI declaration")
         ffi = root in FFI and "ffi" in p
-        if "ffi" in p and not ffi:
-            raise ValueError(f"{root}: FFI outside a bridge")
+        check_link_options(root, p)
         for path in Path(root).rglob("*"):
             if path.as_posix().startswith(FETCHED):
                 continue
@@ -391,8 +413,7 @@ def audit(product, inputs, symbols, dynamic):
         "nounn": [renderer, worker, r"vx_keys_supervise"],
         "nounn-keys": [mic, renderer, worker, client, r"vx_evdev_"],
         "nounn-ui": [mic, worker, client],
-        "nounn-asr": [mic, renderer, client, qwen, whisper],
-        "nounn-qwen-asr": [mic, renderer, client, whisper],
+        "nounn-asr": [mic, renderer, client, whisper],
         "nounn-whisper": [mic, renderer, client, sherpa, qwen],
     }[product]
     for text, patterns in [
@@ -403,22 +424,17 @@ def audit(product, inputs, symbols, dynamic):
         match = re.search("|".join([common, *patterns]), text, re.IGNORECASE)
         if match:
             raise ValueError(f"{product}: forbidden link input {match[0]}")
-    if product in ("nounn-asr", "nounn-qwen-asr") and re.search(
+    if product == "nounn-asr" and re.search(
         r"(?:sherpa|onnxruntime)[\w.-]*\.(?:so|dylib|dll)\b", inputs, re.IGNORECASE
     ):
         raise ValueError("dynamic ASR dependency")
-    # Only the exact F1 stubs are exempt from positive controls.
-    if (
-        product == "nounn-asr"
-        and hashlib.sha256(Path("native/asr/main.blood").read_bytes()).hexdigest()
-        != "4e403392211f9c04263f70de01e7b1d804afd8a413b1cf6f1ffdd27a3e719f4f"
-        and not re.search(r"SherpaOnnxCreateOfflineRecognizer", symbols)
-    ):
-        raise ValueError("missing worker symbol")
+    if product == "nounn-asr":
+        if not re.search(r"\b[Tt]\s+_?SherpaOnnxCreateOfflineRecognizer\b", symbols):
+            raise ValueError("missing Sherpa worker symbol")
+        if not re.search(r"\b[Tt]\s+_?vx_qwen_configure\b", symbols):
+            raise ValueError("missing Qwen symbol")
     if product == "nounn-keys" and not re.search(r"\bvx_keys_supervise\b", symbols):
         raise ValueError("missing keyboard supervisor")
-    if product == "nounn-qwen-asr" and not re.search(r"\b_?vx_qwen_\w+", symbols):
-        raise ValueError("missing Qwen symbol")
     # A build without its GPU backend would still work, but many times slower.
     backend = {
         "linux": ("Vulkan", r"\bggml_backend_vk_init\b", r"\blibvulkan\.so"),

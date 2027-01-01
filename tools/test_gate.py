@@ -387,7 +387,39 @@ class PrivateCopy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 owns.verify(["escape/file"], ["**"])
 
+    def test_link_only_windows_apps(self):
+        flags = ["-Wl,/SUBSYSTEM:WINDOWS"]
+        meta = {"icon": "app.ico", "product": "Nounn", "description": "Nounn"}
+        for root in ("app/windows", "ui/app"):
+            package = {"windows": meta, "ffi": {"windows": {"ld_flags": flags}}}
+            boundaries.check_link_options(root, package)
+            self.assertNotIn(root, boundaries.FFI)
+            for bad in [
+                {"windows": {"ld_flags": [*flags, "-g"]}},
+                {"windows": {"ld_flags": flags, "c_sources": ["bad.c"]}},
+                {**package["ffi"], "symbols": ["bad"]},
+            ]:
+                with self.assertRaisesRegex(ValueError, "FFI"):
+                    boundaries.check_link_options(root, {**package, "ffi": bad})
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                boundaries.check_link_options(
+                    root, {"windows": {**meta, "extra": "bad"}}
+                )
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                boundaries.check_link_options("app/linux", package)
+        with self.assertRaisesRegex(ValueError, "FFI"):
+            boundaries.check_link_options(
+                "native/asr_client", {"ffi": {"symbols": ["bad"]}}
+            )
+
     def test_link_inputs(self):
+        for product in ("nounn", "nounn-ui", "nounn-whisper"):
+            for symbol in ("vx_qwen_configure", "SherpaOnnxCreateOfflineRecognizer"):
+                with (
+                    self.subTest(product=product, symbol=symbol),
+                    self.assertRaisesRegex(ValueError, "forbidden"),
+                ):
+                    boundaries.audit(product, "", "T " + symbol, "")
         for product, inputs, symbols, imports in [
             ("nounn", "", "vx_keys_supervise", ""),
             ("nounn-keys", "", "vx_mic_read", ""),
@@ -404,8 +436,8 @@ class PrivateCopy(unittest.TestCase):
             ("nounn", "", "vx_qwen_create", ""),
             ("nounn-ui", "", "vw_open", ""),
             ("nounn-asr", "", "whisper_full", ""),
-            ("nounn-qwen-asr", "LOAD libwhisper.a", "", ""),
-            ("nounn-qwen-asr", "", "", "libsherpa-onnx-c-api.so"),
+            ("nounn-asr", "LOAD libwhisper.a", "", ""),
+            ("nounn-asr", "", "", "libsherpa-onnx-c-api.so"),
             ("nounn-whisper", "LOAD libsherpa-onnx-core.a", "", ""),
             ("nounn-whisper", "", "vx_mic_read", ""),
             ("nounn-whisper", "", "", "libggml.so.0"),
@@ -424,7 +456,14 @@ class PrivateCopy(unittest.TestCase):
             ("nounn-keys", "", "libc.so.6", "supervisor"),
             ("nounn-whisper", cpu, "libvulkan.so.1", "Vulkan"),
             ("nounn-whisper", vulkan, "libc.so.6", "Vulkan"),
-            ("nounn-qwen-asr", "T vx_asr_create", "libc.so.6", "Qwen"),
+            ("nounn-asr", "T SherpaOnnxCreateOfflineRecognizer", "libc.so.6", "Qwen"),
+            ("nounn-asr", "t vx_qwen_configure", "libc.so.6", "Sherpa"),
+            (
+                "nounn-asr",
+                "T SherpaOnnxCreateOfflineRecognizer\nU vx_qwen_configure",
+                "",
+                "Qwen",
+            ),
         ]:
             with (
                 self.subTest(product=product, symbols=symbols),
@@ -432,7 +471,12 @@ class PrivateCopy(unittest.TestCase):
             ):
                 boundaries.audit(product, "", symbols, imports)
         boundaries.audit("nounn-whisper", "", vulkan, "libvulkan.so.1")
-        boundaries.audit("nounn-qwen-asr", "", "T vx_qwen_create", "libc.so.6")
+        boundaries.audit(
+            "nounn-asr",
+            "",
+            "T SherpaOnnxCreateOfflineRecognizer\nt vx_qwen_configure",
+            "libc.so.6",
+        )
 
     @patch.object(sys, "platform", "darwin")
     def test_macos_needs_metal_and_no_linux_library(self):
@@ -452,7 +496,12 @@ class PrivateCopy(unittest.TestCase):
                 boundaries.audit(product, "", symbols, imports)
         boundaries.audit("nounn-whisper", "", f"{whisper}\n{metal}", framework)
         boundaries.audit("nounn-ui", "", device, framework)
-        boundaries.audit("nounn-qwen-asr", "", "T _vx_qwen_create", "libc++.1.dylib")
+        boundaries.audit(
+            "nounn-asr",
+            "",
+            "T _SherpaOnnxCreateOfflineRecognizer\nt _vx_qwen_configure",
+            "libc++.1.dylib",
+        )
 
     def test_literals_of_an_apple_link_map(self):
         kept = """# Object files:
