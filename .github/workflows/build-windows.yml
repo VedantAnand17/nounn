@@ -237,12 +237,20 @@ jobs:
               $installed = Join-Path $target ([IO.Path]::GetRelativePath($env:SOURCE_DIR, $file.FullName))
               if ((Get-FileHash $installed).Hash -ne (Get-FileHash $file.FullName).Hash) { throw "Mismatch in $installed" }
             }
+            $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+            if (!(Test-Path $run)) { New-Item $run | Out-Null }
+            Set-ItemProperty $run Nounn "`"$target\nounn.exe`""
+            Set-ItemProperty $run NounnNeighbour 'keep'
           } finally {
             $remove = Start-Process $uninstall.FullName -ArgumentList $silent -Wait -PassThru
             if ($remove.ExitCode) { throw "Uninstall exited $($remove.ExitCode)" }
           }
           if (Test-Path "$target\nounn.exe") { throw 'Uninstall left the program behind' }
           if ((Get-Content "$data\keep.txt") -ne 'user data') { throw 'Uninstall damaged user data' }
+          $values = (Get-Item $run).GetValueNames()
+          if ($values -contains 'Nounn') { throw 'Uninstall left the launch at login behind' }
+          if ($values -notcontains 'NounnNeighbour') { throw 'Uninstall removed the login entry of another program' }
+          Remove-ItemProperty $run NounnNeighbour
       - name: Take away the Vulkan loader
         run: packaging/windows/hide-vulkan.ps1
       - name: Audit the packaged programs and run them like a user

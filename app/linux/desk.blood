@@ -31,6 +31,7 @@ layer LinuxDesk(display: Display): nounn.app.shell.Desk
         let .Some(a) = autostart() else { return .Some(NO_AUTOSTART) }
         a.set(enabled)
     }
+    fn package() -> nounn.app.shell.Package { package_of(std.sys.Process.self_path() ?? "") }
     fn visible() -> bool { nounn.linux.tray.TrayStatus.visible() }
     /// Neither the injector nor Wayland offers a plain copy, so an installed helper makes it.
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -47,6 +48,13 @@ layer LinuxDesk(display: Display): nounn.app.shell.Desk
     fn drop_copy(job: u64) { nounn.linux.inject.Process.kill(job) }
     fn clipboard_fd() -> Option<i32> { .None }
     fn wait(_door: std.os.BorrowedFd, fds: Vec<i32>, timeout_ns: Option<u64>) fails { std.sys.IoError } { nounn.app.shell.wait(fds, timeout_ns)? }
+}
+
+/// An AppImage replaces itself. What is in /usr/bin came from a .deb or .rpm.
+fn package_of(me: str) -> nounn.app.shell.Package needs { std.sys.Env, std.sys.Fs } {
+    let program = installed_program(me)
+    if program != me { return .AppImage { path: program } }
+    if (std.path.parent(me) ?? "") == "/usr/bin" { .System } else { .Unknown }
 }
 
 fn copiers(display: Display) -> Vec<(str, Vec<str>)> {
@@ -265,4 +273,9 @@ priv fn assigned(text: str, name: str) -> str {
         if bare.starts_with(name) { value = bare[name.len()..bare.len()].trim().clone() }
     }
     value
+}
+
+/// The release feed through the system's curl.
+layer CurlFeed: nounn.app.shell.Feed needs { nounn.net.VxArchive, std.sys.Clock } {
+    fn fetch(url: str, stop: std.sync.Shared<std.sync.Atomic<bool>>) -> str fails { nounn.contracts.HostError } { nounn.net.fetch_text(url, stop)? }
 }

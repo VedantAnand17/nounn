@@ -24,6 +24,22 @@ pub enum ReplyCode { Invalid, Busy, Denied, Unavailable, TooLarge, Failed }
 @derive(Copy, Eq, Show, std.Json)
 pub enum LaunchAtLogin { Disabled, Enabled, ApprovalRequired, Unavailable }
 
+/// How far Nounn is with an update of itself, which begins only when the user asks.
+/// `Available` names the version. The text of `Unavailable` is safe to display.
+/// `Installed` needs a restart. `ManualUpdate` is a newer version for a copy that Nounn cannot replace.
+@derive(Eq, Show, std.Json)
+pub enum UpdateState {
+    Checking
+    Current
+    Available(str)
+    Downloading(Progress)
+    Installing
+    Installed
+    ManagedByPackageManager
+    ManualUpdate
+    Unavailable(str)
+}
+
 /// `Hidden` clears all bars and closes only the matching session.
 /// `delivery` says how the text got out. Only `Hidden` may carry it, and `.None` is left off the wire.
 @derive(Copy, Eq, Show, std.Json) @std.Json(deny_unknown_fields)
@@ -94,6 +110,7 @@ pub struct Rule { pub id: i64, pub from_text: str, pub to_text: str, pub enabled
 
 /// `polish_key` tells whether a key is stored, never which.
 /// `launch_at_login` of `.None` means that nobody has asked the system yet, and is left off the wire.
+/// So is an `update` of `.None`, when nobody has looked for one yet.
 @derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
 pub struct Snapshot {
     pub revision: u64
@@ -106,6 +123,7 @@ pub struct Snapshot {
     pub rules: Vec<Rule>
     pub polish_key: bool = false
     @std.Json(omit_empty) pub launch_at_login: Option<LaunchAtLogin> = .None
+    @std.Json(omit_empty) pub update: Option<UpdateState> = .None
 }
 
 /// The variant is the wire `action`, its fields are the wire `args`. An empty `key` forgets the old one.
@@ -124,6 +142,8 @@ pub enum CommandAction {
     SaveRule { rule: Rule }
     OpenPermission { kind: Permission }
     SetLaunchAtLogin { enabled: bool }
+    CheckForUpdates
+    InstallUpdate
 }
 
 /// `command_id` is nonzero and strictly increasing per UI connection.

@@ -30,6 +30,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{userprograms}\Nounn"; Filename: "{app}\nounn.exe"; WorkingDir: "{app}"
 
 [Code]
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
 function StopNounn: Boolean;
 var
   ProgramPath: String;
@@ -66,4 +69,14 @@ begin
   Result := StopNounn;
   if not Result and not UninstallSilent then
     MsgBox('Quit Nounn from the system tray and try again.', mbError, MB_OK);
+end;
+
+{ The Run key belongs to every program. Only the value that starts this copy goes, as login.c writes it. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if (CurUninstallStep = usUninstall) and RegQueryStringValue(HKCU, RunKey, 'Nounn', Command)
+    and SameText(Command, ExpandConstant('"{app}\nounn.exe"')) then
+    RegDeleteValue(HKCU, RunKey, 'Nounn');
 end;

@@ -104,3 +104,10 @@ test "the folder follows XDG, and only a program inside the image starts the ima
         }
     }
 }
+
+test "only a program in the system's folder belongs to a package manager" {
+    provide { std.sys.Host } {
+        assert package_of("/usr/bin/nounn") is .System
+        for me in ["", "/usr/local/bin/nounn", "/usr/bin/extra/nounn"] { assert package_of(me) is .Unknown }
+    }
+}

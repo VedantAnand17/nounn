@@ -145,7 +145,7 @@ test "a client wakes the real wait at once and is still accepted" {
 }
 
 test "launch at login follows the registry and names a refusal" {
-    provide { FakeDesktop, WinDesk } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, FakeDesktop, WinDesk } {
         assert nounn.app.shell.Desk.launch_at_login() is .Disabled
         assert nounn.app.shell.Desk.set_launch_at_login(true) is .None && nounn.app.shell.Desk.launch_at_login() is .Enabled
         DesktopCtl.change({ mut d => d.locked = true })
@@ -154,7 +154,7 @@ test "launch at login follows the registry and names a refusal" {
 }
 
 test "Settings and the notice say that AltGr blocks the key until a plain key works" {
-    provide { FakeDesktop, WinDesk } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, FakeDesktop, WinDesk } {
         DesktopCtl.change({ mut d => { d.hook = .Ready; d.altgr = true } })
         assert nounn.app.shell.Desk.keys() is .Denied && nounn.app.shell.Desk.permission(.InputMonitoring) is .Denied
         assert nounn.app.shell.Desk.remedy(.Denied) == .Some("Right Alt is AltGr on this keyboard layout (used for ₹, € or @). Switch your shortcut to F8 (or Right Ctrl) in Settings -> General.")
@@ -164,7 +164,7 @@ test "Settings and the notice say that AltGr blocks the key until a plain key wo
 }
 
 test "the desktop reports hook state and forwards copies without sending keys" {
-    provide { FakeDesktop, WinDesk } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, FakeDesktop, WinDesk } {
         assert nounn.app.shell.Desk.keys() is .Waiting && nounn.app.shell.Desk.permission(.InputMonitoring) is .Unknown
         DesktopCtl.change({ mut d => d.hook = .Ready })
         assert nounn.app.shell.Desk.keys() is .Ready && nounn.app.shell.Desk.permission(.InputMonitoring) is .Granted
@@ -178,5 +178,17 @@ test "the desktop reports hook state and forwards copies without sending keys" {
         let .Began { job } = nounn.app.shell.Desk.copy("Zürich 😀") else { assert false; return }
         assert DesktopCtl.read().copy == "Zürich 😀" && nounn.app.shell.Desk.copied(job) == .Some(true)
         nounn.app.shell.Desk.drop_copy(job)
+    }
+}
+
+test "only an installed copy can be updated by the next installer" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("nounn-package")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let me = "${tmp.path()}/nounn.exe"
+        assert package_of(me) is .WindowsZip && package_of("") is .Unknown
+        std.sys.Fs.create_dir("${tmp.path()}/uninstall")?
+        std.sys.write_text("${tmp.path()}/uninstall/unins000.exe", "x")?
+        assert package_of(me) is .WindowsSetup
     }
 }

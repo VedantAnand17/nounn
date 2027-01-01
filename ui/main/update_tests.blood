@@ -1,0 +1,55 @@
+/// The row for updates of Nounn itself.
+namespace nounn.ui.main
+
+fn stage_update(update: Option<nounn.contracts.UpdateState>) -> Peer {
+    let s = sample(.Settings)
+    s.snapshot.update = update.clone()
+    Peer { s }
+}
+
+fn version_row() -> ui.Id { page("settings").child("updates").child("version") }
+
+test "the row offers the one step that is possible now" {
+    let steps: Vec<(Option<nounn.contracts.UpdateState>, Option<nounn.contracts.CommandAction>)> = [
+        (.None, .Some(.CheckForUpdates)), (.Some(.Current), .Some(.CheckForUpdates)), (.Some(.Unavailable("No.")), .Some(.CheckForUpdates))
+        (.Some(.ManagedByPackageManager), .Some(.CheckForUpdates)), (.Some(.ManualUpdate), .Some(.CheckForUpdates))
+        (.Some(.Available("9.9.9")), .Some(.InstallUpdate)), (.Some(.Checking), .None), (.Some(.Installing), .None)
+        (.Some(.Downloading(nounn.contracts.Progress { received: 1, total: 2 })), .None), (.Some(.Installed), .None)
+    ]
+    for (update, want) in steps {
+        let g = stage(1.0, 1_600.0)
+        let p = stage_update(update)
+        show(mut g, p)
+        let controls = version_row().child("controls")
+        let (check, install) = (controls.child("check"), controls.child("install"))
+        assert (g.w.rect_of(install) is .Some(_)) == (update is .Some(.Available(_)))
+        assert (g.w.rect_of(check) is .Some(_)) == !(update is .Some(.Available(_) | .Installed))
+        if g.w.rect_of(check) is .Some(_) { tap(mut g, mut p, check) }
+        if g.w.rect_of(install) is .Some(_) { tap(mut g, mut p, install) }
+        let sent: Vec<nounn.contracts.CommandAction> = []
+        if want is .Some(action) { sent.push(action.clone()) }
+        assert p.sent == sent
+    }
+}
+
+test "the status names the version, the progress and the reason" {
+    assert update_detail(.Some(.Available("9.9.9"))) == "Version 9.9.9 is available." && update_detail(.Some(.Unavailable("Why"))) == "Why"
+    for (received, total, want) in [(0u64, 0u64, "Downloading 0%"), (1, 3, "Downloading 33%"), (3, 3, "Downloading 100%")] {
+        assert update_detail(.Some(.Downloading(nounn.contracts.Progress { received, total }))) == want
+    }
+}
+
+test "the update row keeps its room in both window widths and at 1.5 times text size" {
+    let long = nounn.contracts.UpdateState.Unavailable("The signature of the release feed is wrong, so nothing was changed.")
+    for scale in [1.0f32, 1.5] {
+        for width in [W, NARROWEST] {
+            for update in [long.clone(), .Available("10.20.30")] {
+                let g = stage(scale, 1_600.0, width)
+                show(mut g, stage_update(.Some(update.clone())))
+                let ids = sides(version_row())
+                ids.push(page("settings").child("microphone").child("default"))
+                assert apart(g, ids, width)
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-/// General: the key itself, how it is held, how text is pasted, idle memory, the microphone and login.
+/// General: the key itself, how it is held, how text is pasted, idle memory, the microphone, login and updates.
 namespace nounn.ui.main
 
 const MODES: [nounn.contracts.ActivationMode; 3] = [.Hold, .Toggle, .Lock]
@@ -68,6 +68,7 @@ fn draw_general(s: UiState, v02: bool, mut v: ui.View<TabMsg>) {
         }
     }
     if s.snapshot.launch_at_login is .Some(launch) { draw_login(launch, mut v) }
+    draw_update(s.snapshot.update, mut v)
 }
 
 /// Shows what the system last said, so a click moves the switch only once the system has agreed.
@@ -86,6 +87,35 @@ fn draw_login(launch: nounn.contracts.LaunchAtLogin, mut v: ui.View<TabMsg>) {
                 button(mut v, "open", "Open settings", .Secondary, .SetLaunchAtLogin { enabled: true })
             }
         }
+    }
+}
+
+/// Nounn looks, downloads and installs only when the user presses the button for it.
+fn draw_update(update: Option<nounn.contracts.UpdateState>, mut v: ui.View<TabMsg>) {
+    rule(mut v, "rule-updates")
+    section(mut v, "updates", "Updates", 4.0) { mut v =>
+        line(mut v, "version", "Nounn $VERSION", update_detail(update)) { mut v =>
+            let busy = update is .Some(.Checking | .Downloading(_) | .Installing)
+            if update is .Some(.Available(_)) { button(mut v, "install", "Install", .Primary, .InstallUpdate) }
+            else if !(update is .Some(.Installed)) {
+                btn(mut v, "check", "Check for updates", .Secondary, busy, .Submit { action: .CheckForUpdates })
+            }
+        }
+    }
+}
+
+fn update_detail(update: Option<nounn.contracts.UpdateState>) -> str {
+    let .Some(state) = update else { return "Nounn looks for a new version only when you ask." }
+    match state {
+        .Checking => "Checking…"
+        .Current => "Nounn is up to date."
+        .Available(version) => "Version $version is available."
+        .Downloading(p) => "Downloading ${if p.total == 0 { 0 } else { p.received * 100 / p.total }}%"
+        .Installing => "Installing…"
+        .Installed => "Installed. Quit Nounn and open it again to finish."
+        .ManagedByPackageManager => "Update Nounn with your package manager."
+        .ManualUpdate => "A new version is out. Replace this folder with the new ZIP."
+        .Unavailable(why) => why.clone()
     }
 }
 

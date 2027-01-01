@@ -39,6 +39,8 @@ pub service Desk {
     fn launch_at_login() -> nounn.contracts.LaunchAtLogin
     /// Registers or removes this copy of Nounn. Says why if that failed.
     fn set_launch_at_login(enabled: bool) -> Option<str>
+    /// How this copy was installed.
+    fn package() -> Package
     /// True while the tray icon shows. Without one, a notification has to stand in for it.
     fn visible() -> bool
     /// A plain copy, which the injector does not offer.

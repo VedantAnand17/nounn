@@ -27,7 +27,7 @@ pub fn main() -> u8 {
             }
             // C services can be provided nowhere but here.
             provide {
-                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive, CurlFeed, nounn.app.shell.UpdateBridge
                 nounn.linux.tray.VxTray, nounn.linux.tray.DbusTray(desk.bus), nounn.linux.tray.DbusNotify(desk.bus)
                 nounn.linux.inject.HelperProcess, LinuxDesk(desk.display), nounn.asr_client.BackgroundReaper, nounn.app.shell.SharedGpu(places.program("nounn-whisper"))
                 nounn.app.shell.SecretStore("secret-tool", "${places.data}/${nounn.app.shell.SECRETS_FILE}")

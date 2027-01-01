@@ -23,7 +23,7 @@ pub bundle Machine = {
     std.sys.Threads, std.sys.Unix
 }
 pub bundle Services = {
-    nounn.session.Effects, nounn.contracts.Archive, nounn.asr_client.Reaper, nounn.mic.VxMic, Desk, Gpu
+    nounn.session.Effects, nounn.contracts.Archive, nounn.asr_client.Reaper, nounn.mic.VxMic, nounn.os.update.Native, Desk, Feed, Gpu
 }
 
 /// `Listen` asks for another hotkey backend. Everything else in `App` carries on.
@@ -70,6 +70,7 @@ pub struct App {
     erasing: Option<PendingReply> = .None
     copying: Option<Copying> = .None
     progress_at: u64 = 0
+    updates: Updates = Updates {}
     /// Something in the snapshot has changed.
     dirty: bool = false
     /// Session already announced by a notification.
@@ -97,8 +98,9 @@ pub fn say(body: str) needs { nounn.contracts.Notify, std.sys.Stdio } {
 }
 
 pub fn App.close(move app: App) needs { Machine, nounn.contracts.Net, nounn.contracts.Archive, nounn.asr_client.Reaper } {
-    let App { ui, work, .. } = move app
+    let App { ui, work, updates, .. } = move app
     Ui.close(move ui)
+    Updates.close(move updates)
     if move work is .Some(w) {
         w.cancel()
         while !w.turn() { std.sys.Clock.sleep(std.time.millis(5)) }
@@ -151,6 +153,7 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     app.finish_work(shelf, now)
     app.finish_copy(now)
     let session = drive(mut app.session, mut app.ui, now, .None)
+    app.turn_updates(shelf, now)
     // The keyring may answer now although it did not at the start.
     if std.mem.replace(mut app.session.key_found, false) {
         let shown = shelf.with_mutex { mut l => std.mem.replace(mut l.keyed, true) }
@@ -324,10 +327,11 @@ fn App.show(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, now: 
     let fresh = app.session.snapshot.take()
     if !app.ui.alive() { return }
     if app.dirty {
-        let (rows, launch) = (app.permissions(), Desk.launch_at_login())
+        let (rows, launch, update) = (app.permissions(), Desk.launch_at_login(), app.updates.state.clone())
         shelf.with_mutex { mut l =>
             l.permissions = rows.clone()
             l.launch_at_login = .Some(launch)
+            l.update = update.clone()
         }
         // Tried once. The next change tries again.
         app.dirty = false
@@ -372,7 +376,7 @@ fn fds(doors: Doors) -> Vec<i32> needs { Machine, Services } {
 /// `.None` sleeps until a descriptor fires.
 fn App.timeout(app: App, clients: bool, session: Option<u64>, now: u64) -> Option<u64> needs { Gpu, Desk } {
     let ms = session ?? std.u64.MAX
-    if app.ui.alive() || app.work is .Some(_) || Gpu.busy() || Desk.settling() || app.copying is .Some(_) || clients {
+    if app.ui.alive() || app.work is .Some(_) || app.updates.busy() || Gpu.busy() || Desk.settling() || app.copying is .Some(_) || clients {
         ms = std.num.min(ms, BUSY_MS)
     }
     if app.rearm.at is .Some(at) { ms = std.num.min(ms, std.u64.saturating_sub(at, now)) }

@@ -28,6 +28,7 @@ struct Scene {
     launch: nounn.contracts.LaunchAtLogin = .Disabled
     /// Why the system refuses to change that.
     launch_refused: Option<str> = .None
+    package: Package = .Unknown
 }
 
 service Stage {
@@ -78,6 +79,7 @@ layer FakeDesk: Stage, Desk {
             s.launch_refused.clone()
         }
     }
+    fn package() -> Package { state.with_mutex { mut s => s.package.clone() } }
     fn visible() -> bool { state.with_mutex { mut s => s.visible } }
     fn copy(text: str) -> CopyStart {
         state.with_mutex { mut s =>

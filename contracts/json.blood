@@ -47,9 +47,11 @@ priv fn same_shape(got: std.json.DocNode, want: std.json.DocNode) -> bool {
 }
 
 /// `{"Download":{"id":"x"}}` to `action: "Download", args: {"id":"x"}`.
+/// `"InstallUpdate"` to `action: "InstallUpdate", args: {}`.
 priv fn flat_command(c: Command) -> FlatCommand fails { std.Malformed } {
     try {
         let doc = std.json.Doc.parse(std.json.encode(c.action))?
+        if doc.root().as_str() is .Some(name) { return FlatCommand { command_id: c.command_id, action: name, args: "{}" } }
         let fields = doc.root().fields()
         let .Some(field) = fields.next(doc.root()) else { fail std.Malformed { at: 0 } }
         FlatCommand { command_id: c.command_id, action: field.key_str(), args: std.text.from_utf8_slice(field.value.raw_bytes())? }
@@ -60,6 +62,8 @@ priv fn flat_command(c: Command) -> FlatCommand fails { std.Malformed } {
 }
 
 priv fn nested_command(c: FlatCommand) -> Command fails { std.Malformed } {
-    let nested = "{${std.json.encode(c.action)}:${c.args}}"
+    let name = std.json.encode(c.action)
+    // An action without fields is a plain string, and `read_json` refuses that form for any other.
+    let nested = if c.args == "{}" { name } else { "{$name:${c.args}}" }
     Command { command_id: c.command_id, action: read_json<CommandAction>(nested)? }
 }

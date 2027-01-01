@@ -88,6 +88,13 @@ test "every snapshot field and symbol has its frozen text" {
     }
 }
 
+test "every update state has its frozen text" {
+    let text = snapshot_text(SETTINGS, model_text("Absent", "null", "null"), "null")
+    let states = ["\"Checking\"", "\"Current\"", "{\"Available\":{\"0\":\"9.9.9\"}}", "{\"Downloading\":{\"0\":{\"received\":1,\"total\":2}}}", "\"Installing\""
+        "\"Installed\"", "\"ManagedByPackageManager\"", "\"ManualUpdate\"", "{\"Unavailable\":{\"0\":\"No \\\"key\\\"\"}}"]
+    for state in states { assert message_golden(34, "${text[0..text.len() - 1]},\"update\":$state}")? }
+}
+
 test "every reply has its frozen text" {
     assert message_golden(35, "{\"command_id\":1,\"error\":null}")?
     for code in ["Invalid", "Busy", "Denied", "Unavailable", "TooLarge", "Failed"] {
@@ -110,6 +117,7 @@ test "every command action has its frozen text" {
     for kind in ["Microphone", "InputMonitoring", "Accessibility"] {
         assert command_golden("OpenPermission", "{\"kind\":\"$kind\"}")?
     }
+    for action in ["CheckForUpdates", "InstallUpdate"] { assert command_golden(action, "{}")? }
 }
 
 test "cancel carries only its session" {

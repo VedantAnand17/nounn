@@ -51,6 +51,16 @@ fn Records.save_settings(r: Records, json: str) needs { std.sys.Fs, std.sys.Cloc
     try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.set_setting(SETTINGS_KEY, json)? } } catch { _ => fail NO_DATABASE }
 }
 
+/// 0 before the first release.
+fn Records.sequence(r: Records) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
+    let text = try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.get_setting(SEQUENCE_KEY)? } } catch { _ => fail NO_DATABASE }
+    std.num.parse_u64(text ?? "0") ?? fail NO_DATABASE
+}
+
+fn Records.accept(r: Records, sequence: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
+    try { provide { sql.sqlite.Open(r.path, .{}) } { nounn.store.set_setting(SEQUENCE_KEY, "$sequence")? } } catch { _ => fail NO_DATABASE }
+}
+
 fn Records.show(r: Records, limit: u32, before: Option<nounn.store.Cursor>) -> Shown
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { nounn.contracts.HostError } {
     try {

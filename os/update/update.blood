@@ -1,6 +1,7 @@
 namespace nounn.os.update
 
-extern service Native {
+/// No global state: a handle belongs to whoever staged it.
+shareable extern service Native {
     fn verify(key: [u8], message: [u8], signature: [u8]) -> i32 = "vx_update_verify"
     fn stage(path: [u8]) -> u64 = "vx_update_stage"
     fn append(handle: u64, data: [u8]) -> i32 = "vx_update_append"

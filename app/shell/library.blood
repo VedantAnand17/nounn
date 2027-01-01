@@ -6,6 +6,8 @@ pub const FIRST_CHORD: str = "F8"
 const UNLOAD_MS: u64 = 60_000
 const PAGE: u32 = 50
 const SETTINGS_KEY: str = "settings"
+/// The newest signed release seen. The feed may not go back behind it.
+const SEQUENCE_KEY: str = "update_sequence"
 
 pub struct Library {
     inventory: nounn.models.Inventory
@@ -16,6 +18,7 @@ pub struct Library {
     devices: Vec<nounn.contracts.Device> = []
     permissions: Vec<nounn.contracts.PermissionRow> = []
     launch_at_login: Option<nounn.contracts.LaunchAtLogin> = .None
+    update: Option<nounn.contracts.UpdateState> = .None
     /// An API key for polish is stored.
     keyed: bool = false
     /// The history page on screen.
@@ -102,7 +105,7 @@ fn Library.base_snapshot(l: Library, rules: Vec<nounn.store.Rule>) -> nounn.cont
         models: l.inventory.rows(), next: .None, history: []
         rules: rules.map({ r => nounn.contracts.Rule { id: r.id, from_text: r.from_text.clone()
             to_text: r.to_text.clone(), enabled: r.enabled } })
-        polish_key: l.keyed, launch_at_login: l.launch_at_login
+        polish_key: l.keyed, launch_at_login: l.launch_at_login, update: l.update.clone()
     }
 }
 

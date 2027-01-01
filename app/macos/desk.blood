@@ -7,7 +7,7 @@ const ALLOW: str = "Allow Nounn under Accessibility: open Settings, Advanced. Th
 
 layer MacDesk: nounn.app.shell.Desk needs {
     nounn.macos.hotkeys.TapStatus, nounn.macos.inject.Pasteboard, nounn.macos.tray.TrayStatus
-    nounn.macos.inject.PasteStatus, nounn.contracts.Permissions, nounn.macos.permissions.LoginItem
+    nounn.macos.inject.PasteStatus, nounn.contracts.Permissions, nounn.macos.permissions.LoginItem, std.sys.Process
 } {
     /// Every app pastes with Cmd+V, terminals too.
     fn configure(_paste: nounn.contracts.PasteChord) {}
@@ -42,6 +42,7 @@ layer MacDesk: nounn.app.shell.Desk needs {
         nounn.macos.permissions.LoginItem.register(enabled) ?? return .Some("macOS did not change its login items.")
         .None
     }
+    fn package() -> nounn.app.shell.Package { package_of(std.sys.Process.self_path() ?? "") }
     fn visible() -> bool { nounn.macos.tray.TrayStatus.visible() }
 
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -60,6 +61,17 @@ layer MacDesk: nounn.app.shell.Desk needs {
     }
 }
 
+/// The bundle around the running program.
+fn package_of(me: str) -> nounn.app.shell.Package {
+    let bundle = me.strip_suffix("/Contents/MacOS/nounn") ?? return .Unknown
+    if bundle.ends_with("/Nounn.app") { .MacBundle { path: bundle.clone() } } else { .Unknown }
+}
+
 fn listener(chord: str) -> Option<nounn.app.shell.Listener> {
     if nounn.macos.hotkeys.key_code(chord) is .Some(_) { .Some(.EventTap) } else { .None }
+}
+
+/// The release feed through the system's curl.
+layer CurlFeed: nounn.app.shell.Feed needs { nounn.net.VxArchive, std.sys.Clock } {
+    fn fetch(url: str, stop: std.sync.Shared<std.sync.Atomic<bool>>) -> str fails { nounn.contracts.HostError } { nounn.net.fetch_text(url, stop)? }
 }

@@ -106,6 +106,8 @@ fn App.answer(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, req
                 .SaveRule { rule } => if V02 { app.save_rule(shelf, rule, now) } else { later() }
                 .OpenPermission { kind } => app.ask_again(shelf, kind)
                 .SetLaunchAtLogin { enabled } => switch_login(enabled)
+                .CheckForUpdates => app.check_updates(shelf)
+                .InstallUpdate => app.install_update(shelf)
             }
             app.dirty = true
             app.ui.reply(id, move error)
@@ -196,7 +198,7 @@ fn App.begin(mut app: App, move next: Option<Work>) -> bool {
 
 fn App.download(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str) -> Option<nounn.contracts.ReplyError>
     needs { Machine } {
-    if app.work is .Some(_) { return refusal(.Busy, "Another download or deletion is still running.") }
+    if app.work is .Some(_) || app.updates.installs() { return refusal(.Busy, "Another download or deletion is still running.") }
     let root = shelf.with_mutex { mut l => l.root.clone() }
     let prepared = shelf.with_mutex { mut l =>
         let t = l.inventory.prepare(id) ?? return Option.None
@@ -218,7 +220,7 @@ fn App.cancel_download(app: App, id: str) -> Option<nounn.contracts.ReplyError> 
 
 fn App.delete_model(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>, id: str) -> Option<nounn.contracts.ReplyError>
     needs { Machine, Gpu } {
-    if app.work is .Some(_) { return refusal(.Busy, "Another download or deletion is still running.") }
+    if app.work is .Some(_) || app.updates.installs() { return refusal(.Busy, "Another download or deletion is still running.") }
     let (root, inventory) = shelf.with_mutex { mut l => (l.root.clone(), l.inventory.clone()) }
     if !inventory.can_delete(id) { return refusal(.Denied, "That model is in use. Choose another one first.") }
     if !Gpu.removed(id) { return refusal(.Busy, "That model is still being prepared. Try again.") }

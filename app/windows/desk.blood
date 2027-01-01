@@ -12,6 +12,12 @@ fn listener(chord: str) -> Option<nounn.app.shell.Listener> {
     if nounn.windows.hotkeys.key_code(chord) is .Some(_) { .Some(.WinHook) } else { .None }
 }
 
+/// Only the installer leaves an uninstaller beside the program.
+fn package_of(me: str) -> nounn.app.shell.Package needs { std.sys.Fs } {
+    let folder = std.path.parent_in(.Windows, me) ?? return .Unknown
+    if std.sys.Fs.exists("$folder/uninstall/unins000.exe") ?? false { .WindowsSetup } else { .WindowsZip }
+}
+
 fn label(chord: str) -> str {
     match nounn.windows.hotkeys.key_code(chord) ?? 0 {
         0xa5 => "Right Alt"
@@ -37,7 +43,7 @@ fn key_state() -> nounn.app.shell.KeyState needs { nounn.windows.hotkeys.HookSta
 
 layer WinDesk: nounn.app.shell.Desk needs {
     nounn.windows.hotkeys.HookStatus, nounn.windows.inject.WinBoard, nounn.windows.inject.InjectStatus
-    nounn.windows.tray.TrayStatus, nounn.windows.tray.LoginItem
+    nounn.windows.tray.TrayStatus, nounn.windows.tray.LoginItem, std.sys.Fs, std.sys.Process
 } {
     fn configure(paste: nounn.contracts.PasteChord) { nounn.windows.inject.InjectStatus.configure(paste) }
     fn listener(chord: str) -> Option<nounn.app.shell.Listener> { listener(chord) }
@@ -71,6 +77,7 @@ layer WinDesk: nounn.app.shell.Desk needs {
         nounn.windows.tray.LoginItem.register(enabled) ?? return .Some("Windows did not change its startup apps.")
         .None
     }
+    fn package() -> nounn.app.shell.Package { package_of(std.sys.Process.self_path() ?? "") }
     fn visible() -> bool { nounn.windows.tray.TrayStatus.visible() }
 
     fn copy(text: str) -> nounn.app.shell.CopyStart {
@@ -92,4 +99,9 @@ layer WinDesk: nounn.app.shell.Desk needs {
         }
         nounn.windows.tray.TrayStatus.wait(wake, 0, .Some(polled))
     }
+}
+
+/// The release feed through the system's curl.
+layer CurlFeed: nounn.app.shell.Feed needs { nounn.net.VxArchive, std.sys.Clock } {
+    fn fetch(url: str, stop: std.sync.Shared<std.sync.Atomic<bool>>) -> str fails { nounn.contracts.HostError } { nounn.net.fetch_text(url, stop)? }
 }

@@ -11,7 +11,7 @@ layer WiredKeys: nounn.contracts.Hotkeys needs { nounn.contracts.Hotkeys, Stage 
 
 bundle Fakes = {
     nounn.fakes.FakeMic, nounn.fakes.FakeAsrLink, nounn.fakes.FakeInjector, nounn.fakes.FakeNet, nounn.fakes.FakeArchive,
-    nounn.fakes.FakeSecrets, nounn.fakes.FakeNotify, nounn.fakes.FakeTray, nounn.fakes.FakeHotkeys, FakeDesk
+    nounn.fakes.FakeSecrets, nounn.fakes.FakeNotify, nounn.fakes.FakeTray, nounn.fakes.FakeHotkeys, FakeDesk, FakeFeed, nounn.os.update.Native
 }
 
 /// The real catalog, with one model that counts as installed and is in use.

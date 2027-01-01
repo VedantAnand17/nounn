@@ -21,7 +21,7 @@ pub fn main() -> u8 {
             }
             // C services can be provided nowhere but here.
             provide {
-                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive, CurlFeed, nounn.app.shell.UpdateBridge
                 nounn.macos.tray.VxMacTray, nounn.macos.tray.MenuBarTray, nounn.macos.tray.CentreNotify
                 nounn.macos.inject.VxMacBoard, nounn.macos.inject.SystemPasteboard(false), nounn.macos.inject.PasteInjector
                 nounn.macos.hotkeys.VxMacTap, nounn.macos.hotkeys.SystemTap, nounn.macos.hotkeys.TapHotkeys

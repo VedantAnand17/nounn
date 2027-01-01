@@ -1,7 +1,8 @@
 /// Asynchronous Linux system curl and libarchive adapters. The bridge finds `curl` in PATH.
 namespace nounn.net
 
-extern service VxArchive {
+/// Every job has its own atomic state, so any thread may call this.
+shareable extern service VxArchive {
     fn archive(src: [u8], dest: [u8], policy: [u8], entries: u64, limit: u64) -> u64 = "vx_archive_start"
     fn curl(program: [u8], url: [u8], data: [u8], key: [u8], limit: u64, mode: i32) -> u64 = "vx_curl_start"
     fn result(handle: u64) -> i32 = "vx_result"
@@ -115,11 +116,13 @@ pub layer LibArchive: nounn.contracts.Archive needs { VxArchive } {
 }
 
 /// Blocking worker API for signed metadata. Independent of CurlNet's download and POST slots.
-pub fn fetch_text(url: str) -> str needs { VxArchive, std.sys.Clock } fails { nounn.contracts.HostError } {
-    metadata("curl", url, 10000)?
+/// Another thread ends it early through `stop`.
+pub fn fetch_text(url: str, stop: std.sync.Shared<std.sync.Atomic<bool>>) -> str
+        needs { VxArchive, std.sys.Clock } fails { nounn.contracts.HostError } {
+    metadata("curl", url, 10000, stop)?
 }
 
-priv fn metadata(program: str, url: str, timeout_ms: u64) -> str
+priv fn metadata(program: str, url: str, timeout_ms: u64, stop: std.sync.Shared<std.sync.Atomic<bool>>) -> str
         needs { VxArchive, std.sys.Clock } fails { nounn.contracts.HostError } {
     let handle = VxArchive.curl(program, url, "", "", timeout_ms, 2)
     if handle == 0 { fail .PermissionDenied }
@@ -128,6 +131,7 @@ priv fn metadata(program: str, url: str, timeout_ms: u64) -> str
         let rc = VxArchive.result(handle)
         if rc < 0 { fail .Failed { code: rc } }
         if rc > 0 { break }
+        if stop.with({ s => s.load(.Acquire) }) { fail .Failed { code: -2 } }
         std.sys.Clock.sleep(std.time.millis(5))
     }
     let data: Vec<u8> = Vec.filled(262144, 0)

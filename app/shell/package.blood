@@ -9,6 +9,8 @@ Package {
         Dep { name: "nounn.polish" }
         Dep { name: "nounn.mic", allow_ffi: true }
         Dep { name: "nounn.asr_client", caps: [.Clock, .Process], allow_ffi: true }
+        Dep { name: "nounn.update" }
+        Dep { name: "nounn.os.update", caps: [.Fs], allow_ffi: true }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     test_deps: [Dep { name: "nounn.fakes" }]

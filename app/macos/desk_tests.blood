@@ -26,3 +26,8 @@ test "the key adapters of macOS and Windows carry the same queue" {
         assert std.sys.Fs.read_text("os/macos/hotkeys/hotkey_queue.h")? == std.sys.Fs.read_text("os/windows/hotkeys/hotkey_queue.h")?
     }
 }
+
+test "an update replaces the bundle around the program and nothing else" {
+    assert package_of("/Applications/Nounn.app/Contents/MacOS/nounn") == .MacBundle { path: "/Applications/Nounn.app" }
+    for me in ["", "/tmp/nounn", "/Applications/Other.app/Contents/MacOS/nounn", "/Nounn.app/Contents/MacOS/other"] { assert package_of(me) is .Unknown }
+}

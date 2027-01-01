@@ -86,10 +86,20 @@ Nobody has dictated with the macOS or Windows app on a real computer yet.
 
 The [release workflow](.github/workflows/release.yml) publishes `updates.json` with the size and SHA-256 of each package.
 When the release key is configured, it adds an Ed25519 signature in `updates.json.sig`.
-The feed is designed for self-updates on AppImage, macOS and Windows installer builds.
-Use your package manager for DEB and RPM installs, and replace the full folder for a portable Windows ZIP.
 
-Planned support for launch at login uses `SMAppService` on macOS and the current user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` key on Windows.
+**Check for updates** in Nounn's Settings, General reads that feed, and only when you press it.
+AppImage, macOS and Windows installer copies can then download and install the new version after its signature, size and SHA-256 pass.
+Use your package manager for DEB and RPM installs, and replace the full folder for a portable Windows ZIP.
+No release key is pinned in the app yet, so the check reports "Release signing key not configured" and installs nothing.
+[The signing policy](CODE_SIGNING.md#update-feed) lists what turns it on.
+
+**Start Nounn when you log in** in the same place registers the app with the system.
+
+| System | Registration |
+| --- | --- |
+| Linux | `nounn.desktop` in the XDG autostart folder, or the systemd user service if you enabled it |
+| macOS | `SMAppService` |
+| Windows | The `Nounn` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which the uninstaller removes |
 
 ## Benchmarks
 

@@ -113,6 +113,10 @@ Distribution builds must audit their actual link inputs, including transitive li
 | libarchive 3.8.5 | [BSD-2-Clause and component terms](docs/licenses/libarchive.txt) | `f02755f23fb9c403961271087db8d133aa45660d63aed6f7302e093e2ea43ad2` |
 | bzip2 1.0.8 | [bzip2](docs/licenses/bzip2.txt) | `7138aeb748f73c150b1d34d67de69139a441910cd7b269076ba3c8b986dea9a7` |
 
+`os/update/csrc/tweet_curve.h` and `tweet_sha512.h` carry the signature verification part of [TweetNaCl 20140427](https://tweetnacl.cr.yp.to/20140427/tweetnacl.c), and `ed25519.c` adapts its `crypto_sign_open`.
+TweetNaCl is in the public domain and is by Daniel J. Bernstein, Bernard van Gastel, Wesley Janssen, Tanja Lange, Peter Schwabe and Sjaak Smetsers.
+The SHA-256 of the upstream file is `02e65bc3013ff2168983365e55906bc783c4c7e0a60d8100f17bb303a17175c4`.
+
 Blood's `bsqlite` implements the SQLite file format in Blood.
 [SQLite](https://sqlite.org/copyright.html) itself is in the public domain.
 No native SQLite library is bundled here.

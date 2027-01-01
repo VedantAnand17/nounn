@@ -1,0 +1,17 @@
+namespace nounn.ui.app
+
+test "every update state crosses the wire, and an old frame without one still reads" {
+    let states: Vec<Option<nounn.contracts.UpdateState>> = [
+        .None, .Some(.Checking), .Some(.Current), .Some(.Available("9.9.9")), .Some(.Downloading(nounn.contracts.Progress { received: 1, total: 2 }))
+        .Some(.Installing), .Some(.Installed), .Some(.ManagedByPackageManager), .Some(.ManualUpdate), .Some(.Unavailable("No \"key\""))
+    ]
+    for update in states {
+        let s = Shell.new()
+        let next = nounn.ui.main.new_state().snapshot
+        next.revision = 1
+        next.update = update.clone()
+        assert std.json.encode(next).contains("\"update\"") == update.is_some()
+        feed(mut s, .Snapshot(next))?
+        assert s.main.snapshot.update == update
+    }
+}

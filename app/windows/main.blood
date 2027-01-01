@@ -24,7 +24,7 @@ pub fn main() -> u8 {
                 _ => ?
             }
             provide {
-                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive
+                nounn.mic.VxMic, nounn.mic.MiniaudioMic, nounn.net.VxArchive, nounn.net.CurlNet, nounn.net.LibArchive, CurlFeed, nounn.app.shell.UpdateBridge
                 nounn.windows.tray.VxWinTray, nounn.windows.tray.WinTray, nounn.windows.tray.WinNotify
                 nounn.windows.tray.VxWinLogin, nounn.windows.tray.RunKey
                 nounn.windows.inject.VxWinInject, nounn.windows.inject.SystemWinBoard, nounn.windows.inject.WinInjector

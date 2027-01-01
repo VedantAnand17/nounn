@@ -406,7 +406,8 @@ footer span { margin-right: auto; }
       <li><span>Linux</span><p>Ubuntu 24.04 or later, Fedora 44 or another distribution with glibc 2.39 or newer. Linux and Windows target x86-64-v2. Whisper also needs AVX2, FMA, BMI2 and F16C.</p></li>
       <li><span>macOS</span><p>With Developer ID credentials, the release workflow signs and notarizes the app and disk image. Local builds use ad-hoc signatures.</p></li>
       <li><span>Windows</span><p>Run the per-user Inno Setup installer (nounn-*-windows-x64-setup.exe) or use the portable ZIP. When enabled, SignPath signs the programs, installer and uninstaller.</p></li>
-      <li><span>Updates</span><p>Releases can include an Ed25519-signed feed for AppImage, macOS and Windows installer updates. Use your package manager for DEB and RPM.</p></li>
+      <li><span>Updates</span><p>Nounn checks for a new version when you ask, and replaces AppImage, macOS and Windows installer copies only from an Ed25519-signed feed. This turns on once the release key is configured. Use your package manager for DEB and RPM.</p></li>
+      <li><span>Launch at login</span><p>A switch in Settings starts Nounn when you log in, on Linux, macOS and Windows.</p></li>
     </ul>
   </div>
   <div class="pair">

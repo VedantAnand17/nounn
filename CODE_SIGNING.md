@@ -48,9 +48,18 @@ The workflow sets a release sequence number and a 30-day expiry.
 With the `UPDATE_SIGNING_KEY` secret, it signs the exact manifest bytes with Ed25519, writes the Base64 signature to `updates.json.sig` and verifies the result before publication.
 Without the key, it produces only an unsigned manifest.
 
-The signed feed is intended for AppImage, macOS and Windows installer updates.
-DEB and RPM installations stay under package manager control.
-An unsigned manifest cannot authenticate a self-update.
+The [update client](app/shell/update.blood) checks the signature against the public key compiled into the app, then the expiry, sequence, size and SHA-256.
+It never accepts an unsigned manifest.
+It can replace AppImage, macOS and Windows installer copies.
+DEB and RPM installations stay under package manager control, and a portable Windows ZIP is replaced by hand.
+
+Three constants in that file are still placeholders, so updates stay off until a maintainer sets them.
+
+| Constant | Value |
+| --- | --- |
+| `RELEASE_KEY` | The raw Ed25519 public key in hex that matches `UPDATE_SIGNING_KEY` |
+| `APPLE_TEAM` | The Apple team ID of the Developer ID certificate, which macOS updates must be signed with |
+| `AUTHENTICODE` | `true` once SignPath signs the Windows installer |
 
 ## Team roles
 
@@ -75,6 +84,8 @@ This program will not transfer any information to other networked systems unless
   If you turn it on, Nounn sends the raw transcript text to the endpoint you configure, and that provider's privacy policy applies.
 - **Model downloads** start when you ask for a model.
   They come from GitHub or Hugging Face, which see your IP address under the [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Hugging Face](https://huggingface.co/privacy) privacy policies.
+- **Update checks** run only when you press the button.
+  They fetch the release feed from GitHub, and an update that you install comes from there too.
 
 ## Check a download
 
