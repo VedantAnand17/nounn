@@ -41,6 +41,7 @@ struct Updates {
     part: str = ""
     look_at: u64 = 0
     stop: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
+    launched: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
     thread: Option<std.sys.Thread<Finding>> = .None
 }
 
@@ -50,6 +51,7 @@ struct Task {
     package: Package
     here: nounn.update.Installation
     stop: std.sync.Shared<std.sync.Atomic<bool>>
+    launched: std.sync.Shared<std.sync.Atomic<bool>>
 }
 
 /// What the thread found out. A `sequence` of 0 says nothing about the feed.
@@ -111,7 +113,8 @@ fn judge(key: str, signed: Signed, here: nounn.update.Installation) -> Finding n
 }
 
 fn work_on(move t: Task) -> Finding needs { Feed, nounn.os.update.Native, std.sys.Fs, std.sys.Clock } {
-    let Task { key, url, part, signed, package, here, stop } = move t
+    let Task { key, url, part, signed, package, here, stop, launched } = move t
+    defer std.sync.Shared.release_atomic(move launched)
     defer std.sync.Shared.release_atomic(move stop)
     if part == "" {
         let payload = Feed.fetch(url, stop) ?? return trouble(NO_FEED)
@@ -128,13 +131,21 @@ fn work_on(move t: Task) -> Finding needs { Feed, nounn.os.update.Native, std.sy
         .Unknown | .System | .WindowsZip => return trouble(STUCK)
     }
     nounn.os.update.verify_file(part, asset.size, asset.sha256) ?? return trouble(DAMAGED)
-    nounn.os.update.install(part, asset, destination) ?? return trouble(STUCK)
+    nounn.os.update.install(part, asset, destination, { =>
+        launched.with { flag => flag.store(true, .Release) }
+        !stop.with({ flag => flag.load(.Acquire) })
+    }) ?? {
+        // A cancelled or failed setup leaves the same signed release available for retry.
+        if launched.with({ flag => flag.load(.Acquire) }) { return move found }
+        return trouble(STUCK)
+    }
     Finding { state: .Installed }
 }
 
 /// False if the thread did not start.
 fn Updates.start(mut u: Updates, package: Package, here: nounn.update.Installation) -> bool needs { Machine, Services } {
-    let task = Task { key: u.key.clone(), url: u.url.clone(), part: u.part.clone(), package: package.clone(), here: here.clone()
+    u.launched.with { flag => flag.store(false, .Release) }
+    let task = Task { launched: u.launched.share(), key: u.key.clone(), url: u.url.clone(), part: u.part.clone(), package: package.clone(), here: here.clone()
         signed: Signed { payload: u.signed.payload.clone(), signature: u.signed.signature.clone() }, stop: u.stop.share() }
     match std.sys.Thread.spawn(move task, std.sys.Thread.Options {}, work_on) {
         .Ok(thread) => {
@@ -143,7 +154,8 @@ fn Updates.start(mut u: Updates, package: Package, here: nounn.update.Installati
         }
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg, error: _ } = move e
-            let Task { stop, .. } = move arg
+            let Task { stop, launched, .. } = move arg
+            std.sync.Shared.release_atomic(move launched)
             std.sync.Shared.release_atomic(move stop)
             false
         }
@@ -151,18 +163,26 @@ fn Updates.start(mut u: Updates, package: Package, here: nounn.update.Installati
 }
 
 /// Downloads of models and of updates share one slot.
-fn Updates.installs(u: Updates) -> bool { u.state is .Some(.Downloading(_)) | .Some(.Installing) }
+fn Updates.installs(u: Updates) -> bool { u.state is .Some(.Downloading(_) | .Installing | .InstallerRunning) }
+
+/// The single shell loop starts the worker only after observing idle. No input
+/// can run between that check and publishing the thread in the same turn.
+fn Updates.reserved(u: Updates) -> bool {
+    u.thread is .Some(_) && u.state is .Some(.Installing | .InstallerRunning) &&
+        u.asset is .Some(asset) && asset.os == "windows"
+}
 
 /// Nothing else would wake the loop.
 fn Updates.busy(u: Updates) -> bool { u.installs() || u.thread is .Some(_) }
 
 /// A replacement that has begun is finished first.
 fn Updates.close(move u: Updates) needs { nounn.contracts.Net } {
-    let Updates { state, stop, thread, .. } = move u
+    let Updates { state, stop, launched, thread, .. } = move u
     stop.with { s => s.store(true, .Release) }
     if state is .Some(.Downloading(_)) { nounn.contracts.Net.download_cancel() }
     if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) }
     std.sync.Shared.release_atomic(move stop)
+    std.sync.Shared.release_atomic(move launched)
 }
 
 fn App.check_updates(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>>) -> Option<nounn.contracts.ReplyError>
@@ -219,6 +239,10 @@ fn App.turn_updates(mut app: App, shelf: std.sync.Shared<std.sync.Mutex<Library>
         let here: Option<nounn.update.Installation> = try { installation(package, records(shelf).sequence()?) } catch { nounn.contracts.HostError.Failed { .. } | nounn.contracts.HostError.PermissionDenied | nounn.contracts.HostError.Unsupported | nounn.contracts.HostError.DeviceLost => .None }
         let started = if here is .Some(h) { app.updates.start(package, h) } else { false }
         if !started { app.updates.settle(trouble(STUCK)) }
+        else if app.updates.reserved() { app.session.shortcut_lost(now) }
+    }
+    if app.updates.reserved() && app.updates.launched.with({ flag => flag.load(.Acquire) }) {
+        app.updates.state = .Some(.InstallerRunning)
     }
     app.dirty = app.dirty || app.updates.state != before
 }
@@ -229,4 +253,27 @@ fn Updates.settle(mut u: Updates, move found: Finding) {
     u.signed = move signed
     u.asset = move asset
     u.part = ""
+}
+
+/// Consume starts while setup owns the idle session. Quit and Settings still
+/// reach the session, and an old key press cannot begin recording after setup.
+layer SetupKeys: nounn.contracts.Hotkeys needs { nounn.contracts.Hotkeys } {
+    fn poll() -> Option<nounn.contracts.HotkeyEdge> {
+        for _ in 0..nounn.contracts.CONTROL_QUEUE {
+            if nounn.contracts.Hotkeys.poll() is .None { break }
+        }
+        .None
+    }
+    ..
+}
+
+layer SetupTray: nounn.contracts.Tray needs { nounn.contracts.Tray } {
+    fn poll() -> Option<nounn.contracts.TrayCommand> {
+        for _ in 0..nounn.contracts.CONTROL_QUEUE {
+            let command = nounn.contracts.Tray.poll()
+            if !(command is .Some(.Toggle)) { return command }
+        }
+        .None
+    }
+    ..
 }

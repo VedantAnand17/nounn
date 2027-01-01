@@ -31,16 +31,19 @@ Name: "{userprograms}\Nounn"; Filename: "{app}\nounn.exe"; WorkingDir: "{app}"
 
 [Code]
 const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{19A0FEDF-295C-4385-9E04-BA7E53BACAAC}_is1';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
 function StopNounn: Boolean;
 var
-  ProgramPath: String;
+  ProgramPath, Location: String;
   Code, Attempt: Integer;
   Probe: TFileStream;
 begin
   ProgramPath := ExpandConstant('{app}\nounn.exe');
   Result := True;
+  if not RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Location) then Exit;
+  if not SameText(RemoveBackslashUnlessRoot(Location), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) then Exit;
   if not FileExists(ProgramPath) then Exit;
   Result := False;
   if not Exec(ProgramPath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Exit;

@@ -6,6 +6,7 @@ shareable extern service Native {
     fn stage(path: [u8]) -> u64 = "vx_update_stage"
     fn append(handle: u64, data: [u8]) -> i32 = "vx_update_append"
     fn commit(handle: u64, team: [u8], trust: i32, digest: [u8]) -> i32 = "vx_update_commit"
+    fn wait(handle: u64) -> i32 = "vx_update_wait"
     fn dispose(handle: u64) = "vx_update_dispose"
     fn restore(path: [u8]) -> i32 = "vx_update_restore"
 }
@@ -61,8 +62,9 @@ pub fn verify_file(path: str, size: u64, sha256: str) needs { Native, std.sys.Fs
     let _ = stream(path, size, sha256, 0)?
 }
 
-/// Run off the UI thread, with the asset returned by policy. Windows success means launched.
-pub fn install(source: str, asset: nounn.update.Asset, destination: Destination)
+/// Run off the UI thread, with the asset returned by policy. On Windows, report launch
+/// and keep waiting for an exit code until the resident has to quit.
+pub fn install(source: str, asset: nounn.update.Asset, destination: Destination, running: () -> bool)
         needs { Native, std.sys.Fs } fails { Error } {
     let (path, team, trust) = match destination {
         .AppImage(target) => {
@@ -86,6 +88,16 @@ pub fn install(source: str, asset: nounn.update.Asset, destination: Destination)
     defer Native.dispose(handle)
     let digest = stream(source, asset.size, asset.sha256, handle)?
     if Native.commit(handle, team, trust, digest) != 1 { fail .Install }
+    if destination is .WindowsSetup { .. } {
+        while running() {
+            match Native.wait(handle) {
+                0 => {}
+                1 => return
+                _ => fail .Install
+            }
+        }
+        fail .Install
+    }
 }
 
 /// Restore a previous AppImage or app bundle after a failed health check.

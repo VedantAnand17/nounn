@@ -61,6 +61,10 @@ class StageTests(unittest.TestCase):
                         struct.unpack_from(">II", icon, offset + 16), (size, size)
                     )
 
+    def test_authenticode_uses_windows_system_library(self):
+        self.assertIsNotNone(audit.SYSTEM.fullmatch("WINTRUST.dll"))
+        self.assertIsNone(audit.SYSTEM.fullmatch("wintrust-extra.dll"))
+
     def test_embedded_icon_resource_types(self):
         data = bytearray(1024)
         pe = 64

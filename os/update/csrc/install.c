@@ -22,6 +22,8 @@ typedef struct {
     struct stat original;
 #ifdef __APPLE__
     char work[PATH_MAX];
+#else
+    char saved[NAME_MAX + 1];
 #endif
 } Stage;
 
@@ -29,14 +31,49 @@ static bool same(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
 
-static bool eligible(const struct stat *st) {
+static bool owned_target(const struct stat *st) {
     if (st->st_uid != geteuid() || !(st->st_mode & S_IWUSR)) return false;
 #ifdef __APPLE__
     return S_ISDIR(st->st_mode);
 #else
-    return S_ISREG(st->st_mode) && st->st_nlink == 1;
+    return S_ISREG(st->st_mode);
 #endif
 }
+
+static bool eligible(const struct stat *st) {
+#ifdef __APPLE__
+    return owned_target(st);
+#else
+    return owned_target(st) && st->st_nlink == 1;
+#endif
+}
+
+static bool unlink_same(Stage *s, const char *name, const struct stat *expected) {
+    struct stat entry;
+    return !fstatat(s->dir, name, &entry, AT_SYMLINK_NOFOLLOW) &&
+           same(&entry, expected) && !unlinkat(s->dir, name, 0);
+}
+
+#ifndef __APPLE__
+// Only the save and backup names may account for a second link to the live image.
+// A separate .prev is the last successful rollback copy and must survive staging.
+static bool recover(Stage *s) {
+    struct stat entry;
+    const char *alias = NULL;
+    snprintf(s->saved, sizeof(s->saved), "%s.save", s->name);
+    if (!fstatat(s->dir, s->saved, &entry, AT_SYMLINK_NOFOLLOW)) {
+        if (!same(&entry, &s->original)) return false;
+        alias = s->saved;
+    } else if (errno != ENOENT) return false;
+    if (s->original.st_nlink == 2) {
+        if (!unlink_same(s, alias ? alias : s->backup, &s->original) ||
+            fstatat(s->dir, s->name, &entry, AT_SYMLINK_NOFOLLOW) ||
+            !same(&entry, &s->original)) return false;
+        s->original = entry;
+    }
+    return eligible(&s->original);
+}
+#endif
 
 // Pin and lock the real parent before inspecting any of its entries.
 static bool locate(Stage *s, const char *path, size_t n) {
@@ -68,14 +105,19 @@ static bool locate(Stage *s, const char *path, size_t n) {
            (dir.st_mode & S_IWUSR) && !(dir.st_mode & unsafe) &&
            !faccessat(s->dir, ".", W_OK | X_OK, 0) &&
            !fstatat(s->dir, base, &s->original, AT_SYMLINK_NOFOLLOW) &&
-           eligible(&s->original) && !faccessat(s->dir, base, W_OK, 0);
+           owned_target(&s->original) && !faccessat(s->dir, base, W_OK, 0);
 }
 
 #ifdef __APPLE__
 #include "macos.h"
 #else
 static bool prepare(Stage *s) {
+    if (!recover(s)) return false;
     snprintf(s->staged, sizeof(s->staged), "%s.new", s->name);
+    struct stat stale;
+    if (!fstatat(s->dir, s->staged, &stale, AT_SYMLINK_NOFOLLOW)) {
+        if (!eligible(&stale) || same(&stale, &s->original) || !unlink_same(s, s->staged, &stale)) return false;
+    } else if (errno != ENOENT) return false;
     s->fd = openat(s->dir, s->staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     return s->fd >= 0;
 }
@@ -88,15 +130,13 @@ static bool publish(Stage *s, const char *team, size_t tn) {
     (void)team;
     if (tn || fchmod(s->fd, 0755) || fsync(s->fd)) return false;
     // Preserve the installed inode before atomic publication. Never unlink the live path.
-    char saved[NAME_MAX + 1];
-    snprintf(saved, sizeof(saved), "%s.save", s->name);
-    if (linkat(s->dir, s->name, s->dir, saved, 0)) return false;
-    if (renameat(s->dir, saved, s->dir, s->backup)) {
-        unlinkat(s->dir, saved, 0);
+    if (linkat(s->dir, s->name, s->dir, s->saved, 0)) return false;
+    if (renameat(s->dir, s->saved, s->dir, s->backup)) {
+        unlink_same(s, s->saved, &s->original);
         return false;
     }
     if (fsync(s->dir) || renameat(s->dir, s->staged, s->dir, s->name)) {
-        unlinkat(s->dir, s->backup, 0);
+        unlink_same(s, s->backup, &s->original);
         return false;
     }
     if (!fsync(s->dir)) return true;
@@ -110,9 +150,8 @@ void vx_update_dispose(uint64_t handle) {
     Stage *s = (Stage *)(uintptr_t)handle;
     if (!s) return;
     if (s->fd >= 0) {
-        struct stat file, entry;
-        if (!fstat(s->fd, &file) && !fstatat(s->dir, s->staged, &entry, AT_SYMLINK_NOFOLLOW) &&
-            same(&file, &entry)) unlinkat(s->dir, s->staged, 0);
+        struct stat file;
+        if (!fstat(s->fd, &file)) unlink_same(s, s->staged, &file);
         close(s->fd);
     }
 #ifdef __APPLE__
@@ -159,10 +198,15 @@ int32_t vx_update_commit(uint64_t handle, const char *team, size_t tn, int32_t t
     return publish(s, team, tn);
 }
 
+int32_t vx_update_wait(uint64_t handle) {
+    (void)handle;
+    return -1; // Only Windows starts a separate installer.
+}
+
 int32_t vx_update_restore(const char *path, size_t n) {
     Stage s = {.dir = -1, .fd = -1};
     struct stat backup;
-    bool ok = locate(&s, path, n) &&
+    bool ok = locate(&s, path, n) && eligible(&s.original) &&
         !fstatat(s.dir, s.backup, &backup, AT_SYMLINK_NOFOLLOW) && eligible(&backup) && restore(&s);
     if (s.dir >= 0) {
         if (ok && fsync(s.dir)) ok = false;

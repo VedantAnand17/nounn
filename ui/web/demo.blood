@@ -104,7 +104,7 @@ fn answer(mut s: Demo, action: nounn.contracts.CommandAction) {
         .SetPolishKey { .. } => s.main.error = "This demo keeps no keys and sends nothing."
         .OpenPermission { .. } => {}
         .SetLaunchAtLogin { .. } => {}
-        .CheckForUpdates | .InstallUpdate => s.main.error = "This demo has no updates."
+        .CheckForUpdates | .InstallUpdate => next.update = .Some(.Unavailable("This demo has no updates."))
     }
     publish(mut s, move next)
 }

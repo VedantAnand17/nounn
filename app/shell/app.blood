@@ -152,7 +152,9 @@ fn App.turn(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
     for request in app.ui.turn(now) { app.answer(shelf, request, now) }
     app.finish_work(shelf, now)
     app.finish_copy(now)
-    let session = drive(mut app.session, mut app.ui, now, .None)
+    let session = if app.updates.reserved() {
+        provide { SetupKeys, SetupTray } { app.session.tick(now) }
+    } else { drive(mut app.session, mut app.ui, now, .None) }
     app.turn_updates(shelf, now)
     // The keyring may answer now although it did not at the start.
     if std.mem.replace(mut app.session.key_found, false) {
@@ -196,6 +198,7 @@ fn App.obey(mut app: App, mut doors: Doors, shelf: std.sync.Shared<std.sync.Mute
         app.leave(now)
     }
     for request in doors.control.receive(now) {
+        if app.updates.reserved() && request is .Start | .Toggle { continue }
         match request {
             .Start => { let _ = drive(mut app.session, mut app.ui, now, .Some(.Start)) }
             .Stop => app.session.control(.Stop, now)

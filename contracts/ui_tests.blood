@@ -91,7 +91,7 @@ test "every snapshot field and symbol has its frozen text" {
 test "every update state has its frozen text" {
     let text = snapshot_text(SETTINGS, model_text("Absent", "null", "null"), "null")
     let states = ["\"Checking\"", "\"Current\"", "{\"Available\":{\"0\":\"9.9.9\"}}", "{\"Downloading\":{\"0\":{\"received\":1,\"total\":2}}}", "\"Installing\""
-        "\"Installed\"", "\"ManagedByPackageManager\"", "\"ManualUpdate\"", "{\"Unavailable\":{\"0\":\"No \\\"key\\\"\"}}"]
+        "\"InstallerRunning\"", "\"Installed\"", "\"ManagedByPackageManager\"", "\"ManualUpdate\"", "{\"Unavailable\":{\"0\":\"No \\\"key\\\"\"}}"]
     for state in states { assert message_golden(34, "${text[0..text.len() - 1]},\"update\":$state}")? }
 }
 
