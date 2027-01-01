@@ -3,7 +3,7 @@ namespace nounn.net
 
 extern service VxArchive {
     fn archive(src: [u8], dest: [u8], policy: [u8], entries: u64, limit: u64) -> u64 = "vx_archive_start"
-    fn curl(program: [u8], url: [u8], data: [u8], key: [u8], limit: u64, post: i32) -> u64 = "vx_curl_start"
+    fn curl(program: [u8], url: [u8], data: [u8], key: [u8], limit: u64, mode: i32) -> u64 = "vx_curl_start"
     fn result(handle: u64) -> i32 = "vx_result"
     fn response(handle: u64, mut data: [u8]) -> u64 = "vx_response"
     fn cancel(handle: u64) = "vx_cancel"
@@ -112,4 +112,26 @@ pub layer LibArchive: nounn.contracts.Archive needs { VxArchive } {
     }
 
     fn cancel() { active.with { mut handle => VxArchive.cancel(handle) } }
+}
+
+/// Blocking worker API for signed metadata. Independent of CurlNet's download and POST slots.
+pub fn fetch_text(url: str) -> str needs { VxArchive, std.sys.Clock } fails { nounn.contracts.HostError } {
+    metadata("curl", url, 10000)?
+}
+
+priv fn metadata(program: str, url: str, timeout_ms: u64) -> str
+        needs { VxArchive, std.sys.Clock } fails { nounn.contracts.HostError } {
+    let handle = VxArchive.curl(program, url, "", "", timeout_ms, 2)
+    if handle == 0 { fail .PermissionDenied }
+    defer VxArchive.release(handle)
+    loop {
+        let rc = VxArchive.result(handle)
+        if rc < 0 { fail .Failed { code: rc } }
+        if rc > 0 { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let data: Vec<u8> = Vec.filled(262144, 0)
+    let n = VxArchive.response(handle, mut data)
+    if n == 0 { fail .Failed { code: -1 } }
+    std.text.from_utf8_slice(data[0..n]) ?? fail .Failed { code: -1 }
 }

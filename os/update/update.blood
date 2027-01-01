@@ -1,0 +1,93 @@
+namespace nounn.os.update
+
+extern service Native {
+    fn verify(key: [u8], message: [u8], signature: [u8]) -> i32 = "vx_update_verify"
+    fn stage(path: [u8]) -> u64 = "vx_update_stage"
+    fn append(handle: u64, data: [u8]) -> i32 = "vx_update_append"
+    fn commit(handle: u64, team: [u8], trust: i32, digest: [u8]) -> i32 = "vx_update_commit"
+    fn dispose(handle: u64) = "vx_update_dispose"
+    fn restore(path: [u8]) -> i32 = "vx_update_restore"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error { Signature, File, Size, Digest, Platform, Stage, Install }
+
+/// Use a pinned raw public key. Only parse the exact bytes whose signature passed.
+pub fn authenticate(key: [u8], payload: str, signature: str) -> nounn.update.Manifest
+        needs { Native } fails { Error, nounn.update.Error } {
+    if signature.len() != 88 { fail .Signature }
+    let raw = std.enc.base64_decode_vec(signature, .Standard) ?? fail .Signature
+    if std.enc.base64_str(raw, .Standard) != signature || Native.verify(key, payload, raw) != 1 {
+        fail .Signature
+    }
+    nounn.update.parse(payload)?
+}
+
+@derive(Eq, Show)
+pub enum Destination {
+    AppImage(str)
+    MacBundle { path: str, team_id: str }
+    WindowsSetup { authenticode: bool }
+}
+
+// The hash covers exactly what enters the private staging file, in one bounded pass.
+priv fn stream(path: str, size: u64, digest: str, stage: u64) -> [u8; 32]
+        needs { Native, std.sys.Fs } fails { Error } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .File
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? fail .File
+    if info.kind != .File || info.nlink > 1 { fail .File }
+    if size == 0 || info.len != size { fail .Size }
+    let remaining = size
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Fs.read_some(fd, mut chunk) ?? fail .File
+        if n == 0 { break }
+        if n > remaining { fail .Size }
+        remaining -= n
+        hash.update(chunk.view_of())
+        if stage != 0 && Native.append(stage, chunk.view_of()) != 1 { fail .Stage }
+    }
+    if remaining != 0 { fail .Size }
+    let actual = hash.finish()
+    if std.enc.hex_32(actual) != digest { fail .Digest }
+    actual
+}
+
+pub fn verify_file(path: str, size: u64, sha256: str) needs { Native, std.sys.Fs } fails { Error } {
+    let _ = stream(path, size, sha256, 0)?
+}
+
+/// Run off the UI thread, with the asset returned by policy. Windows success means launched.
+pub fn install(source: str, asset: nounn.update.Asset, destination: Destination)
+        needs { Native, std.sys.Fs } fails { Error } {
+    let (path, team, trust) = match destination {
+        .AppImage(target) => {
+            if std.os.target() != .Linux || asset.os != "linux" || asset.arch != "x64" ||
+                asset.package_type != "appimage" { fail .Platform }
+            (target.clone(), "", 0i32)
+        }
+        .MacBundle { path, team_id } => {
+            if std.os.target() != .MacOs || asset.os != "macos" || asset.arch != "arm64" ||
+                asset.package_type != "zip" { fail .Platform }
+            (path.clone(), team_id.clone(), 0i32)
+        }
+        .WindowsSetup { authenticode } => {
+            if std.os.target() != .Windows || asset.os != "windows" || asset.arch != "x64" ||
+                asset.package_type != "setup" { fail .Platform }
+            ("", "", if authenticode { 1i32 } else { 0i32 })
+        }
+    }
+    let handle = Native.stage(path)
+    if handle == 0 { fail .Stage }
+    defer Native.dispose(handle)
+    let digest = stream(source, asset.size, asset.sha256, handle)?
+    if Native.commit(handle, team, trust, digest) != 1 { fail .Install }
+}
+
+/// Restore a previous AppImage or app bundle after a failed health check.
+pub fn rollback(target: str) needs { Native } fails { Error } {
+    if Native.restore(target) != 1 { fail .Install }
+}

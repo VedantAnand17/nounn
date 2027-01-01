@@ -1,0 +1,82 @@
+namespace nounn.update
+
+// Keep the field order used by tools/update_manifest.py (sort_keys=True).
+@derive(std.Json, Eq, Show)
+pub struct Asset {
+    pub arch: str
+    pub filename: str
+    pub os: str
+    pub package_type: str
+    pub sha256: str
+    pub size: u64
+    pub url: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Manifest {
+    pub assets: Vec<Asset>
+    pub channel: str
+    pub expires_at: str
+    pub published_at: str
+    pub schema_version: u64
+    pub sequence: u64
+    pub version: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error { InvalidManifest, InvalidVersion, InvalidTime, Channel, Replay, Expired, Unpublished, Downgrade }
+
+priv fn identifier(s: str) -> bool {
+    if s.is_empty() || !std.text.is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != 45 { return false }
+    }
+    true
+}
+
+// Fixed-width UTC seconds sort chronologically even outside Timestamp's nanosecond range.
+priv fn utc(s: str) -> bool {
+    if s.len() != 20 || !std.text.is_ascii(s) || s.starts_with("0000") || s[10..11] != "T" ||
+        s[13..14] != ":" || s[16..17] != ":" || !s.ends_with("Z") { return false }
+    let _ = std.time.parse_date(s[0..10]) ?? return false
+    for i in [11u64, 14u64, 17u64] {
+        if !std.text.is_ascii_digit(s.byte(i)) || !std.text.is_ascii_digit(s.byte(i + 1)) { return false }
+    }
+    s[11..13] <= "23" && s[14..16] <= "59" && s[17..19] <= "59"
+}
+
+priv fn valid_asset(a: Asset) -> bool {
+    if !identifier(a.os) || !identifier(a.arch) || !identifier(a.package_type) ||
+        a.size == 0 || a.sha256.len() != 64 || !std.enc.is_lower_hex(a.sha256) ||
+        a.filename.is_empty() || a.filename.len() > 255 || a.filename.starts_with(".") { return false }
+    for i in 0..a.filename.len() {
+        let b = a.filename.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 46 && b != 95 { return false }
+    }
+    if !a.url.starts_with("https://") || a.url.starts_with("https:///") ||
+        a.url.contains("\\") || a.url.contains("@") || !a.url.ends_with("/${a.filename}") { return false }
+    for i in 0..a.url.len() {
+        if a.url.byte(i) <= 32 || a.url.byte(i) >= 127 { return false }
+    }
+    let url = std.url.parse(a.url) ?? return false
+    !url.host.is_empty() && url.userinfo.is_empty() && url.query is .None &&
+        url.fragment is .None && url.port != .Some(0)
+}
+
+/// Parse only the authenticated payload. Round-tripping also rejects extra and duplicate keys.
+pub fn parse(payload: str) -> Manifest fails { Error } {
+    if payload.len() > 262144 { fail .InvalidManifest }
+    let m = std.json.decode<Manifest>(payload) ?? fail .InvalidManifest
+    if m.schema_version != 1 || m.sequence == 0 || !identifier(m.channel) ||
+        m.assets.is_empty() || std.json.encode(m) != payload { fail .InvalidManifest }
+    let _ = components(m.version)?
+    if !utc(m.published_at) || !utc(m.expires_at) || m.published_at >= m.expires_at { fail .InvalidTime }
+    let names = Set.new<str>()
+    let targets = Set.new<str>()
+    for a in m.assets {
+        if !valid_asset(a) || !names.insert(a.filename.clone()) ||
+            !targets.insert("${a.os}/${a.arch}/${a.package_type}") { fail .InvalidManifest }
+    }
+    m
+}

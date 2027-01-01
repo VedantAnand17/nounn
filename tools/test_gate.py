@@ -48,6 +48,32 @@ class PrivateCopy(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_update_edges(self):
+        boundaries.check()
+        packages = boundaries.packages()
+        shell = packages["app/shell"]
+        initial = [
+            dep
+            for dep in shell["deps"]
+            if dep["name"] not in {"nounn.update", "nounn.os.update"}
+        ]
+        for names, valid in [
+            (["nounn.update", "nounn.os.update"], True),
+            (["nounn.update"], False),
+            (["nounn.os.update"], False),
+            (["nounn.update", "nounn.os.update", "nounn.net"], False),
+        ]:
+            shell["deps"] = initial + [{"name": name} for name in names]
+            with (
+                self.subTest(names=names),
+                patch.object(boundaries, "packages", return_value=packages),
+            ):
+                if valid:
+                    boundaries.check()
+                else:
+                    with self.assertRaisesRegex(ValueError, "production graph"):
+                        boundaries.check()
+
     def test_mutations(self):
         boundaries.check()
         gate["lock"]()
@@ -58,6 +84,9 @@ class PrivateCopy(unittest.TestCase):
             (engine, "nounn.unknown.F()", "undeclared"),
             (engine, "nounn.fakes.\n FakeMic", "undeclared"),
             (engine, '"${nounn.fakes.FakeMic}"', "undeclared"),
+            ("core/update/policy.blood", "needs { std.sys.Fs }", "pure"),
+            ("core/update/manifest.blood", "extern service Bad {}", "FFI"),
+            ("core/update/policy.blood", "nounn.os.update.verify()", "undeclared"),
             (engine, "extern\n service Bad {}", "FFI"),
             (engine, "provide { std.Unsafe } {}", "FFI"),
             (engine, "ui.View", "undeclared"),

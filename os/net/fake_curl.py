@@ -76,6 +76,29 @@ def main() -> int:
         assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["LC_ALL"] == "C"
         assert seen == {"PATH", "LC_ALL"}
     scenario = args[-1].rsplit("/", 1)[1]
+    if "--output" not in args and "--config" not in args:
+        assert not local and "--location" in args and "--silent" in args
+        assert args[args.index("--max-redirs") + 1] == "5"
+        assert args[args.index("--proto-redir") + 1] == "=https"
+        assert args[args.index("--max-time") + 1] == "10"
+        assert args[args.index("--max-filesize") + 1] == "262144"
+        assert args[args.index("--write-out") + 1] == "%{http_code}"
+        assert "--header" not in args and not sys.stdin.read()
+        if scenario == "timeout":
+            time.sleep(2)
+        if scenario == "stderr":
+            os.write(2, b"x" * 16385)
+        bodies = {
+            "limit": b"a" * 262144,
+            "overflow": b"a" * 262145,
+            "empty": b"",
+            "invalid": b"\xff",
+        }
+        status = scenario if len(scenario) == 3 else "200"
+        sys.stdout.buffer.write(
+            bodies.get(scenario, b'{"ok":true}\n') + status.encode()
+        )
+        return 22 if scenario == "exit" else 0
     if "--output" in args:
         assert "--location" in args and "--silent" in args
         assert args[args.index("--max-redirs") + 1] == "5"

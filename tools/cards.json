@@ -23,6 +23,12 @@
     "Main": {
       "allow": ["**"]
     },
+    "Wave2B": {
+      "allow": [
+        "core/update/*", "os/update/*", "os/update/csrc/*", "os/net/**",
+        "workspace.blood", "tools/boundaries.py", "tools/cards.json", "tools/test_gate.py"
+      ]
+    },
     "Brand": {
       "allow": [
         "README.md", "THIRD_PARTY.md", "branding/**", "docs/brand/**", "docs/licenses/*", "site/**",

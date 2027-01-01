@@ -146,3 +146,20 @@ test "plain HTTP is accepted for a POST to this computer and nothing else" {
         }
     }
 }
+
+test "metadata GET preserves exact UTF-8 and bounds status length redirects and elapsed time" {
+    provide { VxArchive, std.sys.Clock.Live } {
+        for url in ["http://localhost/", "http://example.org/", "file:///tmp/example", "https://user@host/"] {
+            assert (try fetch_text(url)) is .Err(.PermissionDenied)
+        }
+        let peer = "os/net/fake_curl.py"
+        assert metadata(peer, "https://host/200", 4000)? == "{\"ok\":true}\n"
+        assert metadata(peer, "https://host/limit", 4000)?.len() == 262144
+        for scenario in ["206", "302", "404", "exit", "overflow", "empty", "stderr", "invalid"] {
+            assert (try metadata(peer, "https://host/${scenario}", 4000)) is .Err(.Failed { .. })
+        }
+        let timer = std.time.Timer.start()
+        assert (try metadata(peer, "https://host/timeout", 100)) is .Err(.Failed { .. })
+        assert timer.elapsed_ms() < 1800
+    }
+}
