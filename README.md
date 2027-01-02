@@ -3,9 +3,10 @@
 </p>
 
 Hold a key, talk, let go.
-Nounn turns speech into text on your own computer and types it where your cursor is.
-No account is required.
-Speech recognition runs 100% locally.
+Nounn is a push-to-talk desktop dictation app for writers, developers and anyone who wants offline voice typing.
+Hold your hotkey, speak, then release it to type into the focused app.
+Local speech-to-text works without an account or an internet connection.
+We've [verified live dictation](#platform-support) on Linux and checked the macOS and Windows builds in CI.
 Optional text polish is off by default and sends raw transcript text to your configured provider only if you enable it.
 
 [Install](#install) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks) · [Site](site/index.html) · [Browser demo](ui/web/README.md) · [How it is built](PLAN.md) · [Brand](docs/brand/BRAND.md) · [Contributing](TASK_CARDS.md)
@@ -195,6 +196,28 @@ Lint reported zero findings.
 The [MIT license](LICENSE) costs $0.
 At the subscription rates compared on December 29, three years of Wispr Flow Pro, Willow or Monologue cost $432–$540.
 An optional text polish provider may charge separately.
+
+## Written in Blood
+
+Nounn uses [Blood](https://github.com/anomalyco/blood) 0.0.28 from the first keypress to text delivery.
+
+| Part | Blood source |
+| --- | --- |
+| App shell | [Main loop](app/shell/app.blood) |
+| Dictation engine | [Events and actions](core/engine/engine.blood) |
+| Recording sessions | [Session lifecycle](core/session/session.blood) |
+| wgpu interface | [Main window](ui/main/main.blood) and [recording pill](ui/pill/pill.blood) |
+| SQLite storage | [History, settings and dictionary](core/store/store.blood) |
+| Speech workers | [Worker selection and lifecycle](native/asr_client/asr_client.blood) |
+
+C, C++ and Objective-C handle audio capture, local speech inference and OS integration.
+
+After [setting up the build dependencies](#build-from-source), check the workspace and run the text tests.
+
+```sh
+blood check
+blood test core/text
+```
 
 ## Build from source
 
